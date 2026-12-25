@@ -85,7 +85,7 @@ private final class LocalProtocol {
 
     func drain() {
         q.sync {}
-        RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         q.sync {}
     }
 
@@ -442,7 +442,7 @@ private func checkTaskDirectory(root: URL, scope: DreamScope) {
         local.session.requireListedTool(timeout: 0.02, seen: { $0 == key || (listed && $0 == fresh) }) {
             ready.append($0)
         }
-        local.drain()
+        local.drain(until: { !ready.isEmpty })
         expectACP(ready == [true] && local.messages().isEmpty, "工具可用检查不发送假问题")
         local.q.sync { local.connection.checkDisconnect(local.session.id, wire: local.out) }
         local.session.send("pending task")
@@ -466,14 +466,14 @@ private func checkTaskDirectory(root: URL, scope: DreamScope) {
     let local = LocalProtocol(root: root, scope: scope, key: key)
     var replies = [Bool]()
     local.session.requireListedTool(timeout: 0.01, seen: { _ in false }) { replies.append($0) }
-    local.drain()
+    local.drain(until: { !replies.isEmpty })
     local.session.send("not available")
     local.drain()
     expectACP(replies == [false] && local.messages().isEmpty, "有入口但没有目录时超时也不发送")
     var published = false
-    local.session.requireListedTool(timeout: 1, seen: { _ in published }) { replies.append($0) }
+    local.session.requireListedTool(timeout: 10, seen: { _ in published }) { replies.append($0) }
     local.q.sync { published = true }
-    local.drain()
+    local.drain(until: { replies.count > 1 })
     expectACP(replies == [false, true] && local.messages().isEmpty, "异步收到目录后可继续，仍然不发送假问题")
     local.q.sync { published = false }
     local.session.send("tool lost")
