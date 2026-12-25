@@ -89,6 +89,12 @@ private final class LocalProtocol {
         q.sync {}
     }
 
+    /// 等到某件事发生（最多 10 秒）：慢机器上固定等一小会儿不够
+    func drain(until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(10)
+        repeat { drain() } while !done() && Date() < deadline
+    }
+
     func messages() -> [[String: Any]] {
         q.sync {
             (try! Data(contentsOf: wire)).split(separator: 10).map {
@@ -447,8 +453,9 @@ private func checkTaskDirectory(root: URL, scope: DreamScope) {
             let options: [[String: Any]] = [["id": "mode", "currentValue": "default", "options": [["value": "default"]]]]
             local.connection.checkInput(["id": request?["id"] ?? -1, "result": ["configOptions": options]])
         }
-        local.drain()
-        let prompts = local.messages().filter { $0["method"] as? String == "session/prompt" }
+        func prompted() -> [[String: Any]] { local.messages().filter { $0["method"] as? String == "session/prompt" } }
+        local.drain(until: { listed ? !prompted().isEmpty : !errors.isEmpty })
+        let prompts = prompted()
         expectACP(prompts.count == (listed ? 1 : 0), "仅在新会话已取得创建工具时重放一次")
         if !listed {
             expectACP(errors.contains { $0.contains("指令未发送") } && revoked.contains(fresh ?? ""),

@@ -1162,7 +1162,7 @@ struct MemoryPage: View {
     var body: some View {
         let library = Library(store: store, query: navigator.query, onlyMissing: onlyMissing, calendar: calendar)
         let selected = selection.flatMap { library.ids.contains($0) ? $0 : nil } ?? library.ids.first
-        return GeometryReader { geo in
+        let page = GeometryReader { geo in
             let inset = DS.Workspace.inset(geo.size.width)
             let width = geo.size.width - 2 * inset
             VStack(alignment: .leading, spacing: 0) {
@@ -1219,7 +1219,27 @@ struct MemoryPage: View {
             navigator.lastSelection = id
         }
         .onChange(of: onlyMissing) { _, value in navigator.onlyMissing = value }
-        .confirmationDialog(pendingDelete.map { "删除「\($0.item.title)」？" } ?? "",
+        return confirmations(page)
+    }
+
+    // 三个确认框和它们的标题单独放：都接在 body 那一长串后面时，Swift 6.3（macOS 26 的命令行工具）推不出类型，编不过
+    private var deleteTitle: String {
+        guard let pending = pendingDelete else { return "" }
+        return "删除「\(pending.item.title)」？"
+    }
+    private var discardTitle: String {
+        guard let skill = pendingDiscard else { return "" }
+        return "不要技能草稿「\(skill.name)」？"
+    }
+    private var undoTitle: String {
+        guard let undo = pendingUndo else { return "" }
+        let day: String = MemoryDisplay.day(undo.entry.at, calendar: calendar)
+        return "撤销\(day)那次对「\(undo.title)」的改动？"
+    }
+
+    private func confirmations(_ page: some View) -> some View {
+        page
+        .confirmationDialog(deleteTitle,
                             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                             presenting: pendingDelete) { pending in
             Button("删除", role: .destructive) { store.delete(pending.item, lifetime: pending.lifetime) }
@@ -1227,13 +1247,13 @@ struct MemoryPage: View {
         } message: { _ in
             Text("从记忆列表中移除这条内容。原对话会保留。")
         }
-        .confirmationDialog(pendingDiscard.map { "不要技能草稿「\($0.name)」？" } ?? "",
+        .confirmationDialog(discardTitle,
                             isPresented: Binding(get: { pendingDiscard != nil }, set: { if !$0 { pendingDiscard = nil } }),
                             presenting: pendingDiscard) { skill in
             Button("移到废纸篓", role: .destructive) { store.discard(skill) }
             Button("取消", role: .cancel) { pendingDiscard = nil }
         }
-        .confirmationDialog(pendingUndo.map { "撤销\(MemoryDisplay.day($0.entry.at, calendar: calendar))那次对「\($0.title)」的改动？" } ?? "",
+        .confirmationDialog(undoTitle,
                             isPresented: Binding(get: { pendingUndo != nil }, set: { if !$0 { pendingUndo = nil } }),
                             presenting: pendingUndo) { undo in
             Button("撤销这一次", role: .destructive) { store.undo(undo.entry, title: undo.title, calendar: calendar) }

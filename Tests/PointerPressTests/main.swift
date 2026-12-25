@@ -129,12 +129,27 @@ spin(intentAt + 0.08)
 check(intents.isEmpty && T.pressInFlight, "按下后慢慢在挪（还没挪出长按的容差）：多半是要拖，不报", "\(intents)")
 _ = up(506, 300)
 gap()
-reset()
-_ = down(300, 300)
-spin(intentAt - 0.06)
-check(intents.isEmpty && T.pressInFlight, "刚按下还不报，但已经算有一次按下在等", "\(intents)")
-spin(0.1)
-check(intents == [.text] && probeCalls == 0, "内容区按住没动：长按成立前先报一声（这时还没去问是不是输入框）", "\(intents) probe=\(probeCalls)")
+// 下面两次查看各有自己的时间窗：报之前、报之后到长按成立前。机器忙起来会等过头，看到的就不是那一刻了，松手重来；
+// 只按时间判断要不要重来，不看结果，所以该报没报、报早了照样会失败
+var early: (intents: [PressIntent], inFlight: Bool)?, reported: (intents: [PressIntent], probes: Int)?
+for _ in 0..<20 {
+    reset()
+    intents = []; probeCalls = 0
+    let pressed = ProcessInfo.processInfo.systemUptime
+    func held() -> TimeInterval { ProcessInfo.processInfo.systemUptime - pressed }
+    _ = down(300, 300)
+    spin(intentAt - 0.06)
+    let first = (intents, T.pressInFlight)
+    let onTime = held() < intentAt
+    spin(0.1)
+    let second = (intents, probeCalls)
+    if onTime && held() < longPress { early = first; reported = second; break }
+    _ = up(300, 300)
+    gap()
+}
+check(early != nil, "机器太忙，20 次都没赶上长按成立前的那一刻")
+check(early?.intents == [] && early?.inFlight == true, "刚按下还不报，但已经算有一次按下在等", "\(String(describing: early))")
+check(reported?.intents == [.text] && reported?.probes == 0, "内容区按住没动：长按成立前先报一声（这时还没去问是不是输入框）", "\(String(describing: reported))")
 spin(longPress)
 check(probeCalls == 1 && T.pressInFlight, "长按成立后照常接管，按着的期间一直算在等")
 _ = up(300, 300)

@@ -18,6 +18,11 @@ func check(_ cond: @autoclosure () -> Bool, _ name: String, line: Int = #line) {
 func eq<T: Equatable>(_ a: T, _ b: T, _ name: String, line: Int = #line) {
     if a == b { passed += 1 } else { failed += 1; print("  ✗ \(name)（第 \(line) 行）\n     实际：\(a)\n     期望：\(b)") }
 }
+/// 尺寸是在 Retina 屏上量的。只有普通屏（1×）时系统的勾窄 1 点，系统那一行也跟着窄 1 点：那种机器上（比如 CI）允许差 1
+let slack: CGFloat = (NSScreen.screens.map(\.backingScaleFactor).max() ?? 1) >= 2 ? 0 : 1
+func near(_ a: CGFloat, _ b: CGFloat, _ name: String, line: Int = #line) {
+    if abs(a - b) <= slack { passed += 1 } else { failed += 1; print("  ✗ \(name)（第 \(line) 行，允许差 \(slack)）\n     实际：\(a)\n     期望：\(b)") }
+}
 func section(_ title: String, _ body: () -> Void) { print("▸ \(title)"); body() }
 
 let app = NSApplication.shared
@@ -78,11 +83,11 @@ section("尺寸和系统的行一样（用系统菜单自己报的大小比）")
 
     // 宽度：系统的行打了勾（留出了勾那一栏）时多宽，自绘的行就多宽
     for t in ["Codex", "回答问题：很长的一个模型名字 · 推理强度中", "说话", "A"] {
-        eq(menu([choice(t, on: true)]).size.width, menu([native(t, on: true)]).size.width, "「\(t)」和系统打了勾的那一行一样宽")
+        near(menu([choice(t, on: true)]).size.width, menu([native(t, on: true)]).size.width, "「\(t)」和系统打了勾的那一行一样宽")
     }
-    eq(menu([choice("自动", on: true, subtitle: "有订阅时优先用这一个后端")]).size.width,
+    near(menu([choice("自动", on: true, subtitle: "有订阅时优先用这一个后端")]).size.width,
        menu([native("自动", on: true, subtitle: "有订阅时优先用这一个后端")]).size.width, "小字比标题长：一样宽")
-    eq(menu([choice("一个比小字长得多的标题在这里", on: true, subtitle: "短")]).size.width,
+    near(menu([choice("一个比小字长得多的标题在这里", on: true, subtitle: "短")]).size.width,
        menu([native("一个比小字长得多的标题在这里", on: true, subtitle: "短")]).size.width, "标题比小字长：一样宽")
     eq(row(choice("Codex")).frame.height, MenuChoice.rowHeight, "没小字：24 高")
     eq(row(choice("自动", subtitle: "x")).frame.height, MenuChoice.subtitleRowHeight, "有小字：36 高")
@@ -90,8 +95,9 @@ section("尺寸和系统的行一样（用系统菜单自己报的大小比）")
     if #available(macOS 14.4, *) { late.subtitle = "后来才加上的一行很长很长的小字" }
     MenuChoice.refit(late)
     eq(row(late).frame.height, MenuChoice.subtitleRowHeight, "后加小字再 refit：长高")
-    eq(menu([late]).size.width, menu([native("自动", on: true, subtitle: "后来才加上的一行很长很长的小字")]).size.width, "后加小字再 refit：按小字的宽")
-    eq(MenuChoice.checkImage?.size, MenuChoice.checkSize, "勾的图是 13×11")
+    near(menu([late]).size.width, menu([native("自动", on: true, subtitle: "后来才加上的一行很长很长的小字")]).size.width, "后加小字再 refit：按小字的宽")
+    near(MenuChoice.checkImage?.size.width ?? 0, MenuChoice.checkSize.width, "勾的图宽 13")
+    eq(MenuChoice.checkImage?.size.height, MenuChoice.checkSize.height, "勾的图高 11")
 }
 
 section("勾那一栏：没打过勾的菜单系统不留，先让它留出来") {
