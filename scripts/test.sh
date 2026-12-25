@@ -22,6 +22,8 @@ LINKED="RouterTests ExecutorTests VoiceTypingTests PointerHitTests PointerPressT
   AgentSessionsTests DailyPageTests TasksPageTests MenuChoiceTests ACPTests"
 # 自己带脚本的测试：要取源码片段和替身一起编，或者用 node 跑
 SCRIPTED="DreamProtocol LogPrivacy OfflineCoordinator OfflineSpeech OfflineACP PiBridge"
+# 查的是零点几秒里该发生什么。和别的测试抢 CPU 时计时会被拖晚、误报失败，所以等别的都跑完再一项一项跑
+TIMED="PointerPressTests DreamProtocol OfflineCoordinator OfflineSpeech"
 
 out="$root/build/tests"
 swift=(xcrun swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -suppress-warnings)
@@ -103,8 +105,21 @@ for name in $suites; do
     break ;;
   esac
 done
-echo "▸ 跑 $(echo $suites | wc -w | tr -d ' ') 项测试，同时 $jobs 项"
-if printf '%s\n' $suites | xargs -P "$jobs" -n 1 /bin/bash "$self" --one; then
+together="" alone=""
+for name in $suites; do
+  case " $TIMED " in *" $name "*) alone="$alone $name" ;; *) together="$together $name" ;; esac
+done
+# $1 同时跑几项，后面是名字。没有名字时什么也不做
+run_all() {
+  local at_once="$1"; shift
+  [ $# -gt 0 ] || return 0
+  printf '%s\n' "$@" | xargs -P "$at_once" -n 1 /bin/bash "$self" --one
+}
+echo "▸ 跑 $(echo $suites | wc -w | tr -d ' ') 项测试，同时 $jobs 项；对时间敏感的最后单独跑"
+failed=0
+run_all "$jobs" $together || failed=1
+run_all 1 $alone || failed=1
+if [ "$failed" = 0 ]; then
   echo "✓ 全部通过"
 else
   echo "✗ 有测试没过，完整日志在 build/tests/" >&2
