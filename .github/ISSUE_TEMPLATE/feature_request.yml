@@ -1,0 +1,24 @@
+name: 功能建议 / Feature request
+description: 说说你想做成什么事
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想做什么，现在卡在哪
+      description: 先说具体场景，不急着说方案。English is welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你希望它怎么工作
+  - type: textarea
+    id: environment
+    attributes:
+      label: 使用环境（有关系时再填）
+      placeholder: |
+        TapKite 版本：
+        macOS 版本：
+        输入设备：
+        AI 后端：

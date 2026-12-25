@@ -1,0 +1,57 @@
+# 每次推送和每个 PR 都检查：应用编得出来、签得上名，自动测试都通过。
+# 不用任何密钥，也不用 Developer ID：应用用 build.sh 现场生成的自签名身份签名，只做检查，不发布。
+name: 构建与测试
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: 构建应用（只用命令行工具，${{ matrix.os }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, macos-26]   # 都是 Apple 芯片；分别带命令行工具 27 和 26
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      # 和只装了命令行工具的机器一样，不用镜像里的 Xcode
+      DEVELOPER_DIR: /Library/Developer/CommandLineTools
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 工具版本
+        run: |
+          sw_vers
+          swiftc --version
+          ls "$DEVELOPER_DIR/SDKs"
+          /usr/bin/openssl version
+      - name: 构建并签名
+        run: ./build.sh fast
+      - name: 检查签名和架构
+        run: |
+          codesign --verify --strict --verbose=2 build/TapKite.app
+          test "$(lipo -archs build/TapKite.app/Contents/MacOS/TapKite)" = arm64
+
+  test:
+    name: 自动测试
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 跑测试
+        run: scripts/test.sh
+        env:
+          TAPKITE_TEST_JOBS: 3   # 这种机器是 3 核

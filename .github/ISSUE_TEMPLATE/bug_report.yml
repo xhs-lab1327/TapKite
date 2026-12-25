@@ -1,0 +1,68 @@
+name: 问题反馈 / Bug report
+description: 有东西不好用，或者和预期不一样
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        issue 是公开的，提交前请去掉截图和日志里的私人内容。安全问题请不要发在这里，见仓库的 SECURITY.md。English is welcome.
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 怎么操作的、预期怎样、实际怎样。能稳定重现的话写上步骤。
+      placeholder: |
+        1. 在 Safari 的输入框里长按触控板
+        2. 说「……」，松手
+        3. 预期……，实际……
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: TapKite 版本
+      description: 在「设置 → 通用」底部。自己编译的请注明。
+      placeholder: 0.15.0
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS 版本
+      description: 用随航时请加上 iPadOS 版本
+      placeholder: macOS 27.0 / iPadOS 27.0
+    validations:
+      required: true
+  - type: dropdown
+    id: input
+    attributes:
+      label: 输入设备
+      multiple: true
+      options:
+        - 触控板
+        - 鼠标
+        - 随航 iPad：手指
+        - 随航 iPad：Apple Pencil
+        - 键盘（字条）
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: AI 后端
+      options:
+        - 和 AI 无关
+        - 自动
+        - Claude Code
+        - Codex
+        - Antigravity
+        - Kimi Code
+        - DeepSeek Harness
+        - Pi
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图（可选）
+      description: 日志里有你说过的话和窗口标题。只贴出问题前后的几行，并先看一遍。取法见 CONTRIBUTING.md。
