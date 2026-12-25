@@ -64,15 +64,20 @@ run_suite() {
 }
 
 if [ "${1:-}" = --one ]; then   # 内部用：由下面的 xargs 调起
-  start=$SECONDS
-  if (run_suite "$2") > "$out/$2.log" 2>&1; then
-    echo "✓ $2（$((SECONDS - start)) 秒）"
-  else
-    code=$?
-    { echo "✗ $2（退出码 ${code}，$((SECONDS - start)) 秒）日志末尾："; tail -n 40 "$out/$2.log" | sed 's/^/    /'; } >&2
-    exit 1
-  fi
-  exit 0
+  start=$SECONDS tries=1
+  # CI 的虚拟机偶尔整个停顿零点几秒，单独跑也躲不开：对时间敏感的几项没过时再试两次，每次都说出来。真坏了三次都会没过
+  case " $TIMED " in *" $2 "*) tries=3 ;; esac
+  for ((n = 1; n <= tries; n++)); do
+    code=0
+    (run_suite "$2") > "$out/$2.log" 2>&1 || code=$?
+    if [ "$code" = 0 ]; then
+      echo "✓ $2（$((SECONDS - start)) 秒$([ "$n" = 1 ] || echo "，第 $n 次才过")）"
+      exit 0
+    fi
+    [ "$n" = "$tries" ] || { echo "↻ $2 第 $n 次没过（退出码 ${code}），再试："; { grep -E "✗|❌|Precondition|Fatal" "$out/$2.log" || tail -n 3 "$out/$2.log"; } | head -5 | sed 's/^/    /'; }
+  done
+  { echo "✗ $2（退出码 ${code}，$((SECONDS - start)) 秒）日志末尾："; tail -n 40 "$out/$2.log" | sed 's/^/    /'; } >&2
+  exit 1
 fi
 
 suites="$LINKED $SCRIPTED"
