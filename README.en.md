@@ -5,7 +5,7 @@
 TapKite is a macOS app: hold something on the screen, say a sentence or type a few words, and it does the work.
 
 - **Hold a title bar** and say "靠左" (left) to move that window.
-- **Hold an empty spot on the desktop** and say "打开微信" (open WeChat) to open apps or run system actions.
+- **Hold an empty spot on the desktop** and say "打开日历" (open Calendar) to open apps or run system actions.
 - **Hold a text field** and speak, and the text is typed in.
 - **Hold with two fingers or the right button instead** to hand that spot to AI: rewrite the text in the field, or let an agent read files, go online and run commands until the job is done.
 
@@ -54,7 +54,7 @@ The app itself has no third-party dependencies. The adapters for AI features are
 1. On first launch, follow the guide: choose 按住说话 (hold to speak) or 按住打字 (hold to type), then grant permissions. Speaking needs **Microphone** and **Speech Recognition**. Controlling other apps needs **Accessibility**.
 2. Try it on the practice desktop, or click 跳过练习 (Skip practice).
 3. For AI: sign in to [Claude Code](https://claude.com/claude-code) or [Codex](https://github.com/openai/codex), then click 准备本机服务 (Prepare Local Service) in 设置 → AI 助手 (Settings → AI Assistant).
-4. Back on the desktop, hold the trackpad or left mouse button on an empty spot. When the listening indicator appears, say "打开微信" (open WeChat) and let go.
+4. Back on the desktop, hold the trackpad or left mouse button on an empty spot. When the listening indicator appears, say "打开日历" (open Calendar) and let go.
 
 After you close the main window, TapKite stays in the menu bar and gestures keep working.
 
@@ -76,8 +76,8 @@ After you close the main window, TapKite stays in the menu bar and gestures keep
 
 | Example | What it does |
 |---|---|
-| 打开微信 / 启动网易云 / 打开飞书和钉钉 (open one or several apps) | Opens or switches to the app. Understands Chinese names and aliases, and corrects homophones |
-| 关闭网易云 / 强制退出 QQ (quit, force quit) | Quits the app |
+| 打开日历 / 启动音乐 / 打开日历和提醒事项 (open one or several apps) | Opens or switches to the app. Understands Chinese names and aliases, and corrects homophones |
+| 关闭音乐 / 强制退出音乐 (quit, force quit) | Quits the app |
 | 调度中心 / 应用窗口 / 显示桌面 / 启动台 | Mission Control, App Exposé, Show Desktop, Launchpad |
 | 切换到左边的桌面 / 去桌面 2 (go to the left desktop, go to desktop 2) | Switches desktops (Spaces) |
 | 音量调到 30 / 静音 / 深色模式 / 锁屏 / 截屏 | Volume, mute, dark mode, lock screen, screenshot |
@@ -105,7 +105,7 @@ When you click into a text field, a microphone button also appears next to it. C
 
 It works in terminals too. There, "把 A 改成 B" changes only the line the cursor is on.
 
-Dictation can use Apple's built-in speech recognition (Chinese), or be handed to Doubao IME, WeChat IME, Typeless, Wispr Flow, system Dictation, or a shortcut you record. By default it follows your current input method.
+Dictation can use Apple's built-in speech recognition (Chinese), or be handed to a common third-party voice input app, system Dictation, or a shortcut you record. By default it follows your current input method.
 
 ### Touch gestures on a Sidecar iPad
 
