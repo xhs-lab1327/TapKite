@@ -1,4 +1,6 @@
-# <img src="Artwork/AppIcon/icon-128.png" width="48" height="48" align="center" alt=""> TapKite
+![Hold and say it, then decide and it gets done: ask how to fix a selected terminal error, pick one of two fixes, and TapKite changes the code and passes the tests](docs/images/hero.png)
+
+# TapKite
 
 [简体中文](README.md) | **English**
 

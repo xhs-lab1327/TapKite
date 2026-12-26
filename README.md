@@ -1,4 +1,6 @@
-# <img src="Artwork/AppIcon/icon-128.png" width="48" height="48" align="center" alt=""> TapKite
+![按住，说一句。你拍板，它去办。选中终端里的报错问「这个报错，怎么修？」，TapKite 给出两种修法，点「就这么修」，它改好代码并跑通测试](docs/images/hero.png)
+
+# TapKite
 
 **简体中文** | [English](README.en.md)
 
