@@ -13,7 +13,19 @@ The first three do not go through AI. The fourth uses the Claude Code or Codex y
 
 > **The interface is in Chinese only**, and voice commands are recognized in Chinese. This page shows Chinese names with an English gloss.
 
-![Gesture guide: the list on the left shows what each place you hold does, and the right side previews the gesture](docs/images/gestures.png)
+**Hold and speak**: a capsule appears near your finger and shows what you say. With one finger it is black and white, for commands and dictation. With two fingers it is colored, and goes to AI.
+
+![Two listening capsules: a black and white one reading "set the volume to thirty", and one with a colored outline reading "make this more polite"](docs/images/capsule.png)
+
+**Or type**: double-tap the left ⌘ to open the AI input box. Selected text and screenshots can come along.
+
+![AI input box carrying 120 selected characters from Safari and a screenshot, with the text "check this passage against the numbers in the screenshot"](docs/images/composer.png)
+
+**Results come as cards**: options to pick, actions to confirm and drafts to use, each with buttons you can click.
+
+![Four cards: a decision card for picking a time, a view card with reading progress, a permission card before running a command, and a draft email reply](docs/images/cards.png)
+
+(All images use sample data.)
 
 ## Requirements
 
@@ -132,11 +144,9 @@ Things that need your decision, or are worth keeping, become cards:
 | View card | Tables, charts, timelines, or a small interface the agent draws, run in a sandbox with no network access |
 | Permission card | Asks you before running a command or changing a file |
 
-![Four cards: a decision card for picking a time, a view card with reading progress, a permission card before running a command, and a draft email reply](docs/images/cards.png)
-
 ### When you would rather not speak: type
 
-Double-tap the left ⌘ to open a note. If you set 设置 → AI 助手 → 唤起后 (Settings → AI Assistant → After the gesture) to 打字 (type), AI gestures open the note too.
+Double-tap the left ⌘ to open the AI input box, also called a note. If you set 设置 → AI 助手 → 唤起后 (Settings → AI Assistant → After the gesture) to 打字 (type), AI gestures open the note too.
 
 - Return sends, ⇧Return adds a line, Esc cancels. A cancelled draft is kept for 10 minutes; press ↑ in the next note to get it back.
 - What you pressed on comes along as a tag. Delete the tag if you don't want it. You can also point at something else on screen with 指一处 (Point, ⌘⇧P), capture a region with ⌘⇧S, or paste or drag in images and files.
@@ -158,10 +168,6 @@ The backend is chosen automatically by default: Claude Code first if it is signe
 - **记忆 (Memory)**: preferences, corrections and project facts TapKite has noted. For each one you can see its source and change history, and delete it.
 - **自动任务 (Automated tasks)**: tell the agent "每天早上九点看看仓库有没有新 issue" (check the repo for new issues at nine every morning), confirm, and it runs on time. A task can also run only when some condition is met.
 - **记录 (Records)**: the history of voice entries and conversations. Closed conversations can be continued.
-
-![Report page: daily reports on the left, and on the right what was done that day and what is unfinished](docs/images/daily-report.png)
-
-(All images use sample data.)
 
 ## Privacy
 
