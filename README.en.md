@@ -25,8 +25,6 @@ The first three do not go through AI. The fourth uses the Claude Code or Codex y
 
 ![Four cards: a decision card for picking a time, a view card with reading progress, a permission card before running a command, and a draft email reply](docs/images/cards.png)
 
-(All images use sample data.)
-
 ## Requirements
 
 | You need | Notes |
