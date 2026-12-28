@@ -769,12 +769,13 @@ struct AIPage: View {
 struct GeneralPage: View {
     @ObservedObject var m: SettingsModel
     @ObservedObject var dream = MemoryDream.shared
+    @ObservedObject var updater = AppUpdater.shared
     @ObservedObject var projects: DailyAgentsModel
     private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
 
     var body: some View {
         GeometryReader { geometry in
-            general(compact: geometry.size.height < 650)
+            general(height: geometry.size.height)
         }
         .onAppear { m.refreshLoginItem() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -782,8 +783,12 @@ struct GeneralPage: View {
         }
     }
 
-    private func general(compact: Bool) -> some View {
-        let row: CGFloat = compact ? 63 : 74
+    private func general(height: CGFloat) -> some View {
+        // 带自动更新的包多一行：行高收一点，底部那一排仍留在窗口里
+        let more = updater.available
+        let compact = height < (more ? 760 : 650)
+        let small = more && height < 650
+        let row: CGFloat = small ? 54 : compact ? 63 : 74
         return SettingsLayout(.general, m: m) {
             PreferenceRow("sun.max", "外观", height: row) {
                 PreferenceSegments(name: "外观", choices: WorkspaceAppearance.allCases, selection: $m.appearance) {
@@ -802,7 +807,7 @@ struct GeneralPage: View {
             PreferenceRow("speaker.wave.2", "聆听与执行提示音", height: row) {
                 preferenceSwitch("聆听与执行提示音", $m.playSounds)
             }
-            PreferenceRow("folder", DailyProjectsDisplay.title, DailyProjectsDisplay.summary(enabled: projects.config.enabled), height: 88) {
+            PreferenceRow("folder", DailyProjectsDisplay.title, DailyProjectsDisplay.summary(enabled: projects.config.enabled), height: small ? 72 : 88) {
                 Button("选择项目") { m.navigate(.projects) }.buttonStyle(.dsSecondary).fixedSize()
                 preferenceSwitch(DailyProjectsDisplay.switchLabel, Binding(get: { projects.config.enabled }, set: { projects.setEnabled($0) }))
                     .help(projects.config.enabled ? "关闭后，" + DailyProjectsDisplay.off : DailyProjectsDisplay.turnOnHelp)
@@ -811,6 +816,12 @@ struct GeneralPage: View {
                           historyHint, height: row) {
                 preferenceSwitch("保存语音与对话记录", $m.keepHistory)
                     .help("关闭后，记录页不再新增语音和对话。续聊仍更新原记录，已有日志保留。")
+            }
+            if updater.available {
+                PreferenceRow("arrow.down.circle", "自动更新", updater.note, height: row) {
+                    Button(updater.buttonTitle, action: updater.act).buttonStyle(.dsSecondary).fixedSize()
+                    preferenceSwitch("自动更新", $updater.automatic)
+                }
             }
             HStack(spacing: 12) {
                 Text("版本 \(Self.version)").font(Palette.caption).foregroundStyle(Palette.muted)

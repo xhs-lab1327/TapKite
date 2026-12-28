@@ -10,6 +10,10 @@
 #   ./build.sh devid-import <证书.p12> <密码文件>    把 Developer ID 证书导入本机专用钥匙串（每台机器一次）
 #   ./build.sh notary-setup <AuthKey_XXXX.p8> <Key ID> [Issuer ID]    把公证用的 App Store Connect API 密钥存进同一个钥匙串
 #                         （团队密钥要带 Issuer ID，个人密钥不带；每台机器一次）
+#   ./build.sh update-key [导出 <文件> | 导入 <文件>]    给更新包签名的密钥，也存在同一个钥匙串里。没有就新建，打印公钥
+#
+# 自动更新（Sparkle，见 scripts/sparkle.sh）只有本机存着更新密钥时才编进 DMG，别人自己打的包不带、不会去查更新。
+# 想在开发构建里试，前面加 TAPKITE_UPDATES=1。
 #
 # 签名身份：导入过 Developer ID 就用它，并开启强化运行时（权限声明见 Resources/TapKite.entitlements）。
 # 开发版和 DMG 版的「指定要求」因此一致，辅助功能、麦克风等授权两边通用。没导入时用本地自签名身份。
@@ -19,6 +23,7 @@ cd "${0:A:h}"
 die() { echo "✗ $1" >&2; exit 1 }
 
 . scripts/toolchain.sh   # prepare_toolchain：检查机器、选 SDK
+. scripts/sparkle.sh     # prepare_sparkle：自动更新用的框架、地址和公钥
 
 APP_NAME="TapKite"
 BUILD="build"
@@ -92,6 +97,41 @@ if [ "$1" = "notary-setup" ]; then
   # 存之前会向 Apple 验证一次；个人密钥没有 Issuer ID，notarytool 问到时用空行跳过
   printf '\n' | xcrun notarytool store-credentials "$NOTARY_PROFILE" --key "$P8" --key-id "$KEY_ID" "${ISSUER_ARGS[@]}" --keychain "$DEVID_KC"
   echo "✓ 公证凭据已存入 $DEVID_KC（配置名 $NOTARY_PROFILE），之后 ./build.sh dmg 会自动公证"
+  exit 0
+fi
+
+# ---------- 更新密钥（Ed25519，存进 Developer ID 专用钥匙串）----------
+update_key() { security find-generic-password -a "$UPDATE_KEY_ITEM" -s "$UPDATE_KEY_ITEM" -w "$DEVID_KC" 2>/dev/null }
+if [ "$1" = "update-key" ]; then
+  [ -f "$DEVID_KC" ] || die "先运行 ./build.sh devid-import <证书.p12> <密码文件>"
+  security unlock-keychain -p "$(cat "$DEVID_PASS")" "$DEVID_KC"
+  KEY=$(update_key || true)
+  case "$2" in
+    导出|export)
+      [ -n "$KEY" ] && [ -n "$3" ] || die "没有更新密钥，或者没写导出到哪个文件"
+      [ ! -e "$3" ] || die "$3 已经存在，换个名字"
+      (umask 077; print -r -- "$KEY" > "$3"); echo "✓ 已导出到 $3，存进密码管理器后把它删掉"; exit 0 ;;
+    导入|import)
+      [ -z "$KEY" ] || die "钥匙串里已经有更新密钥了，不覆盖"
+      [ -f "$3" ] || die "找不到 $3"
+      KEY=$(<"$3") ;;
+    "") [ -n "$KEY" ] || KEY=$(openssl rand -base64 32) ;;
+    *) die "用法：./build.sh update-key [导出 <文件> | 导入 <文件>]" ;;
+  esac
+  # 私钥走标准输入，不出现在进程参数里
+  [ -n "$(update_key || true)" ] ||
+    print -r -- "add-generic-password -a $UPDATE_KEY_ITEM -s $UPDATE_KEY_ITEM -w $KEY \"$DEVID_KC\"" | security -i >/dev/null
+  [ "$(update_key)" = "$KEY" ] || die "更新密钥没存进钥匙串"
+  cat > "${TMPDIR:-/tmp}/tapkite-pubkey.swift" <<'SWIFT'
+import CryptoKit
+import Foundation
+let seed = Data(base64Encoded: (readLine() ?? "").trimmingCharacters(in: .whitespaces)) ?? Data()
+print(try Curve25519.Signing.PrivateKey(rawRepresentation: seed).publicKey.rawRepresentation.base64EncodedString())
+SWIFT
+  PUB=$(print -r -- "$KEY" | xcrun swift "${TMPDIR:-/tmp}/tapkite-pubkey.swift") || die "更新密钥的格式不对"
+  echo "公钥：$PUB"
+  if [ "$PUB" = "$UPDATE_PUBLIC_KEY" ]; then echo "✓ 和 scripts/sparkle.sh 里的一致"
+  else echo "✗ 和 scripts/sparkle.sh 里的 UPDATE_PUBLIC_KEY 不一样，把上面这个写进去"; exit 1; fi
   exit 0
 fi
 
@@ -188,6 +228,17 @@ else
   SWIFT_FLAGS+=(-O)
   echo "▸ 编译 ($MODE)…要好几分钟，中途没有输出是正常的（只想试改动用 ./build.sh fast）"
 fi
+# 自动更新：打 DMG、并且本机存着更新密钥时带上
+UPDATES="$TAPKITE_UPDATES"
+if [ "$ACTION" = "dmg" ] && [ -f "$DEVID_KC" ] && [ -f "$DEVID_PASS" ]; then
+  security unlock-keychain -p "$(cat "$DEVID_PASS")" "$DEVID_KC"
+  [ -z "$(update_key || true)" ] || UPDATES=1
+fi
+[ "$MODE" = "app" ] || UPDATES=""
+if [ -n "$UPDATES" ]; then
+  prepare_sparkle
+  SWIFT_FLAGS+=(-D SPARKLE -F "$SPARKLE_DIR" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+fi
 # 经过 xcrun：PATH 里排在前面的可能是另外装的 Swift 工具链，和当前 SDK 对不上
 xcrun swiftc "${SWIFT_FLAGS[@]}" "${SOURCES[@]}" -o "$APP_STAGE/$APP_NAME.bin"
 
@@ -199,6 +250,23 @@ mv "$APP_STAGE/$APP_NAME.bin" "$APP/Contents/MacOS/$APP_NAME"
 cp Resources/{AppIcon.icns,TapKiteMenuTemplate.png,TapKiteMenuTemplate@2x.png} "$APP/Contents/Resources/"
 # Pi 的 ACP 转换脚本（Pi 没有 ACP，只有自己的 RPC；见脚本开头的说明）
 cp Resources/pi-acp-bridge.mjs "$APP/Contents/Resources/"
+if [ -n "$UPDATES" ]; then
+  mkdir -p "$APP/Contents/Frameworks"
+  FW="$APP/Contents/Frameworks/Sparkle.framework"
+  ditto --noextattr "$SPARKLE_DIR/Sparkle.framework" "$FW"
+  # XPC 服务只给沙盒里的应用用；头文件只在编译时用
+  rm -rf "$FW"/{XPCServices,Headers,PrivateHeaders,Modules} "$FW"/Versions/B/{XPCServices,Headers,PrivateHeaders,Modules}
+  cp "$SPARKLE_DIR/LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+  plist_add() { /usr/libexec/PlistBuddy -c "Add :$1 $2 $3" "$APP/Contents/Info.plist" }
+  plist_add SUFeedURL string "$UPDATE_FEED"
+  plist_add SUPublicEDKey string "$UPDATE_PUBLIC_KEY"
+  plist_add SUEnableAutomaticChecks bool true
+  plist_add SUAutomaticallyUpdate bool true
+  plist_add SUScheduledCheckInterval integer 86400
+  # 更新信息和安装包都要先对上签名，再去读、去解开
+  plist_add SUVerifyUpdateBeforeExtraction bool true
+  plist_add SURequireSignedFeed bool true
+fi
 
 # ---------- 签名 ----------
 DEVID=""
@@ -212,12 +280,21 @@ fi
 if [ -n "$DEVID" ]; then
   # 强化运行时；DMG 版带安全时间戳（公证要求），开发版不联网取时间戳
   [ "$ACTION" = "dmg" ] && TS="--timestamp" || TS="--timestamp=none"
+  # 从里往外签：框架里的两个小程序、框架，最后是应用
+  if [ -n "$UPDATES" ]; then
+    for part in "$FW/Versions/B/Autoupdate" "$FW/Versions/B/Updater.app" "$FW"; do
+      sign_with "$DEVID_KC" --sign "$DEVID" --options runtime "$TS" "$part"
+    done
+  fi
   sign_with "$DEVID_KC" --sign "$DEVID" --options runtime --entitlements "$ENTITLEMENTS" "$TS" "$APP"
 else
   if [ "$ACTION" = "dmg" ]; then
     echo "✗ 打 DMG 需要 Developer ID 身份：先运行 ./build.sh devid-import <证书.p12> <密码文件>"; exit 1
   fi
   ensure_identity
+  if [ -n "$UPDATES" ]; then
+    for part in "$FW/Versions/B/Autoupdate" "$FW/Versions/B/Updater.app" "$FW"; do sign_with "$KC" --sign "$SIGN_NAME" "$part"; done
+  fi
   sign_with "$KC" --sign "$SIGN_NAME" "$APP"
 fi
 codesign --verify --strict "$APP"

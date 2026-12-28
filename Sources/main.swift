@@ -10,7 +10,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var updatingGestures = false
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        let background = WorkspaceLaunch.isBackground(NSAppleEventManager.shared().currentAppleEvent)
+        let updated = UpdateRelaunch.take()
+        let background = updated || WorkspaceLaunch.isBackground(NSAppleEventManager.shared().currentAppleEvent)
         let managedSetup = WorkspaceLaunch.managesServiceSetup()
         ACPRewriter.allowsAutomaticInstall = !managedSetup
         WorkspaceAppearance.saved.apply(save: false)
@@ -263,9 +264,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         RunLoop.main.add(timer, forMode: .common)
         let launch = WorkspaceLaunch.destination(background: background, onboarded: WorkspaceLaunch.completedGuide())
         if launch != .background { SettingsWindowController.shared.show() }
+        else { Log.info(updated ? "更新后重新启动，只留在菜单栏" : "登录时启动，只留在菜单栏") }
+        startUpdater()
         installDebugHooks()
         // 程序坞重启后，收着的「所有桌面都在」的窗口（胶囊、光环、收着的卡片…）会被钉在一个桌面上：重新设一遍
         SpaceGuard.watchDockRestarts()
+    }
+
+    /// 自动更新：重启会打断正在做的事、丢掉没发的字，这些都没有时才换
+    private func startUpdater() {
+        AppUpdater.shared.moment = { [prefs] in
+            let c = Coordinator.shared
+            let cards = AnswerPanel.shared.shelf.convs
+            return UpdateMoment(
+                idle: MemoryDream.idleSeconds,
+                voice: c.isBusy || !c.isIdle,
+                working: MemoryDream.shared.running || MemoryDream.shared.isBusy() || cards.contains { $0.isWorking || $0.restoring },
+                draft: Composer.shared.isOpen || Composer.shared.holdsDraft || cards.contains { $0.hasUnsent }
+                    || !prefs.taskDraft.isEmpty || prefs.matterDraft != nil || DailyPageNavigator.shared.hasDraft,
+                ready: WorkspaceLaunch.completedGuide())
+        }
+        AppUpdater.shared.start()
     }
 
     /// 开发调试通道（defaults write app.tapkite.mac debugHooks -bool true 后生效）
@@ -281,6 +300,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     CGEvent(mouseEventSource: src, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
                 }
                 Log.info("DEBUG 模拟真鼠标点击 \(p)")
+            case "update":      // 等于按一下设置里自动更新那一行的按钮
+                AppUpdater.shared.act()
+                Log.info("DEBUG 自动更新：\(AppUpdater.shared.phase)")
             case "audiohang":   // 模拟系统音频卡住：之后每次启动麦克风先卡 secs 秒再失败（0 = 恢复）
                 SpeechEngine.debugStartHang = Double(info["secs"] ?? "0") ?? 0
                 Log.info("DEBUG 启动麦克风先卡 \(SpeechEngine.debugStartHang) 秒")
@@ -604,6 +626,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func fill(_ m: NSMenu) {
         if !AX.isTrusted { m.addItem(warning("需要辅助功能权限…")) }
         if !SpeechEngine.shared.isAuthorized { m.addItem(warning("需要麦克风与语音识别权限…")) }
+        if let title = AppUpdater.shared.menuTitle { m.addItem(item(title, #selector(updateApp), symbol: "arrow.down.circle")) }
         if m.numberOfItems > 0 { m.addItem(.separator()) }
         m.addItem(item("打开主窗口", #selector(openWorkspace), symbol: "macwindow"))
         m.addItem(toggle("启用全局手势", Settings.shared.enabled, #selector(toggleEnabled)))
@@ -894,6 +917,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleHeader() { prefs.headerEnabled = !Settings.shared.headerEnabled }
     @objc private func toggleGestures() { prefs.gesturesEnabled = !Settings.shared.gesturesEnabled }
     @objc private func toggleFullscreen() { prefs.fullscreenGestures = !Settings.shared.fullscreenGestures }
+    @objc private func updateApp() { AppUpdater.shared.act() }
     @objc private func toggleSounds() { prefs.playSounds = !Settings.shared.playSounds }
     @objc private func toggleBubble() {
         let on = !(Settings.shared.voiceTypingEnabled && Settings.shared.voiceTypingBubble)

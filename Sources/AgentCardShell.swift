@@ -4984,6 +4984,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         running || current.hasBusyCards || batch != nil || handoffs.values.contains { $0.phase != .failed } || !backgroundTasks.isEmpty
     }
 
+    /// 有没发出去的：打了一半的字、带上的东西、卡片上的标注
+    var hasUnsent: Bool { capsule.draft.length > 0 || !carried.isEmpty || !notes.isEmpty || editingIndex != nil }
+
     /// Agent 停下来了，但它放到后台的东西（命令、监视…）还在跑：跑完它会自己接着做
     private(set) var backgroundTasks: [String] = []
     func setBackgroundTasks(_ names: [String]) {

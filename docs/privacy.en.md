@@ -11,6 +11,7 @@ TapKite has no server of its own, and the code contains no analytics. Data leave
 - When you use an AI feature, the content goes through the local client you chose (Claude Code, Codex and so on) to its service. The background tidy-up and automated tasks use the same path.
 - When speech cannot be recognized on the device, the audio goes to Apple for online recognition. When dictation is handed to an input method, that input method's own rules apply.
 - When you click 准备本机服务 (Prepare Local Service), adapters are downloaded from npm.
+- A copy installed from the release page asks GitHub once a day whether there is an update, and downloads it if there is one. The request carries the app name and version, and GitHub sees your IP address. We only see the download counts GitHub publishes, and use them to estimate how many people use TapKite. Turn off 自动更新 (Automatic updates) in 设置 → 通用 (Settings → General) to stop this. A copy you build from source never checks.
 - When you click an online image in a card, it is downloaded from the site that hosts it. For cards with a map, macOS fetches the map from Apple.
 - When you ask it to search or open a web page, your browser opens it.
 - Before a tidy-up starts, TapKite resolves the AI service's domain name once to check the network.

@@ -544,6 +544,9 @@ final class Composer: NSObject, NSTextViewDelegate {
     private var carried: Int { liveScenes.count + liveFiles.count }
 
     /// 有字，或者自己加了东西
+    /// 收起后留着、按 ↑ 还能拿回来的那份没发的话还在不在
+    var holdsDraft: Bool { kept.map { ComposerDraftRule.alive(keptAt: $0.at) } ?? false }
+
     private var worthKeeping: Bool { ComposerDraftRule.worthKeeping(text: textView.string, added: addedCount) }
 
     /// 空着点了别处：直接收起（一口气淡出，不先变暗再等）。鼠标还按着时先不收：可能正在长按别处、要把那里也带上，

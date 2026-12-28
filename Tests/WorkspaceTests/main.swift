@@ -515,6 +515,7 @@ enum WorkspaceChecks {
             try snap("typing", wait: 0.65) { model.navigate(.typing) }
             try snap("ai", wait: 0.65) { model.navigate(.ai) }
             try snap("permissions") { model.navigate(.permissions) }
+            AppUpdater.shared.pretend(available: true)   // 正式打的包里多一行「自动更新」
             try snap("general") { model.navigate(.general) }
             try snap("projects") { model.navigate(.projects) }
             model.navigate(.overview)

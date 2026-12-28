@@ -4,7 +4,7 @@
 
 ## 构建与运行
 
-需要 Apple 芯片的 Mac 和 Xcode 命令行工具（`xcode-select --install`），SDK 要 macOS 26 或更新。编出来的应用在 macOS 14 以上运行，随航触控需要 macOS 27 / iPadOS 27。项目不依赖第三方库，用 `swiftc` 直接编译，不用装 Homebrew 或完整的 Xcode。
+需要 Apple 芯片的 Mac 和 Xcode 命令行工具（`xcode-select --install`），SDK 要 macOS 26 或更新。编出来的应用在 macOS 14 以上运行，随航触控需要 macOS 27 / iPadOS 27。用 `swiftc` 直接编译，不用装 Homebrew 或完整的 Xcode。
 
 ```bash
 ./build.sh            # 构建 build/TapKite.app
@@ -48,6 +48,21 @@
 - 钥匙串里有好几张 Developer ID 时，用 `git config tapkite.releaseTeam <Team ID>` 登记用哪个团队的。
 - `scripts/release.sh --check` 检查这一版能不能发；不带参数就打包、公证，传成 GitHub Release 草稿，看过再公开。
 
+### 自动更新
+
+更新由 [Sparkle](https://sparkle-project.org) 做，只编进正式的 DMG：本机存着更新密钥时，`./build.sh dmg` 才带上它。自己编的版本不带，不联网查更新，设置里也没有这一行。
+
+```bash
+./build.sh update-key                 # 看更新密钥，没有就新建，打印公钥
+./build.sh update-key 导出 <文件>      # 备份私钥。丢了它，旧版只能靠 Developer ID 核对换密钥后的更新
+TAPKITE_UPDATES=1 ./build.sh fast     # 开发构建里也带上，用来试
+```
+
+- 版本、地址和公钥写在 `scripts/sparkle.sh`，下载 Sparkle 时核对校验和。私钥在 Developer ID 专用钥匙串里，不进仓库。
+- 更新信息 `appcast.xml` 和安装包一起放在 Release 里，由 `scripts/release.sh` 生成并签名。公开草稿后就生效，应用查的是最新那个 Release。
+- 旧版按 `CFBundleVersion` 比大小，每发一版都要加。
+- 什么时候重启由 `Sources/Updater.swift` 的 `UpdateMoment` 决定。调试时可以用 `defaults write app.tapkite.mac updateIdleSeconds -float 5` 把等的时间改短。
+
 ## 主窗口与整理
 
 - [主窗口测试](../Tests/WorkspaceTests/README.md)支持浅色、深色、标准窗口和小窗口。主工作区及手势指南支持 `⌘K` 跨页查找，记忆和记录支持 `⌘F`。
@@ -89,6 +104,7 @@
 | `Resources/pi-acp-bridge.mjs` | Pi 的 ACP 转换脚本（Node，无第三方依赖；随应用打包） |
 | `Sources/HIDTouchMonitor.swift` | HID 事件系统探针（诊断用） |
 | `Sources/SettingsWindow.swift`、`main.swift`、`Workspace.swift` | 菜单栏、手动启动和登录项分流、主窗口、外观、设置绑定与键盘操作 |
+| `Sources/Updater.swift` | 自动更新：开关、什么时候可以重启、重启后不弹窗口。Sparkle 只在正式打包时编进来 |
 | `Sources/MenuChoice.swift` | 菜单栏菜单里带勾的选项行（AI 后端、模型、推理强度、唤起后、各项开关）：点了不收菜单、勾当场挪过去、跟着变的字当场换；自绘成和系统的行一样（macOS 26 起，更早的系统照旧点了收起） |
 | `Sources/WorkspaceOverview.swift`、`WorkspaceLookup.swift`、`WorkspaceRecords.swift` | 概览、最近七天活动及按日跳转、跨页查找、对话与语音详情、来源筛选和删除确认 |
 | `Sources/WorkspaceSettings.swift`、`WorkspaceService.swift` | 五组设置、右侧手势预览、用户主动准备本机服务及取消、登录与就绪状态 |
@@ -182,6 +198,7 @@ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sour
 - `VoiceTypingTests`：按钮定位、文本分段、剪贴板快照
 - `PointerHitTests`：指针长按的命中判断（菜单、程序坞、透明覆盖层、本工具的卡片）
 - `MenuChoiceTests`：菜单里点了不收起的选项行。默认不开窗口：行的尺寸和系统的行对不对得上（拿系统菜单自己报的大小比）、勾那一栏留没留出来、菜单开着时就地更新（种类没变的不换行、变了的整层换）、点一下的回调；`live [目录]` 真开三个菜单各不到一秒（主屏幕右下角，不碰鼠标键盘）：合成出来的窗口里，同样内容的系统行和自绘行裁出来逐像素比（平时、选中、带小字），往自绘行上点一下菜单还开着、勾挪过去，全都没勾时系统的行也留着勾那一栏。换了系统大版本后先跑一遍 `live`。主程序 `--menu-dump` 打印整棵菜单（⟲ 标出点了不收的行），并核对照现在的设置再建一份去更新时各行都是就地改
+- `UpdaterTests`：自动更新里什么时候可以重启、重启后弹不弹窗口、设置和菜单里怎么说（不带 Sparkle，不联网）
 - `HUDDemo`：浮层演示
 - `ComposerTests`：字条的纯逻辑——去向列表和左边那一小块、选去向的快捷键（⌘N / ⌘1~9）、带上的东西的标签和预览（原文给多少、还有多少没给）、交给 Agent 的话里「另外指的几处」和附件、没发的草稿留多久、连按两下修饰键（和单按一下）、指一处的那几句说明、快捷键设置怎么解读、字条的窗口别伸到另一块屏幕上
 - `ComposerDemo`：字条的面板。`snapshot <目录>` 离屏画出各个状态（主程序 `--composer-snapshot <目录>` 同样）；`selftest [目录]` 真开面板走一遍（不拿键盘焦点）：打字长高、带东西换行、Tab 选去向、⌘N / ⌘1、⌘2… 选去向、鼠标停在标签上出预览、再按一次快捷键进指一处、发出的内容、Esc 留草稿再拿回来、输入框上选改写、说话进字条，接着两块屏幕上下排着时字条开在上面那块的底边附近、系统把窗口算在哪块屏幕（只有一块屏幕时这一步跳过）；`live` 在鼠标处开一张真的可以打字

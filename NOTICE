@@ -2,3 +2,7 @@ TapKite
 Copyright (c) 2026 Xiaohongshu.
 
 Licensed under the Apache License, Version 2.0. See the LICENSE file for details.
+
+The release builds of TapKite include Sparkle (https://sparkle-project.org),
+distributed under the MIT License. Its full license text is included in the app
+at Contents/Resources/Sparkle-LICENSE.txt.

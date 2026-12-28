@@ -76,6 +76,8 @@ final class DailyPageNavigator: ObservableObject {
     func clearDrafts() {
         for r in readings.values { r.clearDraft() }
     }
+
+    var hasDraft: Bool { readings.values.contains { !$0.draft.isEmpty } }
 }
 
 /// 后台整理的开关和状态（和记忆页是同一份：MemoryDream）
