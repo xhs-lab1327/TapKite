@@ -2,11 +2,11 @@
 
 这是一个人维护的项目，回复可能不快。报问题、提建议、发改动都欢迎。改动比较大时，先开个 issue 说一下想法，免得白做。
 
-**In English:** Bug reports and pull requests are welcome in English. Build with `./build.sh` (Apple silicon, Xcode or its command line tools with the macOS 26 SDK or later, no third-party libraries) and test with `scripts/test.sh`. For larger changes, please open an issue first. Logs contain what you said and window titles, so review them before posting. Report security problems privately, see [SECURITY.md](SECURITY.md). Contributions are licensed under Apache-2.0.
+**In English:** Bug reports and pull requests are welcome in English. Build with `./build.sh` (Apple silicon, Xcode or its command line tools with the macOS 26 SDK or later) and test with `scripts/test.sh`. For larger changes, please open an issue first. Logs contain what you said and window titles, so review them before posting. Report security problems privately, see [SECURITY.md](SECURITY.md). Contributions are licensed under Apache-2.0.
 
 ## 构建
 
-需要 Apple 芯片的 Mac 和带 macOS 26 以上 SDK 的 Xcode 或命令行工具，没有第三方库。编出来的应用在 macOS 14 以上运行。
+需要 Apple 芯片的 Mac 和带 macOS 26 以上 SDK 的 Xcode 或命令行工具。编出来的应用在 macOS 14 以上运行。
 
 ```bash
 ./build.sh            # 构建 build/TapKite.app

@@ -51,7 +51,7 @@ cd TapKite
 ./build.sh install     # build, install to ~/Applications, and launch
 ```
 
-The app itself has no third-party dependencies. The adapters for AI features are downloaded from npm only when you click 准备本机服务 (Prepare Local Service).
+The adapters for AI features are downloaded from npm only when you click 准备本机服务 (Prepare Local Service).
 
 1. On first launch, follow the guide: choose 按住说话 (hold to speak) or 按住打字 (hold to type), then grant permissions. Speaking needs **Microphone** and **Speech Recognition**. Controlling other apps needs **Accessibility**.
 2. Try it on the practice desktop, or click 跳过练习 (Skip practice).
