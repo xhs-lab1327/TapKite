@@ -77,6 +77,7 @@ TAPKITE_UPDATES=1 ./build.sh fast     # 开发构建里也带上，用来试
 | 文件 | 职责 |
 |---|---|
 | `Sources/TouchLayer.swift` | 触控层：桌面层、标题栏触控条、全屏层，手势识别，鼠标穿透，触摸转发、滚动模拟，自愈，隐藏指针 |
+| `Sources/PointerGate.swift` | 主动事件 tap 的独立线程：扣不扣一次按下最多等主线程 80ms（已在处理的 250ms），等不到就放行，已扣下的由它补发给应用；主线程卡住不拖住别的应用的点按 |
 | `Sources/PointerHit.swift` | 指针长按时判断按下点下面是什么（桌面 / 普通窗口 / 菜单、程序坞等），跳过点击会穿过的透明覆盖层 |
 | `Sources/Coordinator.swift` | 会话调度：长按 → 聆听 → 识别 → 解析 → 执行 → 反馈；语音输入会话 |
 | `Sources/SpeechEngine.swift` | 语音识别（SFSpeechRecognizer + AVAudioEngine），按住说话 / 静音自动结束；长按成立前提前开麦克风留一段预录（`warmUp`）、松手后多听一小段（`finish` 的 `tail`） |

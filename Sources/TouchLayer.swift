@@ -1536,7 +1536,39 @@ final class TouchLayer {
         let pid = ev.getIntegerValueField(.eventSourceUnixProcessID)
         return pid == 0 || (debugHardwarePid > 0 && pid == Int64(debugHardwarePid) && UserDefaults.standard.bool(forKey: "debugHooks"))
     }
-    private var press: PointerPress?
+    /// 主动 tap 在自己的线程上回话，状态都在主线程（见 PointerGate.swift）
+    private let gate = PointerGate()
+    private var pressStored: PointerPress?
+    /// 眼下这次按下。每次改动都公布给监听线程；主线程没空时它可能已经替我们交还了扣着的按下，读的时候先对上
+    private var press: PointerPress? {
+        get {
+            if let pr = pressStored, pr.phase == .pending, gate.isTaken(pr.id) { settleTaken() }
+            return pressStored
+        }
+        set {
+            pressStored = newValue
+            var p = PointerGate.Press()
+            if let pr = newValue {
+                p.id = pr.id
+                p.button = pr.button
+                p.byFinger = pr.heldByFinger
+                switch pr.phase {
+                case .pending: p.route = .pending; p.events = pr.events
+                case .watching, .passing: p.route = .flowing
+                case .owned, .discarded: p.route = .held
+                }
+            }
+            gate.publish(p)
+        }
+    }
+    /// 监听线程已经把扣着的按下补发给了应用：这里只记成「应用自己收着」，不再发第二遍
+    private func settleTaken() {
+        guard var pr = pressStored else { return }
+        pr.events = []
+        pr.phase = .passing
+        pr.downDelivered = true
+        press = pr
+    }
     private var pressSeq = 0
     /// 被动监听按真实投递顺序看到的每个键的最后状态（含本工具补发的、本 tap 被系统停用时直接放行的）；键：0 左 1 右
     private var observedButton: [Int64: (down: Bool, time: TimeInterval, at: CGPoint, hardware: Bool, pencil: Bool)] = [:]
@@ -1567,8 +1599,8 @@ final class TouchLayer {
 
     /// 这次按下之后已经出现过抬起，只是没经过本 tap（被系统直接放行了）
     private func upPassedBy(_ pr: PointerPress) -> Bool {
-        guard pr.downStamp > 0, let s = observedUpStamp[pr.button] else { return false }
-        return s > pr.downStamp
+        guard pr.downStamp > 0 else { return false }
+        return max(observedUpStamp[pr.button] ?? 0, gate.passedUp(pr.button) ?? 0) > pr.downStamp
     }
 
     /// 硬件层此刻有没有键按着。触控板只有一个物理按键，双指按下是驱动转成的右键：左右任一按着都算
@@ -1587,6 +1619,10 @@ final class TouchLayer {
     func testFeedPointer(_ type: CGEventType, _ ev: CGEvent) -> Bool {
         handlePointerPress(type, ev).map { $0.takeUnretainedValue() === ev } ?? false
     }
+
+    /// 从别的线程喂给监听线程那一头（主线程可以正卡着）；返回 true = 放行
+    func testWireGate() { wireGate() }
+    func testFeedGate(_ type: CGEventType, _ ev: CGEvent) -> Bool { gate.handle(type, ev) }
 
     /// 这次按下的键其实已经松开了（主线程忙、tap 超时时，抬起事件会被丢掉，谁都收不到）。
     /// 随航的 Apple Pencil 不经硬件按键状态，不能这样判断；触控板双指按下是驱动转成的右键，左右任一按着都算没松
@@ -1667,27 +1703,48 @@ final class TouchLayer {
         }
         mask |= 1 << 33 | 1 << 34   // 快速查看 / 压力（用力按 = 查询，终端里会把字词框出来）
         let cb: CGEventTapCallBack = { _, type, ev, refcon in
+            // 这里在监听线程上：只碰 gate，别的状态都归主线程
             let me = Unmanaged<TouchLayer>.fromOpaque(refcon!).takeUnretainedValue()
+            let pass = Unmanaged.passUnretained(ev)
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                // 停用期间事件都直接到应用，不耽误谁。先核对授权再恢复，等主线程有空
+                MainRelay.post { me.recoverPointerTap(active: true) }
+                return pass
+            }
+            // 只管真实硬件事件：本工具补发的、其它应用合成的（自动化工具等）一律放行
+            guard !EventSynth.isSynthetic(ev), me.isHardwareEvent(ev) else { return pass }
             let t0 = DispatchTime.now().uptimeNanoseconds
-            let r = me.handlePointerPress(type, ev)
+            let r = me.gate.handle(type, ev)
             me.notePressTapTiming(type, ev, startedNs: t0)
-            return r
+            return r ? pass : nil
         }
+        wireGate()
         pressTap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                      eventsOfInterest: mask, callback: cb, userInfo: Unmanaged.passUnretained(self).toOpaque())
         guard let t = pressTap else {
             if !pressTapFailed { pressTapFailed = true; Log.info("指针长按：创建事件 tap 失败") }
             return
         }
-        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, t, 0), .commonModes)
+        TapThread.shared.add(t)
         CGEvent.tapEnable(tap: t, enable: true)
         let on = [PointerSource.pencil, .trackpad, .mouse].filter { $0.enabled }.map { $0.rawValue }
         Log.info("指针长按：已启用（\(on.joined(separator: "、"))）")
     }
 
+    private func wireGate() {
+        gate.decide = { [unowned self] type, ev, delivered in
+            trackLostUp(type, ev)
+            return handlePointerPress(type, ev, delivered: delivered, age: (Self.eventAgeMs(ev, nowNs: DispatchTime.now().uptimeNanoseconds) ?? 0) / 1000) != nil
+        }
+        gate.forget = { [unowned self] ev in
+            // 扣下的回话晚了，按下已经放行给应用
+            if let pr = press, pr.phase == .pending, pr.downStamp == ev.timestamp { press = nil }
+        }
+    }
+
     // MARK: 诊断：按键事件到本 tap 晚了多久、处理多久，抬起有没有到
-    // 这个 tap 跑在主线程上，系统里每一次鼠标按下 / 抬起都要等它回话：主线程一卡，所有应用的点按都跟着卡
-    // （主线程卡在哪由 MainThreadWatch 记）。抬起没经过本 tap 的，应用多半也没收到，会一直等抬起（再点一下才有反应）
+    // 这个 tap 在自己的线程上（PointerGate.swift），等主线程最多 80ms（已经在处理的 250ms），主线程卡住也不会拖住别的应用。
+    // 抬起没经过本 tap 的，应用多半也没收到，会一直等抬起（再点一下才有反应）
 
     /// 本 tap 看到的、还没配上抬起的硬件按下；键：0 左 1 右
     private var tapSeenDown: [Int64: (time: TimeInterval, at: CGPoint, source: PointerSource, upPolls: Int)] = [:]
@@ -1697,15 +1754,20 @@ final class TouchLayer {
         guard isDown || type == .leftMouseUp || type == .rightMouseUp, !EventSynth.isSynthetic(ev), isHardwareEvent(ev) else { return }
         let spent = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
         let late = Self.eventAgeMs(ev, nowNs: t0)
-        let b: Int64 = type == .leftMouseDown || type == .leftMouseUp ? 0 : 1
         if (late ?? 0) > 100 || spent > 30 {
-            let what = (b == 0 ? "左键" : "右键") + (isDown ? "按下" : "抬起")
-            Log.diag("指针 tap：\(what) (\(Int(ev.location.x)),\(Int(ev.location.y))) 到本工具时已经过了 \(late.map { "\(Int($0))ms" } ?? "?")，本工具处理 \(Int(spent))ms")
+            let what = (type == .leftMouseDown || type == .leftMouseUp ? "左键" : "右键") + (isDown ? "按下" : "抬起")
+            Log.diag("指针 tap：\(what) (\(Int(ev.location.x)),\(Int(ev.location.y))) 到本工具时已经过了 \(late.map { "\(Int($0))ms" } ?? "?")，等本工具回话 \(Int(spent))ms")
         }
-        if isDown {
-            tapSeenDown[b] = (ProcessInfo.processInfo.systemUptime, ev.location, PointerSource(subtype: ev.getIntegerValueField(.mouseEventSubtype)), 0)
-        } else {
-            tapSeenDown[b] = nil
+    }
+
+    /// 主线程上：记下按下，配上抬起就划掉（checkLostUps 查没配上的）
+    private func trackLostUp(_ type: CGEventType, _ ev: CGEvent) {
+        switch type {
+        case .leftMouseDown, .rightMouseDown:
+            tapSeenDown[type == .leftMouseDown ? 0 : 1] = (ProcessInfo.processInfo.systemUptime, ev.location, PointerSource(subtype: ev.getIntegerValueField(.mouseEventSubtype)), 0)
+        case .leftMouseUp, .rightMouseUp:
+            tapSeenDown[type == .leftMouseUp ? 0 : 1] = nil
+        default: break
         }
     }
 
@@ -1739,7 +1801,9 @@ final class TouchLayer {
         }
     }
 
-    private func handlePointerPress(_ type: CGEventType, _ ev: CGEvent) -> Unmanaged<CGEvent>? {
+    /// 主线程上决定一个事件：nil = 扣下。delivered：应用已经收到它了（主线程没空时监听线程先放行的），只更新状态、扣不住了。
+    /// age：事件发生到现在过了多少秒（主线程卡过就不是 0）
+    private func handlePointerPress(_ type: CGEventType, _ ev: CGEvent, delivered: () -> Bool = { false }, age: TimeInterval = 0) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(ev)
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             recoverPointerTap(active: true)
@@ -1752,12 +1816,12 @@ final class TouchLayer {
             guard hasGlobalAccess() else { stop(accessRevoked: true); return pass }
         }
         let p = ev.location
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = ProcessInfo.processInfo.systemUptime - age
         if type.rawValue == 33 || type.rawValue == 34 {
             // 扣着按下期间的压力 / 快速查看：一样扣下，交还应用时按原顺序补发（hold 里有为什么）。
             // 接管说话的这次按下不交还，用力按也就不会让应用弹「查询」
             guard var pr = press, pr.phase == .pending || pr.phase == .owned || pr.phase == .discarded else { return pass }
-            if pr.phase != .discarded { pr.hold(ev); press = pr }
+            if pr.phase != .discarded, !delivered() { pr.hold(ev); press = pr }
             return nil
         }
         // 手指还搭在触控板上、接着听的这次按住：途中又按下去的拖动、抬起都算它的
@@ -1768,12 +1832,12 @@ final class TouchLayer {
             if PointerSource(subtype: ev.getIntegerValueField(.mouseEventSubtype)) == .trackpad, holdsByFinger() { return nil }
             if finishStalePress() {
                 // 刚替上一次补发的抬起（等）排在这次按下后面：这次按下也挪到它们后面补发，应用才按顺序收到。这次不再看长按
-                EventSynth.repost(ev)
+                if !delivered() { EventSynth.repost(ev) }
                 return nil
             }
             guard PointerSource(subtype: ev.getIntegerValueField(.mouseEventSubtype)).enabled else { return pass }
             if type == .leftMouseDown { lastPointerDown = (now, p) }
-            return beginPress(ev, right: type == .rightMouseDown) ? nil : pass
+            return beginPress(ev, right: type == .rightMouseDown, delivered: delivered(), age: age) ? nil : pass
         case .leftMouseDragged, .rightMouseDragged:
             guard var pr = press, pr.phase != .passing, pr.right == (type == .rightMouseDragged) else { return pass }
             let moved = hypot(p.x - pr.start.x, p.y - pr.start.y)
@@ -1784,7 +1848,7 @@ final class TouchLayer {
                 return pass
             }
             if pr.phase == .discarded { return nil }
-            pr.hold(ev)
+            if !delivered() { pr.hold(ev) }
             press = pr
             // 应用已经收到按下的（内容区）：还没开始说话（正在看是不是输入框）就挪开，和扣着时一样按拖动算
             let cancelReach = pr.downDelivered && !pr.started ? tolerance : Self.ownedCancelReach(heldFor: now - pr.ownedAt)
@@ -1819,14 +1883,14 @@ final class TouchLayer {
                 press = nil
                 return nil
             case .pending:
-                pr.hold(ev)
+                if !delivered() { pr.hold(ev) }
                 pr.ended = true
                 press = pr
                 releasePress()   // 只是点按：补发按下 + 抬起
                 return nil
             case .owned:
                 if holdsByFinger() { return nil }   // 按键弹起了，手指还在板上：接着听
-                ownedPressEnded(ev, at: p)
+                ownedPressEnded(delivered() ? nil : ev, at: p)
                 return nil
             }
         default:
@@ -1933,7 +1997,7 @@ final class TouchLayer {
         return true
     }
 
-    private func beginPress(_ ev: CGEvent, right: Bool) -> Bool {
+    private func beginPress(_ ev: CGEvent, right: Bool, delivered: Bool, age: TimeInterval) -> Bool {
         guard running, Settings.shared.enabled else { return false }
         // 带修饰键的点击（⌘ 点、⇧ 点、⌃ 点 = 右键…）照常
         guard ev.flags.intersection([.maskCommand, .maskShift, .maskControl, .maskAlternate]).isEmpty else { return false }
@@ -1949,6 +2013,8 @@ final class TouchLayer {
         // 窗口内容区：不扣住，按下直接交给应用，只在旁边看是不是长按（见本节开头）
         var watch = false
         if case .textField = action, contentPressNeedsHold?(p) != true { watch = true }
+        // 主线程没空时已经放行了：要扣住才行的（标题栏、桌面、AI、选着字的输入框）这次就当普通点按
+        if delivered, !watch { return false }
         pressSeq += 1
         let id = pressSeq
         var pr = PointerPress(id: id, source: PointerSource(subtype: ev.getIntegerValueField(.mouseEventSubtype)), right: right,
@@ -1956,7 +2022,7 @@ final class TouchLayer {
         if watch { pr.phase = .watching; pr.downDelivered = true }
         press = pr
         pointerActivity()   // 扣住的事件到不了被动监听：这里同样让触控层切穿透
-        DispatchQueue.main.asyncAfter(deadline: .now() + Settings.shared.longPressDuration) { [weak self] in self?.pressTimerFired(id) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(delivered ? 0.05 : 0, Settings.shared.longPressDuration - age)) { [weak self] in self?.pressTimerFired(id) }
         let intent: PressIntent
         switch action {
         case .ai: intent = .ai
@@ -1999,6 +2065,7 @@ final class TouchLayer {
     /// 按住不动到长按时长：本工具接管
     private func pressTimerFired(_ id: Int) {
         guard var pr = press, pr.id == id, pr.phase == .pending || pr.phase == .watching else { return }
+        if pr.phase == .pending, !gate.claim(id) { settleTaken(); return }
         let watching = pr.phase == .watching
         // 其实早松手了（抬起没经过本 tap）：不是长按，交还成一次点按（应用自己收着的就不用管了）
         if endedUnseen(pr) { if watching { press = nil } else { releasePress() }; return }
@@ -2068,6 +2135,7 @@ final class TouchLayer {
     /// 把这次按下交还给应用：扣住的事件按原顺序补发（含已发生的抬起），之后的直接放行
     private func releasePress() {
         guard var pr = press, pr.phase == .pending || pr.phase == .owned else { return }
+        if pr.phase == .pending, !gate.claim(pr.id) { settleTaken(); return }
         if pr.heldByFinger { discardPress(); press = nil; return }   // 按键早已弹起：再补发按下，应用会以为一直按着
         if pr.phase == .owned {
             touchActive = false

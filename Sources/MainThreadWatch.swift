@@ -1,6 +1,5 @@
 // MainThreadWatch.swift — 诊断：主线程卡住多久、卡在哪
-// 指针长按的主动事件 tap 跑在主线程上：主线程卡住时，系统里所有鼠标按键事件都在排队等本工具
-// （访达里点了没反应，下一次点击时上一次的反应才出来）。后台线程每 100ms 敲一下主线程，超过 300ms 没回应就抓一次
+// 主动事件 tap 已经搬到自己的线程（PointerGate.swift），主线程卡住不再拖住别的应用的点按；但卡片、手势还是会跟着停。后台线程每 100ms 敲一下主线程，超过 300ms 没回应就抓一次
 // 主线程的调用栈；回应后把卡了多久和调用栈写进诊断日志。本工具自己的帧记成「TapKite+0x偏移」，用
 //   atos -o ~/Applications/TapKite.app/Contents/MacOS/TapKite -l 0x100000000 <0x100000000+偏移>
 // 还原成函数名。
@@ -63,7 +62,7 @@ final class MainThreadWatch {
         if ms >= Self.logThresholdMs {
             lock.lock(); lastStall = (ProcessInfo.processInfo.systemUptime, ms); lock.unlock()
             let stack = sample.isEmpty ? "（没抓到调用栈）" : "\n" + Self.symbolicate(sample)
-            Log.diag("主线程卡了 \(Int(ms))ms（这期间系统里所有鼠标按键事件都在等本工具的事件 tap）\(stack)")
+            Log.diag("主线程卡了 \(Int(ms))ms\(stack)")
         }
         q.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.ping() }
     }

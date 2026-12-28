@@ -374,6 +374,119 @@ reset()
 check(down(300, 1100), "关掉后同一处直接放行")
 check(up(300, 1100) && posted.isEmpty, "抬起放行、不补发")
 
+// ---- 主线程卡住时：事件从监听线程那一头进来，不能拖住点按，应用收到的也得是完整的一次 ----
+gap()
+reset()
+T.testWireGate()
+let sinkLock = NSLock()
+EventSynth.testSink = { e in sinkLock.lock(); posted.append(e); sinkLock.unlock() }
+/// 应用实际收到的：放行的加上补发的，按先后
+var app: [String] = []
+func stamped(_ type: CGEventType, _ x: CGFloat, _ y: CGFloat) -> CGEvent {
+    let e = mouse(type, x, y); e.timestamp = DispatchTime.now().uptimeNanoseconds; return e
+}
+/// 在监听线程上按顺序喂（at：相对开始的秒数），主线程从 stall.0 起卡 stall.1 秒；返回每个事件等回话的毫秒数
+func feedGate(_ steps: [(at: Double, type: CGEventType, x: CGFloat, y: CGFloat)], stall: (Double, Double)?, settle: Double = 0.6) -> [Double] {
+    var waits: [Double] = []
+    app = []
+    EventSynth.testSink = { e in sinkLock.lock(); posted.append(e); app.append(name(e)); sinkLock.unlock() }
+    let start = DispatchTime.now()
+    let done = DispatchSemaphore(value: 0)
+    Thread.detachNewThread {
+        for s in steps {
+            let due = start + s.at
+            if due > .now() { Thread.sleep(forTimeInterval: Double(due.uptimeNanoseconds - DispatchTime.now().uptimeNanoseconds) / 1e9) }
+            let e = stamped(s.type, s.x, s.y)
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            let pass = T.testFeedGate(s.type, e)
+            waits.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6)
+            if pass { sinkLock.lock(); app.append(name(e)); sinkLock.unlock() }
+        }
+        done.signal()
+    }
+    if let stall { spin(stall.0); Thread.sleep(forTimeInterval: stall.1) }
+    let limit = Date().addingTimeInterval(10)
+    while done.wait(timeout: .now()) != .success, Date() < limit { spin(0.01) }
+    spin(settle)
+    return waits
+}
+/// 问一次最多 80ms，留些调度的余量
+let maxWait = 160.0
+
+var w = feedGate([(0.05, .leftMouseDown, 300, 300), (0.1, .leftMouseUp, 300, 300)], stall: nil)
+check(app == ["down", "up"] && w.max()! < 50, "主线程有空：内容区点按照常", "\(app) \(w)")
+w = feedGate([(0.05, .leftMouseDown, 50, 300), (0.1, .leftMouseUp, 50, 300)], stall: nil)
+check(app == ["down", "up"] && posted.count == 2, "主线程有空：桌面点按扣下再补发，一次不多", "\(app)")
+gap(); reset()
+
+w = feedGate([(0.1, .leftMouseDown, 300, 300), (0.25, .leftMouseUp, 300, 300), (0.3, .leftMouseDown, 300, 300), (0.4, .leftMouseUp, 300, 300),
+              (0.5, .leftMouseDown, 50, 300), (0.6, .leftMouseUp, 50, 300)], stall: (0.05, 1.5))
+check(app == ["down", "up", "down", "up", "down", "up"], "卡住 1.5 秒：三次点按应用都收到，不多不少", "\(app)")
+check(w.max()! < maxWait, "卡住时一次点按最多耽误约 80ms", "\(w)")
+check(w.dropFirst().max()! < 20, "知道主线程卡着以后，后面的点按不再等", "\(w)")
+check(!T.pressInFlight && rec.log.isEmpty, "回过神来不把旧的点按当成长按", "\(rec.log)")
+gap(); reset()
+
+w = feedGate([(0.02, .rightMouseDown, 700, 300), (0.2, .rightMouseUp, 700, 300)], stall: (0.08, 1.0))
+check(app == ["rdown", "rup"], "右键扣着时主线程卡住：由监听线程补发，回过神来不再发第二遍", "\(app)")
+check(w.max()! < maxWait && rec.log.isEmpty, "右键点按最多耽误约 80ms", "\(w) \(rec.log)")
+gap(); reset()
+
+var dragSteps: [(at: Double, type: CGEventType, x: CGFloat, y: CGFloat)] = [(0.02, .leftMouseDown, 50, 300)]
+for i in 0..<20 { dragSteps.append((0.15 + Double(i) * 0.02, .leftMouseDragged, 50 + CGFloat(i) * 5, 300)) }
+dragSteps.append((0.7, .leftMouseUp, 150, 300))
+w = feedGate(dragSteps, stall: (0.08, 1.0))
+check(app.first == "down" && app.last == "up" && app.filter { $0 == "drag" }.count == 20 && app.count == 22, "扣着时卡住又在拖：按下、每一步拖动、抬起都到", "\(app)")
+check(w.reduce(0, +) < maxWait + 60, "整段拖动只等一次", "\(w)")
+gap(); reset()
+
+w = feedGate([(0.02, .leftMouseDown, 50, 300), (0.7, .leftMouseUp, 50, 300)], stall: (0.4, 1.0))
+check(app.isEmpty && rec.log == ["began", "ended"], "说话中主线程卡住：应用始终没收到这次按下，松手照样结束", "\(app) \(rec.log)")
+check(w.max()! < 50, "说话中松手不用等主线程", "\(w)")
+gap(); reset()
+
+T.testButtonsDown = true
+w = feedGate([(0.1, .leftMouseDown, 300, 300), (1.4, .leftMouseUp, 300, 300)], stall: (0.05, 0.4))
+check(rec.log == ["ended"], "卡了 0.4 秒还按着：输入框的长按照样接上", "\(rec.log)")
+check(app == ["down", "up"], "应用收到的是完整的一次点按", "\(app)")
+gap(); reset()
+
+// 随机的点按、拖动碰上随机的卡顿：每个键的按下和抬起必须一一对上，不重不漏
+struct Dice: RandomNumberGenerator { var s: UInt64 = 20261224; mutating func next() -> UInt64 { s = s &* 6364136223846793005 &+ 1442695040888963407; return s ^ (s >> 29) } }
+var dice = Dice()
+var bad: [String] = []
+var slowest = 0.0
+for round in 0..<40 {
+    var steps: [(at: Double, type: CGEventType, x: CGFloat, y: CGFloat)] = []
+    var t = 0.01
+    var ups = 0
+    for _ in 0..<4 {
+        let right = Int.random(in: 0..<3, using: &dice) == 0
+        let x: CGFloat = Bool.random(using: &dice) ? 50 : 400
+        steps.append((t, right ? .rightMouseDown : .leftMouseDown, x, 300))
+        if Bool.random(using: &dice) { t += 0.02; steps.append((t, right ? .rightMouseDragged : .leftMouseDragged, x + 30, 300)) }
+        t += Double.random(in: 0.01...0.1, using: &dice)
+        steps.append((t, right ? .rightMouseUp : .leftMouseUp, x, 300)); ups += 1
+        t += Double.random(in: 0.01...0.12, using: &dice)
+    }
+    let ws = feedGate(steps, stall: (Double.random(in: 0...0.3, using: &dice), Double.random(in: 0.02...0.5, using: &dice)), settle: 0.35)
+    slowest = max(slowest, ws.max()!)
+    var held: Set<String> = []
+    var ok = true
+    for e in app {
+        if e == "down" || e == "rdown" { ok = ok && held.insert(e).inserted }
+        if e == "up" { ok = ok && held.remove("down") != nil }
+        if e == "rup" { ok = ok && held.remove("rdown") != nil }
+    }
+    let n = app.filter { $0 == "up" || $0 == "rup" }.count
+    if !ok || !held.isEmpty || n != ups || T.pressInFlight { bad.append("第 \(round) 轮 \(app) \(rec.log)") }
+    rec.log = []
+}
+check(bad.isEmpty, "随机卡顿 40 轮：按下抬起一一对上", "\n" + bad.prefix(6).joined(separator: "\n"))
+check(slowest < 300, "随机卡顿里最慢的一次点按", "\(slowest)ms")
+print("主线程随机卡顿时，最慢的一次点按等了 \(Int(slowest))ms")
+EventSynth.testSink = { posted.append($0) }
+
 // 系统停用监听时先核对授权。只投递伪造事件，不创建真实 tap。
 gap()
 reset()
