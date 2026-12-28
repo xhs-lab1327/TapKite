@@ -175,7 +175,8 @@ final class PointerGate {
             takenID = p.id
             press.route = .flowing
             if !isUp { bypass.insert(p.button) }
-            let e = press.events
+            // 主线程可能恰好已经把眼下这个事件也扣进去、公布了，还没来得及补发：它在下面单独发，这里去掉，免得发两遍
+            let e = press.events.filter { !($0.type == copy.type && $0.timestamp == copy.timestamp) }
             press.events = []
             return e
         }

@@ -1564,6 +1564,8 @@ final class TouchLayer {
     /// 监听线程已经把扣着的按下补发给了应用：这里只记成「应用自己收着」，不再发第二遍
     private func settleTaken() {
         guard var pr = pressStored else { return }
+        // 抬起也已经由它发了：这次到此为止。留着的话，下一次按下会以为没收到抬起，又给应用补一个
+        if pr.ended { press = nil; return }
         pr.events = []
         pr.phase = .passing
         pr.downDelivered = true
@@ -1916,6 +1918,7 @@ final class TouchLayer {
         switch pr.phase {
         case .owned:
             // 还在看是不是输入框的这次就此作废（结果回来时已经对不上）：应用收到过按下的，补上抬起
+            if pr.probing { touchActive = false }
             posted = pr.probing ? completeDeliveredClick(pr, up: up) : ownedPressEnded(up, at: at)
         case .pending:
             if let up { press?.events.append(up) }
