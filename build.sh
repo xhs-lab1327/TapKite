@@ -204,7 +204,10 @@ cp Resources/pi-acp-bridge.mjs "$APP/Contents/Resources/"
 DEVID=""
 if [ -f "$DEVID_KC" ] && [ -f "$DEVID_PASS" ]; then
   security unlock-keychain -p "$(cat "$DEVID_PASS")" "$DEVID_KC"
-  DEVID=$(with_keychain "$DEVID_KC" security find-identity -v -p codesigning "$DEVID_KC" | awk '/Developer ID Application/ {print $2; exit}')
+  # 登记过团队（git config tapkite.releaseTeam <Team ID>）就只认它的证书：钥匙串里可能不止一张。没登记就取第一张
+  TEAM=$(git config tapkite.releaseTeam 2>/dev/null || true)
+  DEVID=$(with_keychain "$DEVID_KC" security find-identity -v -p codesigning "$DEVID_KC" | grep "Developer ID Application" | grep -F "${TEAM:+($TEAM)}" | awk 'NR == 1 {print $2}')
+  [ -n "$DEVID" ] || [ -z "$TEAM" ] || die "钥匙串里没有团队 $TEAM 的 Developer ID 证书，先运行 ./build.sh devid-import"
 fi
 if [ -n "$DEVID" ]; then
   # 强化运行时；DMG 版带安全时间戳（公证要求），开发版不联网取时间戳

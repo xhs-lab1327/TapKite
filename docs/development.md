@@ -45,6 +45,8 @@
 - 从自签名换到 Developer ID 后代码身份变了，系统权限要重新授权一次。
 - 没导入 Developer ID 时 `./build.sh dmg` 会直接报错；导入了但没存公证凭据，会跳过公证，别人第一次打开要在「隐私与安全性」里点「仍要打开」。
 - 证书和密钥只存在本机的专用钥匙串里，不进仓库，也不改动登录钥匙串。
+- 钥匙串里有好几张 Developer ID 时，用 `git config tapkite.releaseTeam <Team ID>` 登记用哪个团队的。
+- `scripts/release.sh --check` 检查这一版能不能发；不带参数就打包、公证，传成 GitHub Release 草稿，看过再公开。
 
 ## 主窗口与整理
 
