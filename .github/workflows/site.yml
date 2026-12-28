@@ -1,0 +1,53 @@
+# 官网：site/ 有改动就检查，合进 main 后自动部署到 GitHub Pages。
+# 仓库设置里要先把 Pages 的来源选成「GitHub Actions」。
+name: 官网
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", "scripts/site-*.py", ".github/workflows/site.yml"]
+  pull_request:
+    paths: ["site/**", "scripts/site-*.py", ".github/workflows/site.yml"]
+  workflow_dispatch:   # 也可以在 Actions 页面手动再部署一次
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: 检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 英文页和中文页对得上，引用的文件都在
+        run: python3 scripts/site-check.py
+      - name: 整理要发布的文件
+        run: |
+          mkdir _site
+          cp -R site/. _site/
+          rm _site/README.md
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf   # v5.0.1
+        with:
+          path: _site
+
+  deploy:
+    name: 部署
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346   # v5.0.1
