@@ -80,5 +80,4 @@ let ly=scrollY;addEventListener('scroll',()=>{if(Math.abs(scrollY-ly)>6){$('head
 /* 胶囊里的声纹 */
 const DC=$$('.cs canvas').map(c=>{c.width=300;c.height=144;return{c,x:c.getContext('2d'),ai:c.parentNode.classList.contains('ai')}});let dl=0;
 function dots(now){if(now-dl<40&&dl)return;dl=now;for(const{c,x,ai}of DC){if(act!==c.closest('section')&&!still)continue;const t=now/1000;x.clearRect(0,0,300,144);for(let a=0;a<11;a++){const L=.3+1.9*Math.pow(Math.abs(Math.sin(t*4+a*.9)*Math.cos(t*2.3-a*.55)),.8);for(let b=0;b<5;b++){x.globalAlpha=C(L-Math.abs(b-2)+.6,.16,1);x.fillStyle=ai?`hsl(${lp(205,325,a/10)} 95% 68%)`:'#fff';x.beginPath();x.arc(16+a*26.5,20+b*26,8.5,0,7);x.fill()}}}}
-if($('#cp'))$('#cp').onclick=async e=>{const b=e.target;try{await navigator.clipboard.writeText($('#cmd').textContent);b.textContent=tr('已复制','Copied')}catch{getSelection().selectAllChildren($('#cmd'));b.textContent=tr('已选中，按 ⌘C','Selected, press ⌘C')}setTimeout(()=>b.textContent=tr('复制','Copy'),2000)};
 (function loop(now){wall(now);storm(now);if(!still||!dl)dots(now);requestAnimationFrame(loop)})(performance.now());

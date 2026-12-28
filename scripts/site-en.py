@@ -36,7 +36,7 @@ R=[('lang="zh-CN"','lang="en"'),('<title>TapKite：按住，说一句，它去�
 ('你在写周报，三件事收到右上角同时在办；其中一件变成琥珀色等你选时间，选完继续办，办完打上绿勾','While you write a weekly update, three tasks run in the top-right corner. One turns amber so you can pick a time, then finishes with a green check'),
 ('</i>周报<','</i>Weekly update<'),('这周做了什么','This week'),('第 7 版需求定下来了，上传失败的问题也修好了。下周先做英文界面，再约大家对进度。','Requirements v7 are final, and the upload failures are fixed. Next week: the English interface first, then a progress check with everyone.'),
 ('找爬山的照片','Find the hike photos'),('在翻「下载」里的图片…','Going through Downloads…'),('画每月销量图','Chart monthly sales'),('在算每月卖出多少…','Adding up each month…'),('订周六的位子','Book Saturday dinner'),('在看哪几个时间有位…','Checking open times…'),('还有 1 件要你拍板','1 decision for you'),('正在订 18:00 的大桌…','Booking the 6:00 PM table…'),('完成了 · 点开看','Done · Open to see'),
-('按一下，就开干','One press. Off it goes.'),('>复制<','>Copy<')]
+('按一下，就开干','One press. Off it goes.')]
 R.sort(key=lambda r:-len(r[0])) 
 for a,b in R:
     assert a in h,a
