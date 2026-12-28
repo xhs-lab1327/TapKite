@@ -385,6 +385,8 @@ var app: [String] = []
 func stamped(_ type: CGEventType, _ x: CGFloat, _ y: CGFloat) -> CGEvent {
     let e = mouse(type, x, y); e.timestamp = DispatchTime.now().uptimeNanoseconds; return e
 }
+/// 主线程开始卡、卡完比说好的晚了多少毫秒
+var gateLate = 0.0
 /// 在监听线程上按顺序喂（at：相对开始的秒数），主线程从 stall.0 起卡 stall.1 秒；返回每个事件等回话的毫秒数
 func feedGate(_ steps: [(at: Double, type: CGEventType, x: CGFloat, y: CGFloat)], stall: (Double, Double)?, settle: Double = 0.6) -> [Double] {
     var waits: [Double] = []
@@ -392,7 +394,7 @@ func feedGate(_ steps: [(at: Double, type: CGEventType, x: CGFloat, y: CGFloat)]
     EventSynth.testSink = { e in sinkLock.lock(); posted.append(e); app.append(name(e)); sinkLock.unlock() }
     let start = DispatchTime.now()
     let done = DispatchSemaphore(value: 0)
-    Thread.detachNewThread {
+    let feeder = Thread {
         for s in steps {
             let due = start + s.at
             if due > .now() { Thread.sleep(forTimeInterval: Double(due.uptimeNanoseconds - DispatchTime.now().uptimeNanoseconds) / 1e9) }
@@ -404,7 +406,13 @@ func feedGate(_ steps: [(at: Double, type: CGEventType, x: CGFloat, y: CGFloat)]
         }
         done.signal()
     }
-    if let stall { spin(stall.0); Thread.sleep(forTimeInterval: stall.1) }
+    feeder.qualityOfService = .userInteractive   // 和真的监听线程一样
+    feeder.start()
+    gateLate = 0
+    if let stall {
+        spin(stall.0); Thread.sleep(forTimeInterval: stall.1)
+        gateLate = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6 - (stall.0 + stall.1) * 1000
+    }
     let limit = Date().addingTimeInterval(10)
     while done.wait(timeout: .now()) != .success, Date() < limit { spin(0.01) }
     spin(settle)
@@ -413,13 +421,44 @@ func feedGate(_ steps: [(at: Double, type: CGEventType, x: CGFloat, y: CGFloat)]
 /// 问一次最多 80ms，留些调度的余量
 let maxWait = 160.0
 
-var w = feedGate([(0.05, .leftMouseDown, 300, 300), (0.1, .leftMouseUp, 300, 300)], stall: nil)
+/// 和 feedGate 一样，但机器自己停顿了的那次不算、重来（CI 的虚拟机会整个停零点几秒，这时等多久、先后顺序都不作数）。
+/// 停没停只看旁边一个每 5ms 醒一次的线程和主线程醒来的时间，不看结果，所以真等久了照样会失败
+func steadyGate(_ steps: [(at: Double, type: CGEventType, x: CGFloat, y: CGFloat)], stall: (Double, Double)?, line: Int = #line) -> [Double] {
+    var waits: [Double] = []
+    for _ in 0..<20 {
+        let lock = NSLock()
+        var late = 0.0, stop = false
+        let ended = DispatchSemaphore(value: 0)
+        let beat = Thread {
+            var last = DispatchTime.now().uptimeNanoseconds
+            while true {
+                Thread.sleep(forTimeInterval: 0.005)
+                let now = DispatchTime.now().uptimeNanoseconds
+                lock.lock(); late = max(late, Double(now - last) / 1e6 - 5); let end = stop; lock.unlock()
+                last = now
+                if end { break }
+            }
+            ended.signal()
+        }
+        beat.qualityOfService = .userInteractive
+        beat.start()
+        waits = feedGate(steps, stall: stall)
+        lock.lock(); stop = true; lock.unlock()
+        ended.wait()
+        if max(late, gateLate) < 30 { return waits }
+        gap(); reset()
+    }
+    check(false, "机器太忙，20 次都没赶上一段不停顿的时间", line: line)
+    return waits
+}
+
+var w = steadyGate([(0.05, .leftMouseDown, 300, 300), (0.1, .leftMouseUp, 300, 300)], stall: nil)
 check(app == ["down", "up"] && w.max()! < 50, "主线程有空：内容区点按照常", "\(app) \(w)")
-w = feedGate([(0.05, .leftMouseDown, 50, 300), (0.1, .leftMouseUp, 50, 300)], stall: nil)
+w = steadyGate([(0.05, .leftMouseDown, 50, 300), (0.1, .leftMouseUp, 50, 300)], stall: nil)
 check(app == ["down", "up"] && posted.count == 2, "主线程有空：桌面点按扣下再补发，一次不多", "\(app)")
 gap(); reset()
 
-w = feedGate([(0.1, .leftMouseDown, 300, 300), (0.25, .leftMouseUp, 300, 300), (0.3, .leftMouseDown, 300, 300), (0.4, .leftMouseUp, 300, 300),
+w = steadyGate([(0.1, .leftMouseDown, 300, 300), (0.25, .leftMouseUp, 300, 300), (0.3, .leftMouseDown, 300, 300), (0.4, .leftMouseUp, 300, 300),
               (0.5, .leftMouseDown, 50, 300), (0.6, .leftMouseUp, 50, 300)], stall: (0.05, 1.5))
 check(app == ["down", "up", "down", "up", "down", "up"], "卡住 1.5 秒：三次点按应用都收到，不多不少", "\(app)")
 check(w.max()! < maxWait, "卡住时一次点按最多耽误约 80ms", "\(w)")
@@ -427,7 +466,7 @@ check(w.dropFirst().max()! < 20, "知道主线程卡着以后，后面的点按�
 check(!T.pressInFlight && rec.log.isEmpty, "回过神来不把旧的点按当成长按", "\(rec.log)")
 gap(); reset()
 
-w = feedGate([(0.02, .rightMouseDown, 700, 300), (0.2, .rightMouseUp, 700, 300)], stall: (0.08, 1.0))
+w = steadyGate([(0.02, .rightMouseDown, 700, 300), (0.2, .rightMouseUp, 700, 300)], stall: (0.08, 1.0))
 check(app == ["rdown", "rup"], "右键扣着时主线程卡住：由监听线程补发，回过神来不再发第二遍", "\(app)")
 check(w.max()! < maxWait && rec.log.isEmpty, "右键点按最多耽误约 80ms", "\(w) \(rec.log)")
 gap(); reset()
@@ -435,18 +474,18 @@ gap(); reset()
 var dragSteps: [(at: Double, type: CGEventType, x: CGFloat, y: CGFloat)] = [(0.02, .leftMouseDown, 50, 300)]
 for i in 0..<20 { dragSteps.append((0.15 + Double(i) * 0.02, .leftMouseDragged, 50 + CGFloat(i) * 5, 300)) }
 dragSteps.append((0.7, .leftMouseUp, 150, 300))
-w = feedGate(dragSteps, stall: (0.08, 1.0))
+w = steadyGate(dragSteps, stall: (0.08, 1.0))
 check(app.first == "down" && app.last == "up" && app.filter { $0 == "drag" }.count == 20 && app.count == 22, "扣着时卡住又在拖：按下、每一步拖动、抬起都到", "\(app)")
 check(w.reduce(0, +) < maxWait + 60, "整段拖动只等一次", "\(w)")
 gap(); reset()
 
-w = feedGate([(0.02, .leftMouseDown, 50, 300), (0.7, .leftMouseUp, 50, 300)], stall: (0.4, 1.0))
+w = steadyGate([(0.02, .leftMouseDown, 50, 300), (0.7, .leftMouseUp, 50, 300)], stall: (0.4, 1.0))
 check(app.isEmpty && rec.log == ["began", "ended"], "说话中主线程卡住：应用始终没收到这次按下，松手照样结束", "\(app) \(rec.log)")
 check(w.max()! < 50, "说话中松手不用等主线程", "\(w)")
 gap(); reset()
 
 T.testButtonsDown = true
-w = feedGate([(0.1, .leftMouseDown, 300, 300), (1.4, .leftMouseUp, 300, 300)], stall: (0.05, 0.4))
+w = steadyGate([(0.1, .leftMouseDown, 300, 300), (1.4, .leftMouseUp, 300, 300)], stall: (0.05, 0.4))
 check(rec.log == ["ended"], "卡了 0.4 秒还按着：输入框的长按照样接上", "\(rec.log)")
 check(app == ["down", "up"], "应用收到的是完整的一次点按", "\(app)")
 gap(); reset()
