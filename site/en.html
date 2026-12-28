@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>TapKite: Hold it, say it, done</title>
+<meta name="description" content="TapKite is an open-source Mac app. Hold anything on your screen, say what you want, and it gets done.">
+<meta name="theme-color" content="#0a0505"><link rel="icon" href="assets/favicon.png"><link rel="stylesheet" href="style.css">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="gh" viewBox="0 0 16 16"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></symbol><symbol id="cu" viewBox="0 0 23 30"><path d="M2 2v21l5.2-4.8 3.6 8.4 4-1.7-3.6-8.2H19z" fill="#000" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/></symbol></svg>
+</head>
+<body>
+<canvas id="wp" aria-hidden="true"></canvas>
+<header><a href="#top" class="logo"><img src="assets/icon.webp" alt="" width="34" height="34">TapKite</a><nav><a class="lang" href="index.html" lang="en">中文</a><!--nav--><a class="btn sm" href="https://github.com/xhs-lab1327/TapKite"><svg><use href="#gh"/></svg>GitHub</a><!--/nav--></nav></header>
+<main>
+<section id="top" data-pal="E">
+  <div id="storm" aria-hidden="true"><div id="tun"></div></div><div id="veil"></div>
+  <div id="hold" aria-hidden="true"><b>Hold</b><span>Anywhere. Don’t let go.</span></div>
+  <div id="brand"><img src="assets/icon.webp" alt="" width="512" height="512"><h1>TapKite</h1><p>Hold anything on your screen. Say it. Done.</p>
+    <!--hero--><div class="row"><a class="btn big" href="https://github.com/xhs-lab1327/TapKite"><svg><use href="#gh"/></svg>View on GitHub</a><a class="btn big ghost" href="#install">Build it yourself</a></div><small>An open-source Mac app by Xiaohongshu Lab1327 Tech</small><!--/hero--></div>
+  <div id="more" aria-hidden="true"></div><div id="fx" aria-hidden="true"></div><svg id="ghost" class="cur" aria-hidden="true"><use href="#cu"/></svg>
+</section>
+
+<section class="sc" id="polite" data-pal="V" data-t="100,650,1700,3000"><div class="txt"><h2>Vent first.<br>Send nice.</h2><p>Hold a text field with two fingers and say “make it polite.” Your words change right where they are. Say “undo” and the rant is back.</p></div>
+<div class="st" role="img" aria-label="An angry reply in a text field turns polite after saying “make it polite”">
+  <div class="win a1" style="left:0;top:8cqw;width:100cqw;height:62cqw;--bg:#120f22ee"><div class="tb"><i></i><i></i><i></i>Reply</div><div class="mt">To<b>Product team</b></div><div class="mt">Subject<b>Requirements, v7</b></div><div class="fld"><div class="ch t1">Changed AGAIN?|Can you decide for once!</div><div class="ch t2">Got it! Could we align on the details first, so I get it right in one go?</div></div></div>
+  <div class="ring two" style="left:78cqw;top:55cqw"></div><div class="cs ai" style="top:79cqw"><canvas></canvas><div class="ch">Make it polite</div></div></div></section>
+
+<section class="sc" id="chat" data-pal="B" data-t="100,1700,3000,4200,5100,5750,6400,7100"><div class="txt"><h2>99+ messages.<br>Just your part.</h2><p>Hold the group chat and ask “anything for me?” It picks out what people need from you. Click them all, and it works on them at once.</p></div>
+<div class="st" role="img" aria-label="A busy group chat becomes a card with three things for you after asking “anything for me?” Click all three and it works on them at once">
+  <div class="win back a1" style="left:4cqw;top:0;width:92cqw;height:84cqw;--bg:#081428f2"><div class="tb"><i></i><i></i><i></i>Weekend plans (12)<em id="un">12 new</em></div><div class="msgs"><div id="ml"></div></div></div>
+  <div class="ring two" style="left:62cqw;top:46cqw"></div><img class="card" src="assets/en/chat.webp" alt="" width="1520" height="800" style="top:19cqw"><img class="card bz bz1" src="assets/en/chatbusy.webp" alt="" width="1520" height="800" style="top:19cqw"><img class="card bz bz2" src="assets/en/chatbusy.webp" alt="" width="1520" height="800" style="top:19cqw"><img class="card bz bz3" src="assets/en/chatbusy.webp" alt="" width="1520" height="800" style="top:19cqw"><i class="sp sp1"></i><i class="sp sp2"></i><i class="sp sp3"></i><div class="cs ai" style="top:83cqw"><canvas></canvas><div class="ch">Anything for me?</div></div><svg class="cur"><use href="#cu"/></svg></div></section>
+
+<section class="sc" id="fix" data-pal="E" data-t="100,800,1300,2700,3700,4300"><div class="txt"><h2>It proposes.<br>You decide.</h2><p>Can’t talk? Type. Select the error and double-tap the left <span class="k">⌘</span>. It lays out the fixes, you pick one, and it makes the change and reruns the tests.</p></div>
+<div class="st" role="img" aria-label="Ask how to fix a terminal error, pick one of two fixes, and the fix is made with all tests passing">
+  <div class="win a1" style="left:4cqw;top:10cqw;width:92cqw;height:52cqw;--bg:#0d0908f4"><div class="tb"><i></i><i></i><i></i>Terminal</div><pre>$ npm run upload
+Uploading 12 files…
+
+<span class="sel">Error: upload failed
+  ECONNRESET: socket hang up</span>
+
+7 of 12 uploaded, stopped</pre></div>
+  <img class="inp" src="assets/en/input.webp" alt="" width="2080" height="296"><img class="card c1" src="assets/en/choice.webp" alt="" width="1520" height="1124"><img class="card c2" src="assets/en/busy.webp" alt="" width="1520" height="584"><img class="card c3" src="assets/en/done.webp" alt="" width="1200" height="604"><svg class="cur"><use href="#cu"/></svg></div></section>
+
+<section class="sc" id="shelf" data-pal="B" data-t="100,900,1700,2500,4200,5000,5700,7300,7900,9300,10500"><div class="txt"><h2>Keep working.<br>So does it.</h2><p>Tasks tuck into the top-right corner and keep going on their own. Amber means it needs your call. A green check means it’s done.</p></div>
+<div class="st" role="img" aria-label="While you write a weekly update, three tasks run in the top-right corner. One turns amber so you can pick a time, then finishes with a green check">
+  <div class="win a1" style="left:0;top:20cqw;width:100cqw;height:60cqw;--bg:#081428f2"><div class="tb"><i></i><i></i><i></i>Weekly update</div><h3>This week</h3><div class="ch ty">Requirements v7 are final, and the upload failures are fixed. Next week: the English interface first, then a progress check with everyone.</div></div>
+  <img class="card" src="assets/en/seat.webp" alt="" width="1520" height="900">
+  <div class="shf">
+    <div class="it B"><div class="d"></div><div class="c"><b>Find the hike photos</b><span class="on">Going through Downloads…</span></div><svg class="ic" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#3aa88c"/><rect x="5.5" y="6.5" width="13" height="11" rx="2" fill="#fff"/><circle cx="9.4" cy="10" r="1.3" fill="#3aa88c"/><path d="M7 16l3.4-3.4 2 2 2.2-2.6L17 16z" fill="#3aa88c"/></svg></div>
+    <div class="it C"><div class="d"></div><div class="c"><b>Chart monthly sales</b><span class="on">Adding up each month…</span><em class="on">1/2</em></div><svg class="ic" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#e0527f"/><path d="M7 17v-5M12 17V7M17 17v-7.5" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg></div>
+    <div class="it A"><div class="d"></div><div class="c"><b>Book Saturday dinner</b><span class="x1">Checking open times…</span><span class="x2">1 decision for you</span><span class="x3">Booking the 6:00 PM table…</span><span class="x4">Done · Open to see</span><em class="x2">1</em><em class="x4">●</em></div><svg class="ic" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f4f1ea"/><path d="M0 6a6 6 0 0 1 6-6h12a6 6 0 0 1 6 6v2H0z" fill="#e8622c"/><path d="M7 13h3M14 13h3M7 17.5h3" stroke="#443" stroke-width="2.2" stroke-linecap="round"/></svg><i class="ck"></i></div>
+  </div><svg class="cur"><use href="#cu"/></svg></div></section>
+
+<section class="sc" id="win" data-pal="T" data-t="100,900,1700,2700,3500"><div class="txt"><h2>Hold a window.<br>It listens.</h2><p>“Left.” “Right.” “Open Calendar.” Or hold a text field and dictate. Small things like these skip the AI, so they happen right away.</p></div>
+<div class="st" role="img" aria-label="Hold one window and say “left” and it snaps left; hold another, say “right,” and it snaps right">
+  <div class="win w2" style="--bg:#101a1bf6"><div class="tb"><i></i><i></i><i></i>This week</div><h3>Thursday</h3><div class="ev">Align on scope<s>10:00</s></div><div class="ev" style="--c:#3aa88c">Lunch<s>12:30</s></div><div class="ev" style="--c:#4b8bff">Align again<s>15:00</s></div><div class="ev" style="--c:#e0b23c">Fly a kite<s>18:30</s></div></div>
+  <div class="win w1" style="--bg:#101a1bf6"><div class="tb"><i></i><i></i><i></i>Packing list</div><svg class="pic" viewBox="0 0 600 210" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#ff9a5c"/><stop offset="1" stop-color="#ffd9a8"/></linearGradient></defs><rect width="600" height="210" fill="url(#sky)"/><circle cx="455" cy="78" r="34" fill="#fff4dc"/><path d="M0 170Q150 90 300 150T600 120V210H0Z" fill="#d95f3a"/><path d="M0 195Q170 130 330 185T600 165V210H0Z" fill="#7c2f35"/><path d="M190 34l52 40-26 58-54-46z" fill="#12423d"/><path d="M190 34l26 98M162 86l80-12" stroke="#ffe9c9" stroke-width="3"/><path d="M216 132q14 30 60 32t70 34" fill="none" stroke="#12423d" stroke-width="3"/></svg><h3>To the sea</h3><ul><li class="x">Book the train<li class="x">Pack the kite<li>Charge camera<li>Check weather<li>Feed the cat</ul></div>
+  <div class="cs l"><canvas></canvas><div class="ch">Left</div></div><div class="cs r"><canvas></canvas><div class="ch">Right</div></div></div></section>
+
+<section class="sc" id="dream" data-pal="N" data-t="100,1200,2300,4000,5200"><div class="txt"><h2>You sleep.<br>It sleepwalks.</h2><p>After 4 AM, once your Mac is idle, it has AI turn the day’s chats into a daily report and picks up how you like things done. It’s there when you wake up. Turn it off anytime.</p></div>
+<div class="st" role="img" aria-label="At 4 AM the cursor wanders around on its own, gathers scattered chats, and by morning there is a daily report and two memories">
+  <div class="orb"></div><div class="clk"><b>23:40</b><b>04:00</b><b>08:00</b></div>
+  <div class="fr" style="--x:2;--y:35;--i:0">Make it polite</div><div class="fr" style="--x:60;--y:38;--i:3">Anything for me?</div><div class="fr" style="--x:14;--y:51;--i:1">Chart monthly sales</div><div class="fr" style="--x:58;--y:58;--i:4">How do I fix this?</div><div class="fr" style="--x:4;--y:68;--i:2">v7 awaits sign-off</div><div class="fr" style="--x:48;--y:80;--i:5">Fix it this way</div>
+  <div class="walk"><svg class="cur"><use href="#cu"/></svg><i>z</i><i>z</i><i>z</i></div>
+  <div class="win rep" style="--bg:#0d1226f5"><div class="tb"><i></i><i></i><i></i>Daily report</div><h3>Yesterday</h3><div class="rw"><em class="ok"></em><p>3 things done<s>Upload retry, sales chart, Saturday table</s></p></div><div class="rw"><em class="wt"></em><p>1 still open<s>Waiting for sign-off on v7</s></p></div></div>
+  <div class="mem m1"><s>Noted</s>Keep replies polite</div><div class="mem m2"><s>Noted</s>Prefer bar charts</div></div></section>
+
+<section id="tricks" data-pal="E" data-t="100"><h2>A few more tricks</h2>
+<div class="grid">
+<article class="g3"><div class="vz v-mem" aria-hidden="true"><div class="ln"><del>Dear Mr. Maxwell</del><ins>Just call me Max</ins></div><div class="mk">Noted</div></div><h3>Correct it once. It remembers.</h3><p>See where every memory came from, or delete it.</p></article>
+<article class="g3"><div class="vz v-task" aria-hidden="true"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44"/><path class="hh" d="M50 50V28"/><path class="mm" d="M50 50V15"/></svg><div><span>Every day, 9:00</span><span>Check for new issues</span><span class="dn">Checked: 2 new</span></div></div><h3>Right on time, on its own</h3><p>Say “check every morning at nine,” confirm, and that’s it.</p></article>
+<article><div class="vz v-pt" aria-hidden="true"><div class="bx"></div><div class="bx b2"></div><div class="tg">2 spots added</div><svg class="cur"><use href="#cu"/></svg></div><h3>Point here. And there.</h3><p>Press <span class="k">⌘⇧P</span> to bring other things on screen into the same question.</p></article>
+<article><div class="vz v-key" aria-hidden="true"><kbd class="k">⌘</kbd><div class="bar"></div></div><h3>In a meeting? Type.</h3><p>Double-tap the left <span class="k">⌘</span>. No talking needed.</p></article>
+<article><div class="vz v-pad" aria-hidden="true"><div class="pad"><u></u><u></u><b></b></div></div><h3>Fingers on your iPad</h3><p>Just hold with a finger in Sidecar. Needs macOS 27 and iPadOS 27.</p></article>
+</div><!--guide--><a class="doc" href="https://github.com/xhs-lab1327/TapKite/blob/main/README.en.md">How to use it, privacy, and how to turn things off →</a><!--/guide--></section>
+
+<section id="install" data-pal="V"><h2>One press. Off it goes.</h2>
+<!--get--><div class="code"><button id="cp" type="button">Copy</button><pre id="cmd">git clone https://github.com/xhs-lab1327/TapKite.git
+cd TapKite
+./build.sh install</pre></div>
+<div class="row"><a class="btn big" href="https://github.com/xhs-lab1327/TapKite"><svg><use href="#gh"/></svg>xhs-lab1327/TapKite</a></div><!--/get-->
+<footer>Apache License 2.0 · Copyright © 2026 Xiaohongshu</footer></section>
+</main>
+<script src="main.js"></script><!--end--><!--/end-->
+</body></html>

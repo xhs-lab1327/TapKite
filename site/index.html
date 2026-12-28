@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>TapKite：按住，说一句，它去办</title>
+<meta name="description" content="TapKite 是一个开源的 Mac 小工具：按住屏幕上的东西，说一句，它就去办。">
+<meta name="theme-color" content="#0a0505"><link rel="icon" href="assets/favicon.png"><link rel="stylesheet" href="style.css">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="gh" viewBox="0 0 16 16"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></symbol><symbol id="cu" viewBox="0 0 23 30"><path d="M2 2v21l5.2-4.8 3.6 8.4 4-1.7-3.6-8.2H19z" fill="#000" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/></symbol></svg>
+</head>
+<body>
+<canvas id="wp" aria-hidden="true"></canvas>
+<header><a href="#top" class="logo"><img src="assets/icon.webp" alt="" width="34" height="34">TapKite</a><nav><a class="lang" href="en.html" lang="en">English</a><!--nav--><a class="btn sm" href="https://github.com/xhs-lab1327/TapKite"><svg><use href="#gh"/></svg>GitHub</a><!--/nav--></nav></header>
+<main>
+<section id="top" data-pal="E">
+  <div id="storm" aria-hidden="true"><div id="tun"></div></div><div id="veil"></div>
+  <div id="hold" aria-hidden="true"><b>按住</b><span>随便哪里，按住别松</span></div>
+  <div id="brand"><img src="assets/icon.webp" alt="" width="512" height="512"><h1>TapKite</h1><p>按住屏幕上的东西，说一句，它就去办。</p>
+    <!--hero--><div class="row"><a class="btn big" href="https://github.com/xhs-lab1327/TapKite"><svg><use href="#gh"/></svg>在 GitHub 上看代码</a><a class="btn big ghost" href="#install">自己装一个</a></div><small>小红书 Lab1327 Tech 开源的 Mac 小工具</small><!--/hero--></div>
+  <div id="more" aria-hidden="true"></div><div id="fx" aria-hidden="true"></div><svg id="ghost" class="cur" aria-hidden="true"><use href="#cu"/></svg>
+</section>
+
+<section class="sc" id="polite" data-pal="V" data-t="100,650,1700,3000"><div class="txt"><h2>一句气话<br>秒变人话</h2><p>两指按住输入框，说「改得礼貌一点」，字就在原地改好。说一声「撤销」，气话还在。</p></div>
+<div class="st" role="img" aria-label="输入框里的「又改需求？能不能一次说清楚！」，说一句「改得礼貌一点」后，变成「收到！想一次改到位，方便先把需求对齐一下吗？」">
+  <div class="win a1" style="left:0;top:8cqw;width:100cqw;height:62cqw;--bg:#120f22ee"><div class="tb"><i></i><i></i><i></i>回复</div><div class="mt">收件人<b>产品同事</b></div><div class="mt">主题<b>第 7 版需求</b></div><div class="fld"><div class="ch t1">又改需求？|能不能一次说清楚！</div><div class="ch t2">收到！想一次改到位，方便先把需求对齐一下吗？</div></div></div>
+  <div class="ring two" style="left:78cqw;top:55cqw"></div><div class="cs ai" style="top:79cqw"><canvas></canvas><div class="ch">改得礼貌一点</div></div></div></section>
+
+<section class="sc" id="chat" data-pal="B" data-t="100,1700,3000,4200,5100,5750,6400,7100"><div class="txt"><h2>群聊 99+ 条<br>只看要你办的</h2><p>按住群聊，问一句「有什么要我干的」。点到你的都挑出来，挨个点一下，它就同时去办。</p></div>
+<div class="st" role="img" aria-label="群聊有 99+ 条新消息，问一句「有什么要我干的」，得到一张卡片：订周六的位子、发上次爬山的照片、带伞；三件都点一下，它就同时去办">
+  <div class="win back a1" style="left:4cqw;top:0;width:92cqw;height:84cqw;--bg:#081428f2"><div class="tb"><i></i><i></i><i></i>周末去哪儿（12）<em id="un">12 条新消息</em></div><div class="msgs"><div id="ml"></div></div></div>
+  <div class="ring two" style="left:62cqw;top:46cqw"></div><img class="card" src="assets/chat.webp" alt="" width="1520" height="800" style="top:19cqw"><img class="card bz bz1" src="assets/chatbusy.webp" alt="" width="1520" height="800" style="top:19cqw"><img class="card bz bz2" src="assets/chatbusy.webp" alt="" width="1520" height="800" style="top:19cqw"><img class="card bz bz3" src="assets/chatbusy.webp" alt="" width="1520" height="800" style="top:19cqw"><i class="sp sp1"></i><i class="sp sp2"></i><i class="sp sp3"></i><div class="cs ai" style="top:83cqw"><canvas></canvas><div class="ch">有什么要我干的？</div></div><svg class="cur"><use href="#cu"/></svg></div></section>
+
+<section class="sc" id="fix" data-pal="E" data-t="100,800,1300,2700,3700,4300"><div class="txt"><h2>它出方案<br>你拍板</h2><p>不方便说话就打字：选中报错，连按两下左 <span class="k">⌘</span>。它把修法摆出来，你点一个，它改完再跑一遍测试。</p></div>
+<div class="st" role="img" aria-label="选中终端里的报错问怎么修，得到两种修法，点「就这么修」后显示修好了，测试全部通过">
+  <div class="win a1" style="left:4cqw;top:10cqw;width:92cqw;height:52cqw;--bg:#0d0908f4"><div class="tb"><i></i><i></i><i></i>终端</div><pre>$ npm run upload
+正在上传 12 个文件…
+
+<span class="sel">Error: 上传失败
+  ECONNRESET: socket hang up</span>
+
+已上传 7 / 12，任务中断</pre></div>
+  <img class="inp" src="assets/input.webp" alt="" width="2080" height="296"><img class="card c1" src="assets/choice.webp" alt="" width="1520" height="1124"><img class="card c2" src="assets/busy.webp" alt="" width="1520" height="584"><img class="card c3" src="assets/done.webp" alt="" width="1200" height="604"><svg class="cur"><use href="#cu"/></svg></div></section>
+
+<section class="sc" id="shelf" data-pal="B" data-t="100,900,1700,2500,4200,5000,5700,7300,7900,9300,10500"><div class="txt"><h2>你忙你的<br>它办它的</h2><p>交给它的事会收到右上角，自己往下办。变成琥珀色，是要你拿个主意；打上绿勾，就是办完了。</p></div>
+<div class="st" role="img" aria-label="你在写周报，三件事收到右上角同时在办；其中一件变成琥珀色等你选时间，选完继续办，办完打上绿勾">
+  <div class="win a1" style="left:0;top:20cqw;width:100cqw;height:60cqw;--bg:#081428f2"><div class="tb"><i></i><i></i><i></i>周报</div><h3>这周做了什么</h3><div class="ch ty">第 7 版需求定下来了，上传失败的问题也修好了。下周先做英文界面，再约大家对进度。</div></div>
+  <img class="card" src="assets/seat.webp" alt="" width="1520" height="900">
+  <div class="shf">
+    <div class="it B"><div class="d"></div><div class="c"><b>找爬山的照片</b><span class="on">在翻「下载」里的图片…</span></div><svg class="ic" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#3aa88c"/><rect x="5.5" y="6.5" width="13" height="11" rx="2" fill="#fff"/><circle cx="9.4" cy="10" r="1.3" fill="#3aa88c"/><path d="M7 16l3.4-3.4 2 2 2.2-2.6L17 16z" fill="#3aa88c"/></svg></div>
+    <div class="it C"><div class="d"></div><div class="c"><b>画每月销量图</b><span class="on">在算每月卖出多少…</span><em class="on">1/2</em></div><svg class="ic" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#e0527f"/><path d="M7 17v-5M12 17V7M17 17v-7.5" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg></div>
+    <div class="it A"><div class="d"></div><div class="c"><b>订周六的位子</b><span class="x1">在看哪几个时间有位…</span><span class="x2">还有 1 件要你拍板</span><span class="x3">正在订 18:00 的大桌…</span><span class="x4">完成了 · 点开看</span><em class="x2">1</em><em class="x4">●</em></div><svg class="ic" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f4f1ea"/><path d="M0 6a6 6 0 0 1 6-6h12a6 6 0 0 1 6 6v2H0z" fill="#e8622c"/><path d="M7 13h3M14 13h3M7 17.5h3" stroke="#443" stroke-width="2.2" stroke-linecap="round"/></svg><i class="ck"></i></div>
+  </div><svg class="cur"><use href="#cu"/></svg></div></section>
+
+<section class="sc" id="win" data-pal="T" data-t="100,900,1700,2700,3500"><div class="txt"><h2>按住窗口<br>它就听你的</h2><p>「靠左」「靠右」「打开日历」，还有按住输入框说话打字。这些小事不经过 AI，说完就动。</p></div>
+<div class="st" role="img" aria-label="按住一个窗口说「靠左」，它贴到左边；按住另一个说「靠右」，它贴到右边">
+  <div class="win w2" style="--bg:#101a1bf6"><div class="tb"><i></i><i></i><i></i>本周</div><h3>周四</h3><div class="ev">对齐需求<s>10:00</s></div><div class="ev" style="--c:#3aa88c">午饭<s>12:30</s></div><div class="ev" style="--c:#4b8bff">又对齐需求<s>15:00</s></div><div class="ev" style="--c:#e0b23c">放风筝<s>18:30</s></div></div>
+  <div class="win w1" style="--bg:#101a1bf6"><div class="tb"><i></i><i></i><i></i>旅行清单</div><svg class="pic" viewBox="0 0 600 210" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#ff9a5c"/><stop offset="1" stop-color="#ffd9a8"/></linearGradient></defs><rect width="600" height="210" fill="url(#sky)"/><circle cx="455" cy="78" r="34" fill="#fff4dc"/><path d="M0 170Q150 90 300 150T600 120V210H0Z" fill="#d95f3a"/><path d="M0 195Q170 130 330 185T600 165V210H0Z" fill="#7c2f35"/><path d="M190 34l52 40-26 58-54-46z" fill="#12423d"/><path d="M190 34l26 98M162 86l80-12" stroke="#ffe9c9" stroke-width="3"/><path d="M216 132q14 30 60 32t70 34" fill="none" stroke="#12423d" stroke-width="3"/></svg><h3>去看海</h3><ul><li class="x">订好车票<li class="x">带上风筝<li>相机充电<li>看天气<li>给猫留粮</ul></div>
+  <div class="cs l"><canvas></canvas><div class="ch">靠左</div></div><div class="cs r"><canvas></canvas><div class="ch">靠右</div></div></div></section>
+
+<section class="sc" id="dream" data-pal="N" data-t="100,1200,2300,4000,5200"><div class="txt"><h2>你睡了<br>它去梦游</h2><p>半夜四点以后，等 Mac 闲下来，它让 AI 把白天的对话理成日报，顺手记住你的习惯。醒来就能看，不想要随时能关。</p></div>
+<div class="st" role="img" aria-label="半夜四点，光标自己走动，把散落的对话收拢，早上变成一份日报和两条记忆">
+  <div class="orb"></div><div class="clk"><b>23:40</b><b>04:00</b><b>08:00</b></div>
+  <div class="fr" style="--x:2;--y:35;--i:0">改得礼貌一点</div><div class="fr" style="--x:60;--y:38;--i:3">有什么要我干的？</div><div class="fr" style="--x:14;--y:51;--i:1">画每月销量图</div><div class="fr" style="--x:58;--y:58;--i:4">这个报错，怎么修？</div><div class="fr" style="--x:4;--y:68;--i:2">第 7 版需求等确认</div><div class="fr" style="--x:48;--y:80;--i:5">就这么修</div>
+  <div class="walk"><svg class="cur"><use href="#cu"/></svg><i>z</i><i>z</i><i>z</i></div>
+  <div class="win rep" style="--bg:#0d1226f5"><div class="tb"><i></i><i></i><i></i>日报</div><h3>昨天</h3><div class="rw"><em class="ok"></em><p>办完 3 件<s>上传重试、每月销量图、周六订位</s></p></div><div class="rw"><em class="wt"></em><p>还有 1 件没办完<s>等产品确认第 7 版需求</s></p></div></div>
+  <div class="mem m1"><s>记住了</s>回复要礼貌一点</div><div class="mem m2"><s>记住了</s>对比用条形图</div></div></section>
+
+<section id="tricks" data-pal="E" data-t="100"><h2>还会这些</h2>
+<div class="grid">
+<article class="g3"><div class="vz v-mem" aria-hidden="true"><div class="ln"><del>尊敬的明先生</del><ins>叫我阿明就行</ins></div><div class="mk">记住了</div></div><h3>纠正一次，它就记住</h3><p>每条记忆都能看来源，也能删。</p></article>
+<article class="g3"><div class="vz v-task" aria-hidden="true"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44"/><path class="hh" d="M50 50V28"/><path class="mm" d="M50 50V15"/></svg><div><span>每天 09:00</span><span>看看有没有新 issue</span><span class="dn">看过了，新增 2 个</span></div></div><h3>到点了，它自己去办</h3><p>说一句「每天早上九点看看」，确认一下就行。</p></article>
+<article><div class="vz v-pt" aria-hidden="true"><div class="bx"></div><div class="bx b2"></div><div class="tg">已带上 2 处</div><svg class="cur"><use href="#cu"/></svg></div><h3>指一处，再指一处</h3><p>按 <span class="k">⌘⇧P</span>，屏幕上别的东西也能带上一起问。</p></article>
+<article><div class="vz v-key" aria-hidden="true"><kbd class="k">⌘</kbd><div class="bar"></div></div><h3>开会就打字</h3><p>连按两下左 <span class="k">⌘</span>，不用出声。</p></article>
+<article><div class="vz v-pad" aria-hidden="true"><div class="pad"><u></u><u></u><b></b></div></div><h3>iPad 上直接用手</h3><p>随航时手指按住就行，需要 macOS 27 和 iPadOS 27。</p></article>
+</div><!--guide--><a class="doc" href="https://github.com/xhs-lab1327/TapKite/blob/main/README.md">用法、隐私和怎么关，都在说明里 →</a><!--/guide--></section>
+
+<section id="install" data-pal="V"><h2>按一下，就开干</h2>
+<!--get--><div class="code"><button id="cp" type="button">复制</button><pre id="cmd">git clone https://github.com/xhs-lab1327/TapKite.git
+cd TapKite
+./build.sh install</pre></div>
+<div class="row"><a class="btn big" href="https://github.com/xhs-lab1327/TapKite"><svg><use href="#gh"/></svg>xhs-lab1327/TapKite</a></div><!--/get-->
+<footer>Apache License 2.0 · Copyright © 2026 Xiaohongshu</footer></section>
+</main>
+<script src="main.js"></script><!--end--><!--/end-->
+</body></html>
