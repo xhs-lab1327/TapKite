@@ -7,7 +7,7 @@ R=[('lang="zh-CN"','lang="en"'),('<title>TapKite：按住，说一句，它去�
 ('<a class="lang" href="en.html" lang="en">English</a>','<a class="lang" href="index.html" lang="zh-CN">中文</a>'),
 ('<b>按住</b><span>随便哪里，按住别松</span>','<b>Hold</b><span>Anywhere. Don’t let go.</span>'),
 ('按住屏幕上的东西，说一句，它就去办。','Hold anything on your screen. Say it. Done.'),
-('在 GitHub 上看代码','View on GitHub'),('自己装一个','Build it yourself'),('小红书 Lab1327 Tech 开源的 Mac 小工具','An open-source Mac app by Xiaohongshu Lab1327 Tech'),
+('在 GitHub 上看代码','View on GitHub'),('下载','Download'),('小红书 Lab1327 Tech 开源的 Mac 小工具','An open-source Mac app by Xiaohongshu Lab1327 Tech'),
 ('一句气话<br>秒变人话','Vent first.<br>Send nice.'),('两指按住输入框，说「改得礼貌一点」，字就在原地改好。说一声「撤销」，气话还在。','Hold a text field with two fingers and say “make it polite.” Your words change right where they are. Say “undo” and the rant is back.'),
 ('输入框里的「又改需求？能不能一次说清楚！」，说一句「改得礼貌一点」后，变成「收到！想一次改到位，方便先把需求对齐一下吗？」','An angry reply in a text field turns polite after saying “make it polite”'),
 ('</i>回复<','</i>Reply<'),('收件人<b>产品同事','To<b>Product team'),('主题<b>第 7 版需求','Subject<b>Requirements, v7'),

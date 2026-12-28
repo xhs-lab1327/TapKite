@@ -33,17 +33,20 @@ The first three do not go through AI. The fourth uses the Claude Code or Codex y
 |---|---|
 | macOS 14 or later | Using your fingers on a Sidecar iPad needs macOS 27 and iPadOS 27 |
 | A Mac with Apple silicon | Builds for arm64 only. Intel is not supported |
-| Xcode command line tools with the macOS 26 SDK or later | Needed to build. If you don't have them, run `xcode-select --install` first. macOS 14 is the minimum for running the app; newer tools may require a newer system |
+| Xcode command line tools with the macOS 26 SDK or later | Only needed if you build from source. If you don't have them, run `xcode-select --install` first. macOS 14 is the minimum for running the app; newer tools may require a newer system |
 | Node.js, and Claude Code or Codex | Only for AI features. Claude Code needs Node.js 22 or later, Codex needs 20 or later, and you must be signed in to it on this Mac |
 
 Also know before you install:
 
-- There is no ready-made installer yet. You build it from source.
 - It uses some undocumented system interfaces, so it cannot go on the App Store, and a system update may break some features. See [known limitations](docs/how-it-works.md#已知限制) (in Chinese).
 - The interface is in Chinese only, and voice commands are recognized in Chinese.
 - The background tidy-up is on by default: once you complete the guide, it hands recent conversations and other content to AI every day and writes a daily report and memories. You can turn it off on the welcome screen. See [Privacy](#privacy).
 
 ## Install
+
+Download the DMG from the [release page](https://github.com/xhs-lab1327/TapKite/releases/latest), open it, and drag TapKite into Applications. It updates itself from then on.
+
+Or build it from source:
 
 ```bash
 git clone https://github.com/xhs-lab1327/TapKite.git

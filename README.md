@@ -31,17 +31,20 @@ TapKite 是一个 macOS 应用：按住屏幕上的东西，说一句话或打�
 |---|---|
 | macOS 14 或更高 | 用手指在随航 iPad 上操作，需要 macOS 27 和 iPadOS 27 |
 | Apple 芯片的 Mac | 只编译 arm64，不支持 Intel |
-| Xcode 命令行工具，带 macOS 26 或更新的 SDK | 编译要用。没装的话先运行 `xcode-select --install`。macOS 14 是运行的最低版本，新版工具可能要求更高的系统 |
+| Xcode 命令行工具，带 macOS 26 或更新的 SDK | 只有自己从源码编译才要。没装的话先运行 `xcode-select --install`。macOS 14 是运行的最低版本，新版工具可能要求更高的系统 |
 | Node.js 和 Claude Code 或 Codex | 只有 AI 功能要用。Claude Code 需要 Node.js 22 以上，Codex 需要 20 以上，并且先在本机登录好 |
 
 安装前还要知道：
 
-- 目前没有现成的安装包，要自己从源码构建。
 - 它用了一些没有公开的系统接口，不能上架 App Store，系统更新也可能让部分功能失效。见[已知限制](docs/how-it-works.md#已知限制)。
 - 界面只有中文，语音指令按中文说法识别。
 - 后台整理默认开启：完成引导后，它每天会把最近的对话等内容交给 AI，写成日报和记忆。不想要可以在欢迎页关掉，见[隐私](#隐私)。
 
 ## 安装
+
+从[发布页](https://github.com/xhs-lab1327/TapKite/releases/latest)下载 DMG，打开后把 TapKite 拖进「应用程序」。以后有新版本会自己更新。
+
+也可以自己从源码构建：
 
 ```bash
 git clone https://github.com/xhs-lab1327/TapKite.git
