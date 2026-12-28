@@ -61,6 +61,7 @@ func mouse(_ type: CGEventType, _ x: CGFloat, _ y: CGFloat) -> CGEvent {
     let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: button)!
     e.setIntegerValueField(.eventSourceUnixProcessID, value: 0)   // 真实硬件事件
     e.setIntegerValueField(.mouseEventSubtype, value: 0)          // 鼠标
+    e.flags = []   // 新建的事件会带上键盘此刻真的按着的修饰键：跑测试时有人在打字，就成了 ⇧ 点、⌘ 点
     return e
 }
 func pressure(_ x: CGFloat, _ y: CGFloat) -> CGEvent {
