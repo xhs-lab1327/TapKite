@@ -31,7 +31,7 @@ R=[('lang="zh-CN"','lang="en"'),('<title>TapKite：按住，说一句，它去�
 ('每天 09:00','Every day, 9:00'),('看看有没有新 issue','Check for new issues'),('看过了，新增 2 个','Checked: 2 new'),('到点了，它自己去办','Right on time, on its own'),('说一句「每天早上九点看看」，确认一下就行。','Say “check every morning at nine,” confirm, and that’s it.'),
 ('已带上 2 处','2 spots added'),('指一处，再指一处','Point here. And there.'),('按 <span class="k">⌘⇧P</span>，屏幕上别的东西也能带上一起问。','Press <span class="k">⌘⇧P</span> to bring other things on screen into the same question.'),
 ('开会就打字','In a meeting? Type.'),('连按两下左 <span class="k">⌘</span>，不用出声。','Double-tap the left <span class="k">⌘</span>. No talking needed.'),('iPad 上直接用手','Fingers on your iPad'),('随航时手指按住就行，需要 macOS 27 和 iPadOS 27。','Just hold with a finger in Sidecar. Needs macOS 27 and iPadOS 27.'),
-('blob/main/README.md','blob/main/README.en.md'),('用法、隐私和怎么关，都在说明里 →','How to use it, privacy, and how to turn things off →'),
+('blob/main/docs/guide.md','blob/main/README.en.md'),('用法、隐私和怎么关，都在使用说明里 →','How to use it, privacy, and how to turn things off →'),
 ('你忙你的<br>它办它的','Keep working.<br>So does it.'),('交给它的事会收到右上角，自己往下办。变成琥珀色，是要你拿个主意；打上绿勾，就是办完了。','Tasks tuck into the top-right corner and keep going on their own. Amber means it needs your call. A green check means it’s done.'),
 ('你在写周报，三件事收到右上角同时在办；其中一件变成琥珀色等你选时间，选完继续办，办完打上绿勾','While you write a weekly update, three tasks run in the top-right corner. One turns amber so you can pick a time, then finishes with a green check'),
 ('</i>周报<','</i>Weekly update<'),('这周做了什么','This week'),('第 7 版需求定下来了，上传失败的问题也修好了。下周先做英文界面，再约大家对进度。','Requirements v7 are final, and the upload failures are fixed. Next week: the English interface first, then a progress check with everyone.'),

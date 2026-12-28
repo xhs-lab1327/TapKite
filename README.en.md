@@ -199,6 +199,7 @@ macOS 26 does not give apps the finger positions. Use Apple Pencil, the trackpad
 
 ## Learn more
 
+- [User guide](docs/guide.md) (in Chinese): getting started, every page of the main window, cards, automatic tasks, FAQ
 - [How it works](docs/how-it-works.md) (in Chinese): how Sidecar touches are captured, how the AI backend and cards work, known limitations
 - [Privacy and data](docs/privacy.en.md): what is read, what is stored, who receives it, how to turn it off
 - [Development guide](docs/development.md) (in Chinese): building, signing, code layout, tests and debugging
