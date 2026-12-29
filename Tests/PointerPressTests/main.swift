@@ -17,8 +17,50 @@ UserDefaults.standard.setVolatileDomain([
 
 var passed = 0
 var failed = 0
-func check(_ ok: Bool, _ name: String, _ detail: @autoclosure () -> String = "", line: Int = #line) {
-    if ok { passed += 1 } else { failed += 1; print("❌ 失败：\(name)（第 \(line) 行）\(detail())") }
+var skipped = 0
+/// 只有 GitHub 的检查打开：那边的虚拟机会整个停零点几秒，按零点几秒判断的结果就不作数。
+/// 打开后，没过的检查如果那一段里真的量到了停顿，就算跳过并写出来；没量到停顿的照样算失败。
+/// 发布前在本机跑的（scripts/release.sh）不打开，一项都不能少
+let skipStalled = ProcessInfo.processInfo.environment["TAPKITE_TEST_SKIP_STALLED"] == "1"
+let stallLimit = 30.0   // 毫秒
+/// 每 5ms 醒一次，记下最多晚醒了多久
+final class Heartbeat {
+    private let lock = NSLock(), ended = DispatchSemaphore(value: 0)
+    private var late = 0.0, stopping = false
+    init() {
+        let t = Thread { [self] in
+            var last = DispatchTime.now().uptimeNanoseconds, end = false
+            while !end {
+                Thread.sleep(forTimeInterval: 0.005)
+                let now = DispatchTime.now().uptimeNanoseconds
+                lock.lock(); late = max(late, Double(now - last) / 1e6 - 5); end = stopping; lock.unlock()
+                last = now
+            }
+            ended.signal()
+        }
+        t.qualityOfService = .userInteractive
+        t.start()
+    }
+    /// 到现在为止最多晚醒了多久；读完从头记
+    func take() -> Double { lock.lock(); defer { late = 0; lock.unlock() }; return late }
+    func stop() -> Double { lock.lock(); stopping = true; lock.unlock(); ended.wait(); return late }
+}
+let machine = Heartbeat()
+var suspects: [String] = []
+/// always：和停不停顿无关、什么时候都必须成立的，不许跳过
+func check(_ ok: Bool, _ name: String, _ detail: @autoclosure () -> String = "", always: Bool = false, line: Int = #line) {
+    if ok { passed += 1; return }
+    let text = "\(name)（第 \(line) 行）\(detail())"
+    if skipStalled && !always { suspects.append(text) } else { failed += 1; print("❌ 失败：\(text)") }
+}
+/// 一段结束：这一段里没过的，机器停顿过就跳过，没停顿就是失败
+func settleSection() {
+    let late = machine.take()
+    for text in suspects {
+        if late >= stallLimit { skipped += 1; print("⏭ 跳过（机器停顿了 \(Int(late))ms）：\(text)") }
+        else { failed += 1; print("❌ 失败：\(text)") }
+    }
+    suspects = []
 }
 func spin(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
 
@@ -92,7 +134,7 @@ func name(_ e: CGEvent) -> String {
 var postedNames: [String] { posted.map(name) }
 func reset() { posted = []; rec.log = []; probeAnswer = true; probeDelay = 0.03; T.testButtonsDown = true }
 /// 每段之间等过「点一下再按住」的窗口，免得下一段的按下被当成 AI 手势
-func gap() { spin(0.5) }
+func gap() { settleSection(); spin(0.5) }
 
 // 喂进去的事件确实被当成真实硬件事件
 check(mouse(.leftMouseDown, 1, 1).getIntegerValueField(.eventSourceUnixProcessID) == 0, "测试事件的来源进程是 0")
@@ -146,7 +188,7 @@ for _ in 0..<20 {
     let second = (intents, probeCalls)
     if onTime && held() < longPress { early = first; reported = second; break }
     _ = up(300, 300)
-    gap()
+    spin(0.5)
 }
 check(early != nil, "机器太忙，20 次都没赶上长按成立前的那一刻")
 check(early?.intents == [] && early?.inFlight == true, "刚按下还不报，但已经算有一次按下在等", "\(String(describing: early))")
@@ -390,26 +432,6 @@ func stamped(_ type: CGEventType, _ x: CGFloat, _ y: CGFloat) -> CGEvent {
 var fedAt: [(sent: Double, answered: Double)] = []
 /// 这一次喂的时候机器自己停顿了多久（毫秒）：旁边一个每 5ms 醒一次的线程、主线程开始卡和卡完，比说好的晚了多少
 var hiccup = 0.0
-/// 每 5ms 醒一次，记下最多晚醒了多久
-final class Heartbeat {
-    private let lock = NSLock(), ended = DispatchSemaphore(value: 0)
-    private var late = 0.0, stopping = false
-    init() {
-        let t = Thread { [self] in
-            var last = DispatchTime.now().uptimeNanoseconds, end = false
-            while !end {
-                Thread.sleep(forTimeInterval: 0.005)
-                let now = DispatchTime.now().uptimeNanoseconds
-                lock.lock(); late = max(late, Double(now - last) / 1e6 - 5); end = stopping; lock.unlock()
-                last = now
-            }
-            ended.signal()
-        }
-        t.qualityOfService = .userInteractive
-        t.start()
-    }
-    func stop() -> Double { lock.lock(); stopping = true; lock.unlock(); ended.wait(); return late }
-}
 /// 在监听线程上按顺序喂（at：相对开始的秒数），主线程从 stall.0 起卡 stall.1 秒；返回每个事件等回话的毫秒数
 func feedGate(_ steps: [(at: Double, type: CGEventType, x: CGFloat, y: CGFloat)], stall: (Double, Double)?, settle: Double = 0.6) -> [Double] {
     var waits: [Double] = []
@@ -451,12 +473,13 @@ let maxWait = 160.0
 /// 和 feedGate 一样，但机器自己停顿了的那次不算、重来（CI 的虚拟机会整个停零点几秒，这时等多久、先后顺序都不作数）。
 /// 只看停没停（hiccup），不看结果，所以真等久了照样会失败
 func steadyGate(_ steps: [(at: Double, type: CGEventType, x: CGFloat, y: CGFloat)], stall: (Double, Double)?, line: Int = #line) -> [Double] {
-    for _ in 0..<20 {
+    let tries = skipStalled ? 5 : 20
+    for _ in 0..<tries {
         let waits = feedGate(steps, stall: stall)
-        if hiccup < 30 { return waits }
-        gap(); reset()
+        if hiccup < stallLimit { return waits }
+        spin(0.5); reset()
     }
-    check(false, "机器太忙，20 次都没赶上一段不停顿的时间", line: line)
+    check(false, "机器太忙，\(tries) 次都没赶上一段不停顿的时间", line: line)
     return [0, 0]
 }
 
@@ -518,7 +541,7 @@ do {
     let limit = Date().addingTimeInterval(5)
     while done.wait(timeout: .now()) != .success, Date() < limit { spin(0.01) }
     spin(0.05)
-    check(claimed == false && sent == ["down", "up"], "主线程和监听线程撞上：按下、抬起各发一次", "\(sent) \(String(describing: claimed))")
+    check(claimed == false && sent == ["down", "up"], "主线程和监听线程撞上：按下、抬起各发一次", "\(sent) \(String(describing: claimed))", always: true)
 }
 gap(); reset()
 
@@ -541,7 +564,7 @@ for round in 0..<40 {
         t += Double.random(in: 0.01...0.12, using: &dice)
     }
     let ws = feedGate(steps, stall: (Double.random(in: 0...0.3, using: &dice), Double.random(in: 0.02...0.5, using: &dice)), settle: 0.35)
-    if hiccup < 30 { slowest = max(slowest, ws.max()!) }   // 机器自己停顿的那几轮不计时，对不对得上照查
+    if hiccup < stallLimit { slowest = max(slowest, ws.max()!) }   // 机器自己停顿的那几轮不计时，对不对得上照查
     var held: Set<String> = []
     var ok = true
     for e in app {
@@ -562,7 +585,7 @@ for round in 0..<40 {
     if !ok || !held.isEmpty || n + taken != ups || taken > long || T.pressInFlight { bad.append("第 \(round) 轮 \(app) \(rec.log)，按够长按的 \(long) 次") }
     rec.log = []
 }
-check(bad.isEmpty, "随机卡顿 40 轮：按下抬起一一对上", bad.prefix(6).joined(separator: "\n"))
+check(bad.isEmpty, "随机卡顿 40 轮：按下抬起一一对上", bad.prefix(6).joined(separator: "\n"), always: true)
 check(slowest < 300, "随机卡顿里最慢的一次点按", "\(slowest)ms")
 print("主线程随机卡顿时，最慢的一次点按等了 \(Int(slowest))ms")
 EventSynth.testSink = { posted.append($0) }
@@ -602,7 +625,9 @@ T.testBeginPointerPress()
 check(down(50, 100) && up(50, 100) && !T.running && revocations == 3 && posted.isEmpty,
       "尚未收到停用通知，首次按下也必须重新核对授权并放行")
 
-print(failed == 0 ? "✅ 全部通过（\(passed) 项）" : "共 \(failed) 项失败，\(passed) 项通过")
+settleSection()
+if skipped > 0 { print("⏭ 机器太卡，跳过 \(skipped) 项计时检查，通过 \(passed) 项") }
+print(failed == 0 ? (skipped == 0 ? "✅ 全部通过（\(passed) 项）" : "✅ 没有失败") : "共 \(failed) 项失败，\(passed) 项通过")
 exit(failed == 0 ? 0 : 1)
 
 // 设置窗口引用的应用控制器在 Sources/main.swift 里（这里不编进来）：放个空的

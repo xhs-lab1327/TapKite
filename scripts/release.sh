@@ -1,6 +1,6 @@
 #!/bin/bash
 # 发一版：在本机打包、签名、公证，传成 GitHub Release 草稿。草稿只有仓库成员看得到，到网页上看过再点公开。
-#   scripts/release.sh --check    只检查能不能发，不打包、不上传
+#   scripts/release.sh --check    只检查能不能发（含在本机完整跑一遍鼠标长按测试），不打包、不上传
 #   scripts/release.sh            检查、打包、上传草稿
 # 版本号取自 Resources/Info.plist，说明取自 CHANGELOG.md 里这一版的那一节。
 # 更新信息 appcast.xml 一起传上去：草稿公开以后，装着旧版的 Mac 最迟一天内会查到这一版。
@@ -64,6 +64,8 @@ elif grep -q "HTTP 404" <<<"$LAST"; then ok "第一个 Release，构建号 $BUIL
 else no "没查到线上最新的 Release：$LAST"; fi
 
 [ "$bad" = 0 ] || { echo "✗ 上面打叉的弄好再发，这次什么都没做"; exit 1; }
+# GitHub 的机器会停顿，鼠标长按的计时检查在那边可能跳过：发布前在本机完整跑一遍，一项都不跳
+env -u TAPKITE_TEST_SKIP_STALLED scripts/test.sh PointerPressTests || { echo "✗ 鼠标长按的测试在本机没过，这次什么都没做"; exit 1; }
 [ -z "$CHECK" ] || { echo "✓ 可以发"; exit 0; }
 
 ./build.sh dmg

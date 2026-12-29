@@ -55,3 +55,4 @@ jobs:
         run: scripts/test.sh
         env:
           TAPKITE_TEST_JOBS: 3   # 这种机器是 3 核
+          TAPKITE_TEST_SKIP_STALLED: 1   # 这种机器常常整个停顿：停顿时没过的计时检查跳过并写出来，发布前在本机完整跑

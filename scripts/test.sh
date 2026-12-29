@@ -3,7 +3,8 @@
 #   scripts/test.sh                 全部跑一遍
 #   scripts/test.sh TaskTests …     只跑列出的几项（名字见 --list）
 #   scripts/test.sh --list          列出有哪些
-# 环境变量：TAPKITE_TEST_JOBS 同时跑几项（默认 4，不超过核数）；TAPKITE_TEST_TIMEOUT 一项最多跑几秒（默认 900）。
+# 环境变量：TAPKITE_TEST_JOBS 同时跑几项（默认 4，不超过核数）；TAPKITE_TEST_TIMEOUT 一项最多跑几秒（默认 900）；
+#   TAPKITE_TEST_SKIP_STALLED=1 机器停顿时跳过 PointerPressTests 里没过的计时检查并写出来，只给 GitHub 的检查用。
 # 日志在 build/tests/<名字>.log。任何一项没过，退出码是 1。
 #
 # 先把 Sources（除了 main.swift）编成一个库，各项测试再链接它，不用每项各编一遍源码。
@@ -48,6 +49,7 @@ run_suite() {
   local limit=(perl -e 'alarm shift; exec @ARGV or die "$!"' "${TAPKITE_TEST_TIMEOUT:-900}")
   local clean=(env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 HOME="$home" CFFIXED_USER_HOME="$home" TMPDIR="$home/tmp/"
     DEVELOPER_DIR="$(xcode-select -p)" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+    TAPKITE_TEST_SKIP_STALLED="${TAPKITE_TEST_SKIP_STALLED:-}"
     sandbox-exec -p '(version 1)(allow default)(deny network*)(deny device-microphone)')
   case "$name" in
     DreamProtocol)      "${limit[@]}" /bin/bash Tests/DreamTests/run-acp.sh ;;
@@ -72,6 +74,7 @@ if [ "${1:-}" = --one ]; then   # 内部用：由下面的 xargs 调起
     (run_suite "$2") > "$out/$2.log" 2>&1 || code=$?
     if [ "$code" = 0 ]; then
       echo "✓ $2（$((SECONDS - start)) 秒$([ "$n" = 1 ] || echo "，第 $n 次才过")）"
+      grep "^⏭" "$out/$2.log" | sed 's/^/    /' || true
       exit 0
     fi
     [ "$n" = "$tries" ] || { echo "↻ $2 第 $n 次没过（退出码 ${code}），再试："; { grep -E "✗|❌|Precondition|Fatal" "$out/$2.log" || tail -n 3 "$out/$2.log"; } | head -5 | sed 's/^/    /'; }
