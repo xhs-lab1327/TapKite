@@ -1,103 +1,85 @@
 {
-  "modules": {
-    "Base": {
-      "layer": 0,
-      "files": [
-        "AXSupport.swift",
-        "Core.swift",
-        "DesignSystem.swift",
-        "EventSynth.swift",
-        "MainThreadWatch.swift",
-        "MarkdownText.swift"
-      ],
-      "tests": []
-    },
-    "CardModel": {
-      "layer": 1,
-      "files": [
-        "AICardModel.swift",
-        "AICardProtocol.swift",
-        "AIViewFlow.swift",
-        "AIViewSpec.swift",
-        "AgentFolderModel.swift"
-      ],
-      "tests": [
-        "CardProtocolTests",
-        "RecordDriverTests"
-      ],
-      "pure": true
-    },
-    "Commands": {
-      "layer": 1,
-      "files": [
-        "AppCatalog.swift",
-        "CommandParser.swift"
-      ],
-      "tests": [
-        "ParserTests",
-        "ExecutorTests"
-      ]
-    },
-    "Rules": {
-      "layer": 1,
-      "files": [
-        "AgentRouter.swift",
-        "ComposerModel.swift",
-        "PermissionGuideModel.swift",
-        "PointerHit.swift",
-        "RecordConversations.swift",
-        "RecordDriveRules.swift"
-      ],
-      "tests": [
-        "ComposerTests",
-        "RouteTests",
-        "RecordDriverTests",
-        "PermissionGuideTests",
-        "PointerHitTests"
-      ],
-      "pure": true
-    },
-    "Agent": {
-      "layer": 2,
+  "features": {
+    "Conversation": {
       "files": [
         "ACPClient.swift",
         "AIAgentSelector.swift",
-        "AgentSessions.swift",
+        "AgentCardBlocks.swift",
+        "AgentCardShell.swift",
+        "AgentFolder.swift",
+        "AgentFolderModel.swift",
+        "AgentRail.swift",
+        "AgentRouter.swift",
+        "AgentShelf.swift",
+        "AnswerPanel.swift",
+        "CarryPreview.swift",
+        "History.swift",
+        "RecordConversations.swift",
+        "RecordDriveRules.swift",
+        "RecordDriver.swift",
         "TapKiteMCPServer.swift"
       ],
       "tests": [
+        "AnswerLogic",
+        "RouteTests",
+        "RecordDriverTests",
         "ACPTests",
-        "AgentSessionsTests",
         "LogPrivacy",
-        "DreamProtocol",
         "OfflineACP",
         "PiBridge",
+        "DreamProtocol",
+        "MCPDiscovery",
+        "DemosCompile"
+      ]
+    },
+    "Cards": {
+      "files": [
+        "AICanvasSandbox.swift",
+        "AICardModel.swift",
+        "AICardProtocol.swift",
+        "AICardViews.swift",
+        "AIViewCard.swift",
+        "AIViewFlow.swift",
+        "AIViewFlowView.swift",
+        "AIViewSpec.swift"
+      ],
+      "tests": [
+        "CardProtocolTests",
+        "AnswerLogic",
+        "DailyPageTests",
         "MCPDiscovery",
         "DemosCompile"
       ]
     },
     "Memory": {
-      "layer": 2,
       "files": [
         "AgentMemory.swift",
+        "AgentSessions.swift",
+        "DailyAgenda.swift",
+        "DailyArchive.swift",
+        "DailyMatter.swift",
+        "DailyPage.swift",
+        "DailyProjectsPage.swift",
+        "DailyReader.swift",
+        "DailySections.swift",
         "DreamGuard.swift",
         "DreamProjects.swift",
         "DreamReport.swift",
-        "History.swift",
         "Matters.swift",
         "MemoryDream.swift",
         "MemoryEvidence.swift",
+        "MemoryPage.swift",
         "MemorySources.swift"
       ],
       "tests": [
         "DreamTests",
         "MemoryPageTests",
+        "AgentSessionsTests",
         "DailyPageTests",
         "DreamProtocol"
       ]
     },
     "Tasks": {
-      "layer": 2,
       "files": [
         "TaskProbe.swift",
         "TaskRecovery.swift",
@@ -105,6 +87,7 @@
         "TaskStore.swift",
         "TaskTools.swift",
         "TaskWatcher.swift",
+        "TasksPage.swift",
         "UnattendedRun.swift"
       ],
       "tests": [
@@ -114,97 +97,67 @@
         "TasksPageTests"
       ]
     },
-    "Speech": {
-      "layer": 2,
+    "Voice": {
       "files": [
         "AudioInputDevice.swift",
         "ExternalVoice.swift",
         "MicLevelMonitor.swift",
-        "SpeechEngine.swift"
-      ],
-      "tests": [
-        "OfflineSpeech",
-        "OfflineCoordinator"
-      ]
-    },
-    "System": {
-      "layer": 2,
-      "files": [
-        "CommandExecutor.swift",
-        "HIDTouchMonitor.swift",
-        "Permissions.swift",
-        "PointerGate.swift",
-        "SystemActions.swift",
-        "TrackpadContacts.swift",
-        "UIText.swift",
-        "Updater.swift",
-        "WindowManager.swift"
-      ],
-      "tests": [
-        "ExecutorTests",
-        "PointerPressTests",
-        "UpdaterTests",
-        "DemosCompile"
-      ]
-    },
-    "CardUI": {
-      "layer": 3,
-      "files": [
-        "AICanvasSandbox.swift",
-        "AICardViews.swift",
-        "AIViewCard.swift",
-        "AIViewFlowView.swift",
-        "AgentCardBlocks.swift",
-        "AgentCardShell.swift",
-        "AgentFolder.swift",
-        "AgentRail.swift",
-        "AgentShelf.swift",
-        "AnswerPanel.swift",
-        "CarryPreview.swift",
-        "Glow.swift",
-        "HUD.swift"
-      ],
-      "tests": [
-        "AnswerLogic",
-        "CardProtocolTests",
-        "DailyPageTests",
-        "DemosCompile"
-      ]
-    },
-    "Input": {
-      "layer": 3,
-      "files": [
-        "Composer.swift",
-        "ComposerHotkey.swift",
-        "TouchLayer.swift",
+        "SpeechEngine.swift",
         "VoiceRouter.swift",
         "VoiceTyping.swift"
       ],
       "tests": [
         "VoiceTypingTests",
         "RouterTests",
+        "OfflineSpeech",
+        "OfflineCoordinator"
+      ]
+    },
+    "Composer": {
+      "files": [
+        "Composer.swift",
+        "ComposerHotkey.swift",
+        "ComposerModel.swift"
+      ],
+      "tests": [
         "ComposerTests",
-        "PointerPressTests",
         "OfflineCoordinator",
         "DemosCompile"
       ]
     },
-    "Workspace": {
-      "layer": 3,
+    "Gestures": {
       "files": [
-        "DailyAgenda.swift",
-        "DailyArchive.swift",
-        "DailyMatter.swift",
-        "DailyPage.swift",
-        "DailyProjectsPage.swift",
-        "DailyReader.swift",
-        "DailySections.swift",
-        "MemoryPage.swift",
+        "HIDTouchMonitor.swift",
+        "PointerGate.swift",
+        "PointerHit.swift",
+        "TouchLayer.swift",
+        "TrackpadContacts.swift"
+      ],
+      "tests": [
+        "PointerPressTests",
+        "PointerHitTests",
+        "OfflineCoordinator",
+        "DemosCompile"
+      ]
+    },
+    "Commands": {
+      "files": [
+        "AppCatalog.swift",
+        "CommandExecutor.swift",
+        "CommandParser.swift",
+        "SystemActions.swift",
+        "WindowManager.swift"
+      ],
+      "tests": [
+        "ParserTests",
+        "ExecutorTests"
+      ]
+    },
+    "Workspace": {
+      "files": [
         "MenuChoice.swift",
-        "PermissionGuide.swift",
         "SettingsStats.swift",
         "SettingsWindow.swift",
-        "TasksPage.swift",
         "Workspace.swift",
         "WorkspaceLookup.swift",
         "WorkspaceOverview.swift",
@@ -214,14 +167,14 @@
         "WorkspaceTaskConnection.swift"
       ],
       "tests": [
+        "MenuChoiceTests",
         "DailyPageTests",
         "MemoryPageTests",
         "TasksPageTests",
-        "MenuChoiceTests"
+        "DemosCompile"
       ]
     },
     "Onboarding": {
-      "layer": 3,
       "files": [
         "GestureDemoArt.swift",
         "GestureDemoCapsule.swift",
@@ -230,26 +183,58 @@
         "GestureDemoStage.swift",
         "OnboardingPractice.swift",
         "OnboardingView.swift",
+        "PermissionGuide.swift",
+        "PermissionGuideModel.swift",
+        "Permissions.swift",
         "PracticeHold.swift",
         "PracticeSession.swift"
       ],
       "tests": [
-        "OfflineACP"
+        "PermissionGuideTests",
+        "OfflineACP",
+        "DemosCompile"
       ]
     },
     "App": {
-      "layer": 4,
       "files": [
         "Coordinator.swift",
-        "RecordDriver.swift",
         "main.swift"
       ],
       "tests": [
         "OfflineCoordinator",
-        "RecordDriverTests"
+        "OfflineACP"
       ]
+    },
+    "Shared": {
+      "files": [
+        "AXSupport.swift",
+        "Core.swift",
+        "DesignSystem.swift",
+        "EventSynth.swift",
+        "Glow.swift",
+        "HUD.swift",
+        "MainThreadWatch.swift",
+        "MarkdownText.swift",
+        "UIText.swift",
+        "Updater.swift"
+      ],
+      "tests": []
     }
   },
+  "domain": [
+    "AICardModel.swift",
+    "AICardProtocol.swift",
+    "AIViewFlow.swift",
+    "AIViewSpec.swift",
+    "AgentFolderModel.swift",
+    "AgentRouter.swift",
+    "CommandParser.swift",
+    "ComposerModel.swift",
+    "PermissionGuideModel.swift",
+    "PointerHit.swift",
+    "RecordConversations.swift",
+    "RecordDriveRules.swift"
+  ],
   "maxLines": 1500,
   "legacyLines": {
     "ACPClient.swift": 4815,
@@ -274,33 +259,321 @@
     "TouchLayer.swift": 2885,
     "VoiceTyping.swift": 2717
   },
-  "legacyImpure": [
-    "RecordConversations.swift"
-  ],
-  "legacyUpward": [
-    "AnswerPanel.swift -> Coordinator.swift",
-    "Permissions.swift -> PermissionGuide.swift",
-    "PracticeSession.swift -> Coordinator.swift",
-    "SettingsWindow.swift -> Coordinator.swift",
-    "SettingsWindow.swift -> main.swift",
-    "TapKiteMCPServer.swift -> AICanvasSandbox.swift",
-    "Workspace.swift -> Coordinator.swift",
-    "WorkspaceOverview.swift -> Coordinator.swift",
-    "WorkspaceRecords.swift -> Coordinator.swift",
-    "WorkspaceTaskConnection.swift -> Coordinator.swift"
-  ],
-  "sameLayer": [
-    "Agent -> Memory",
-    "CardUI -> Input",
-    "Input -> CardUI",
-    "Memory -> Agent",
-    "Onboarding -> Input",
+  "legacyCross": {
+    "Composer -> Conversation": [
+      "AgentRouter",
+      "CarryPreviewView",
+      "RouteCandidate",
+      "RouteDecision"
+    ],
+    "Composer -> Voice": [
+      "ExternalVoice"
+    ],
+    "Conversation -> App": [
+      "Coordinator"
+    ],
+    "Conversation -> Cards": [
+      "AIBlockFade",
+      "AICanvasProblem",
+      "AICanvasReport",
+      "AICanvasSandbox",
+      "AICanvasSpec",
+      "AICanvasView",
+      "AICard",
+      "AICardAction",
+      "AICardActionStyle",
+      "AICardAgentRequest",
+      "AICardInserted",
+      "AICardKV",
+      "AICardLedger",
+      "AICardLinkEvent",
+      "AICardLinkOutcome",
+      "AICardLinks",
+      "AICardOp",
+      "AICardProtocol",
+      "AICardReplay",
+      "AICardSet",
+      "AICardState",
+      "AICardStateRecord",
+      "AICardStream",
+      "AICardType",
+      "AICardVersion",
+      "AICardView",
+      "AIGhostView",
+      "AIGlassBlock",
+      "AIMotion",
+      "AIUsedItem",
+      "AIUsedSectionView",
+      "AIViewSpec"
+    ],
+    "Conversation -> Composer": [
+      "ComposerChips",
+      "ComposerPreview"
+    ],
+    "Conversation -> Gestures": [
+      "CursorHider",
+      "FloatingTouchReporter"
+    ],
+    "Conversation -> Memory": [
+      "AgentMemory"
+    ],
+    "Gestures -> Commands": [
+      "SystemActions"
+    ],
+    "Gestures -> Conversation": [
+      "AnswerPanel"
+    ],
+    "Gestures -> Voice": [
+      "FocusTracker",
+      "MicBubble"
+    ],
+    "Memory -> Cards": [
+      "AICard",
+      "AICardAction",
+      "AICardAgentRequest",
+      "AICardLinkOutcome",
+      "AICardLinks",
+      "AICardProtocol",
+      "AICardReplay",
+      "AICardSet",
+      "AICardSetView",
+      "AICardState",
+      "AICardStateRecord"
+    ],
+    "Memory -> Conversation": [
+      "ACPDreamTargets",
+      "ACPPrivateDirectory",
+      "ACPRewriteError",
+      "ACPRewriter",
+      "AIAgentSelector",
+      "AgentEvent",
+      "AgentPermissionRequest",
+      "AgentSession",
+      "AgentToolKind",
+      "ConversationRecord",
+      "ConversationTurn",
+      "History",
+      "RecordActivity",
+      "RecordConversationDriving",
+      "RecordConversations",
+      "RecordDraft",
+      "RecordSendOrigin",
+      "RewriteAgent"
+    ],
+    "Onboarding -> App": [
+      "Coordinator"
+    ],
+    "Onboarding -> Composer": [
+      "ComposerHotkey",
+      "ComposerHotkeyMonitor",
+      "ModifierDoubleTap"
+    ],
+    "Onboarding -> Conversation": [
+      "ACPRewriteError",
+      "ACPRewriter",
+      "AIAgentSelector",
+      "RewriteAgent"
+    ],
+    "Onboarding -> Voice": [
+      "SpeechEngine"
+    ],
+    "Onboarding -> Workspace": [
+      "SettingsModel"
+    ],
+    "Tasks -> Cards": [
+      "AICardLinkOutcome",
+      "AICardProtocol",
+      "AICardReplay"
+    ],
+    "Tasks -> Conversation": [
+      "ACPRewriteError",
+      "ACPRewriter",
+      "AIAgentSelector",
+      "AgentPermissionRequest",
+      "AgentSession",
+      "AgentToolKind",
+      "ConversationRecord",
+      "ConversationTurn",
+      "History",
+      "RewriteAgent"
+    ],
+    "Tasks -> Memory": [
+      "AgentMemory",
+      "MemorySourceHooks",
+      "MemorySourceOrigin"
+    ],
+    "Voice -> Commands": [
+      "SystemActions"
+    ],
+    "Voice -> Conversation": [
+      "ACPRewriter"
+    ],
+    "Voice -> Gestures": [
+      "FloatingTouchReporter"
+    ],
+    "Workspace -> App": [
+      "AppController",
+      "Coordinator"
+    ],
+    "Workspace -> Composer": [
+      "ComposerHotkey",
+      "ComposerHotkeyMonitor"
+    ],
+    "Workspace -> Conversation": [
+      "ACPChoice",
+      "ACPModelKeys",
+      "ACPOptionCatalog",
+      "ACPOptionStore",
+      "ACPRewriteError",
+      "ACPRewriter",
+      "ACPRuntimeInfo",
+      "AIAgentSelector",
+      "AgentCardShell",
+      "AgentShellStyle",
+      "ConversationRecord",
+      "ConversationTurn",
+      "History",
+      "RecordConversations",
+      "RewriteAgent",
+      "TapKiteMCPServer",
+      "VoiceRecord"
+    ],
+    "Workspace -> Gestures": [
+      "CursorHider",
+      "TouchLayer",
+      "TouchSurface"
+    ],
+    "Workspace -> Memory": [
+      "AgentMemory",
+      "AgentSessions",
+      "AgentSessionsConfig",
+      "DailyAgentsModel",
+      "DailyAgentsSettings",
+      "DailyDisplay",
+      "DailyPage",
+      "DailyPageActions",
+      "DailyPageDream",
+      "DailyPageNavigator",
+      "DailyProjectsDisplay",
+      "DailyRecordSource",
+      "DailySelection",
+      "DailyStore",
+      "DailyTarget",
+      "DreamAttempts",
+      "DreamDates",
+      "DreamSchedule",
+      "Matter",
+      "MatterChat",
+      "MatterStore",
+      "MemoryDisplay",
+      "MemoryDream",
+      "MemoryPage",
+      "MemoryPageActions",
+      "MemoryPageDream",
+      "MemoryPageNavigator",
+      "MemorySources",
+      "MemoryStore",
+      "ReportKind",
+      "ReportMatterLine",
+      "ReportMeta",
+      "ReportStore"
+    ],
+    "Workspace -> Onboarding": [
+      "AIPermissions",
+      "GestureDemoCard",
+      "GestureDisabled",
+      "GestureGuidePage",
+      "OnboardingProgress",
+      "OnboardingView",
+      "PracticeDevice",
+      "PracticePermissions",
+      "PracticeScene",
+      "PracticeWay"
+    ],
+    "Workspace -> Tasks": [
+      "TapKiteTask",
+      "TaskScheduler",
+      "TaskStore",
+      "TasksDisplay",
+      "TasksPage",
+      "TasksPageActions",
+      "TasksPageNavigator",
+      "UnattendedRun"
+    ],
+    "Workspace -> Voice": [
+      "AudioInputDevice",
+      "ExternalVoice",
+      "HotkeyRecorder",
+      "SpeechEngine",
+      "SpeechEngineError"
+    ]
+  },
+  "legacyCycles": [
+    "Composer -> Conversation",
+    "Composer -> Voice",
+    "Conversation -> Composer",
+    "Conversation -> Gestures",
+    "Conversation -> Memory",
+    "Gestures -> Conversation",
+    "Gestures -> Voice",
+    "Memory -> Conversation",
     "Onboarding -> Workspace",
-    "Rules -> CardModel",
-    "Tasks -> Agent",
-    "Tasks -> Memory",
-    "Workspace -> CardUI",
-    "Workspace -> Input",
+    "Voice -> Conversation",
+    "Voice -> Gestures",
     "Workspace -> Onboarding"
-  ]
+  ],
+  "singletons": {
+    "ACPRewriter": 24,
+    "AICardLinks": 4,
+    "AnswerPanel": 32,
+    "AppCatalog": 3,
+    "AppController": 6,
+    "AppUpdater": 7,
+    "CommandExecutor": 1,
+    "Composer": 3,
+    "ComposerHotkeyMonitor": 8,
+    "Coordinator": 41,
+    "DailyPageNavigator": 11,
+    "FocusTracker": 14,
+    "GlowRenderer": 4,
+    "HIDTouchMonitor": 2,
+    "HUDController": 5,
+    "History": 51,
+    "MainThreadWatch": 2,
+    "MatterStore": 9,
+    "MemoryDream": 23,
+    "MemoryPageNavigator": 4,
+    "MemorySources": 8,
+    "MicBubble": 22,
+    "MicLevelMonitor": 3,
+    "NSAppleEventManager": 1,
+    "PermissionGuide": 1,
+    "RecordDriver": 1,
+    "ReportStore": 3,
+    "Settings": 208,
+    "SettingsWindowController": 19,
+    "SpeechEngine": 13,
+    "StagingInput": 8,
+    "TapKiteMCPServer": 4,
+    "TapThread": 2,
+    "TaskScheduler": 8,
+    "TaskStore": 3,
+    "TaskTools": 2,
+    "TasksPageNavigator": 2,
+    "TouchHub": 7,
+    "TouchLayer": 51,
+    "TrackpadContacts": 5,
+    "UnattendedRun": 6,
+    "VoiceRouter": 7,
+    "WindowManager": 4
+  },
+  "legacyImpure": {
+    "AICardModel.swift": 3,
+    "AICardProtocol.swift": 4,
+    "AIViewSpec.swift": 2,
+    "AgentRouter.swift": 4,
+    "CommandParser.swift": 1,
+    "ComposerModel.swift": 1,
+    "RecordConversations.swift": 0
+  }
 }

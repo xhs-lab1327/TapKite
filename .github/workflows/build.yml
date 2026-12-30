@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0   # 要和合入前的 main 比
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: 依赖方向、文件大小、已有断言
+      - name: 跨功能依赖、全局单例、文件大小、已有测试
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 scripts/guard.py --against "$BASE"
