@@ -461,5 +461,20 @@ do {
     check(at(f) == "发送中…|…|plain", "卡上点的交回 Agent 在办")
 }
 
+section("AgentColumnRules：多宽、多高、点在哪条边上")
+do {
+    typealias C = AgentColumnRules
+    let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    check(C.heightLimit(cap: nil, visible: screen) == 684 && C.heightLimit(cap: 100, visible: screen) == 220 && C.heightLimit(cap: 5000, visible: screen) == 884, "高度上限：没拖过 76%，拖过的不小于 220、不出屏幕")
+    check(C.height(50, room: 800) == 220 && C.height(500.4, room: 800) == 500 && C.height(900, room: 800) == 800 && C.height(900, room: 100) == 220, "拖底边")
+    check(C.width(100, room: 1000, from: 360) == 320 && C.width(900, room: 1000, from: 360) == 760 && C.width(500, room: 400, from: 360) == 400, "拖左右边：320–760，不挤出屏幕")
+    check(C.width(600, room: 400, from: 500) == 500 && C.width(480, room: 400, from: 500) == 480, "已经比能放的宽：不再变宽，也不一碰就变窄")
+    let col = CGRect(x: 100, y: 100, width: 360, height: 400)
+    func at(_ x: CGFloat, _ y: CGFloat, _ docked: Bool = false) -> C.Edge? { C.edge(at: CGPoint(x: x, y: y), column: col, docked: docked) }
+    check(at(95, 300) == .left && at(465, 300) == .right && at(280, 505) == .bottom && at(280, 300) == nil, "左、右、底边")
+    check(at(95, 120) == nil && at(105, 505) == nil && at(105, 498) == .left, "问题那一行不算；底边两头让开圆角")
+    check(at(465, 300, true) == nil && at(95, 300, true) == .left, "右上角展开着的只有左边能拖")
+}
+
 print(failed == 0 ? "全部通过：\(passed) 项" : "失败 \(failed) 项（通过 \(passed) 项）")
 exit(failed == 0 ? 0 : 1)

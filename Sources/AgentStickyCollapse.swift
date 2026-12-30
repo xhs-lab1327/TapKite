@@ -16,7 +16,7 @@ final class AgentStickyCollapse {
     /// 按现在滚到哪决定露不露、管哪一块：展开着的过程 / 往前 N 轮，标题那行已经滚出了顶边、下面还有一大截在眼前
     func updateStickyBar() {
         var pick: (StickyKind, NSView, String)?
-        if !shell.isClosing, !shell.stage.blocksHidden, shell.drag == nil, shell.window.isVisible {
+        if !shell.isClosing, !shell.stage.blocksHidden, shell.mover.drag == nil, shell.window.isVisible {
             let top = shell.midScroll.contentView.bounds.minY + M.gap
             func scrolledPast(_ b: NSView) -> Bool {
                 b.frame.minY + Self.stickyHeaderHeight < top && b.frame.maxY > top + AgentStickyCollapseBar.height + 12

@@ -210,7 +210,7 @@ final class AgentBlockStage {
 
     private func auditBlocks(_ why: String) {
         // 藏着等落地、正在收拢、收着、在拖：这些时候透明是对的
-        guard !shell.isClosing, shell.window.isVisible, !shell.hiddenOnShelf, !blocksHidden, shell.drag == nil,
+        guard !shell.isClosing, shell.window.isVisible, !shell.hiddenOnShelf, !blocksHidden, shell.mover.drag == nil,
               CACurrentMediaTime() - convergedAt > 1.2 else { return }
         var bad: [String] = []
         let shown = ([shell.pill, shell.capsule] as [NSView]) + shell.midBlocks.map { $0 as NSView } + (shell.nextRowShown ? [shell.nextRow as NSView] : [])

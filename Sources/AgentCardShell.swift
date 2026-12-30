@@ -163,23 +163,14 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     var historyExpanded: Int?
     private var historyKey = ""
     private var modelInfo = ""
-    private var placement: Placement = .below(.zero)
+    var placement: Placement = .below(.zero)
     private var anchor: CGPoint = .zero
-    private var columnLeft: CGFloat?
-    private var userMoved = false
-    private var railSide: AgentRail.Side?
+    var columnLeft: CGFloat?
+    var userMoved = false
+    var railSide: AgentRail.Side?
     /// 两列之前中间一列在哪（收回一列时回去，除非这期间拖过）
-    private var spreadL0: CGFloat?
-    private var spreadDragged = false
-    var drag: (start: NSPoint, origin: NSPoint)?
-    /// 中间一列多宽（拖左右边框改；新开的卡用上次拖到的宽度）
-    private(set) var columnWidth = AgentCardShell.preferredColumnWidth
-    /// 中间一列最高多高（拖底边改；nil = 默认，屏幕可见高度的 76%；新开的卡用上次拖到的）
-    private(set) var heightCap: CGFloat? = AgentCardShell.preferredColumnHeight
-    /// 正在拖边框改宽度 / 拖底边改高度：哪边、起点（CG）、开始时的宽度 / 高度和左右边
-    private var resize: (edge: ResizeEdge, startX: CGFloat, startY: CGFloat, width: CGFloat, height: CGFloat, left: CGFloat, right: CGFloat)?
-    private let leftEdge = AgentResizeEdge(), rightEdge = AgentResizeEdge(), bottomEdge = AgentResizeEdge(horizontal: true)
-    private var dragLast: NSPoint?
+    var spreadL0: CGFloat?
+    var spreadDragged = false
     private var flushScheduled = false
     private var flushAnimated = false
     private var layoutGen = 0
@@ -210,6 +201,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var mover = AgentCardDrag(self)
+    private(set) lazy var sizer = AgentColumnSizer(self)
     private(set) lazy var sticky = AgentStickyCollapse(self)
     private(set) lazy var stage = AgentBlockStage(self)
     private(set) lazy var attention = AgentAttention(self)
@@ -357,21 +350,21 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         root.addSubview(minBlock)
         root.addSubview(closeBlock)
         // 左右边框：拖动改宽度（盖在各块上面，只占边上窄窄一条）
-        for (v, e) in [(leftEdge, ResizeEdge.left), (rightEdge, ResizeEdge.right)] {
+        for (v, e) in [(sizer.leftEdge, AgentColumnSizer.ResizeEdge.left), (sizer.rightEdge, AgentColumnSizer.ResizeEdge.right)] {
             v.scrollTarget = midScroll
-            v.onBegan = { [weak self] p in self?.beginResize(e, at: p) }
-            v.onMoved = { [weak self] p in self?.moveResize(to: p) }
-            v.onEnded = { [weak self] in self?.endResize() }
-            v.onReset = { [weak self] in self?.resetColumnWidth(keeping: e == .left ? .right : .left) }
+            v.onBegan = { [weak self] p in self?.sizer.beginResize(e, at: p) }
+            v.onMoved = { [weak self] p in self?.sizer.moveResize(to: p) }
+            v.onEnded = { [weak self] in self?.sizer.endResize() }
+            v.onReset = { [weak self] in self?.sizer.resetColumnWidth(keeping: e == .left ? .right : .left) }
             root.addSubview(v)
         }
         // 底边（输入胶囊的下沿）：拖动改高度上限
-        bottomEdge.onBegan = { [weak self] p in self?.beginResize(.bottom, at: p) }
-        bottomEdge.onMoved = { [weak self] p in self?.moveResize(to: p) }
-        bottomEdge.onEnded = { [weak self] in self?.endResize() }
-        bottomEdge.onReset = { [weak self] in self?.resetColumnHeight() }
-        bottomEdge.scrollTarget = midScroll
-        root.addSubview(bottomEdge)
+        sizer.bottomEdge.onBegan = { [weak self] p in self?.sizer.beginResize(.bottom, at: p) }
+        sizer.bottomEdge.onMoved = { [weak self] p in self?.sizer.moveResize(to: p) }
+        sizer.bottomEdge.onEnded = { [weak self] in self?.sizer.endResize() }
+        sizer.bottomEdge.onReset = { [weak self] in self?.sizer.resetColumnHeight() }
+        sizer.bottomEdge.scrollTarget = midScroll
+        root.addSubview(sizer.bottomEdge)
         // 三指滑动有手指落在卡片上时，并入全屏层那组触摸一起识别（见 TouchHub）
         root.addGestureRecognizer(FloatingTouchReporter(target: nil, action: nil))
 
@@ -1916,16 +1909,16 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         return out + rail.blockRectsCG()
     }
 
-    func hits(_ p: CGPoint) -> Bool { blockRectsCG().contains { $0.contains(p) } || resizeEdge(at: p) != nil }
+    func hits(_ p: CGPoint) -> Bool { blockRectsCG().contains { $0.contains(p) } || sizer.resizeEdge(at: p) != nil }
 
     var pillRectCG: CGRect { ScreenGeometry.toCG(window.convertToScreen(pill.convert(pill.bounds, to: nil))) }
 
     /// 问题胶囊（拖动挪卡片）、左右边框（拖动改宽度）和底边（拖动改高度）
-    func onDragHandle(_ p: CGPoint) -> Bool { pillRectCG.contains(p) || resizeEdge(at: p) != nil }
+    func onDragHandle(_ p: CGPoint) -> Bool { pillRectCG.contains(p) || sizer.resizeEdge(at: p) != nil }
     func canTouchDrag(at p: CGPoint) -> Bool { onDragHandle(p) }
 
     func touchDragBegan(at p: CGPoint) {
-        if let e = resizeEdge(at: p) { beginResize(e, at: p) } else { beginDrag(ScreenGeometry.toNS(p)) }
+        if let e = sizer.resizeEdge(at: p) { sizer.beginResize(e, at: p) } else { mover.beginDrag(ScreenGeometry.toNS(p)) }
     }
     var wantsOutsideClicks: Bool {
         guard shelf?.enabled == true else { return isDismissable }
@@ -1949,8 +1942,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         }
         s.makeWay(self)
     }
-    func touchDragMoved(to p: CGPoint) { if resize != nil { moveResize(to: p) } else { moveDrag(ScreenGeometry.toNS(p)) } }
-    func touchDragEnded() { if resize != nil { endResize() } else { endDrag() } }
+    func touchDragMoved(to p: CGPoint) { if sizer.resize != nil { sizer.moveResize(to: p) } else { mover.moveDrag(ScreenGeometry.toNS(p)) } }
+    func touchDragEnded() { if sizer.resize != nil { sizer.endResize() } else { mover.endDrag() } }
 
     /// 长按：先看是不是能按住的按钮（输入胶囊 = 按住说话、重说），再看是不是卡片栏里的卡（直接触发长按 = 引用）
     func touchHoldBegan(at p: CGPoint) -> Bool {
@@ -1982,9 +1975,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     @objc private func pillPan(_ g: NSPanGestureRecognizer) {
         let sp = window.convertPoint(toScreen: g.location(in: nil))
         switch g.state {
-        case .began: beginDrag(sp)
-        case .changed: moveDrag(sp)
-        case .ended, .cancelled, .failed: endDrag()
+        case .began: mover.beginDrag(sp)
+        case .changed: mover.moveDrag(sp)
+        case .ended, .cancelled, .failed: mover.endDrag()
         default: break
         }
     }
@@ -1992,199 +1985,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     @objc private func pillClick(_ g: NSClickGestureRecognizer) {
         guard g.state == .ended else { return }
         toggleDetail()
-    }
-
-    private func beginDrag(_ sp: NSPoint) {
-        touched()
-        shelf?.pillDragBegan(self)      // 右上角展开着的：拖出来就是一张独立的卡
-        if !isPinned { setPinned(true) }
-        userMoved = true
-        if spreadL0 != nil { spreadDragged = true }
-        drag = (sp, window.frame.origin)
-        dragLast = sp
-    }
-
-    private func moveDrag(_ sp: NSPoint) {
-        guard let d = drag else { return }
-        dragLast = sp
-        window.setFrameOrigin(NSPoint(x: d.origin.x + sp.x - d.start.x, y: d.origin.y + sp.y - d.start.y))   // 卡片栏是子窗口，跟着走
-        shelf?.pillDragMoved(self, to: ScreenGeometry.toCG(sp))     // 拖到右上角：虚线框
-    }
-
-    private func endDrag() {
-        guard drag != nil else { return }
-        drag = nil
-        let f = ScreenGeometry.toCG(window.frame)
-        let tl = CGPoint(x: f.minX + M.margin.left, y: f.minY + M.margin.top)
-        placement = .free(tl)
-        columnLeft = tl.x
-        // 松手在右上角的虚线框里：收回胶囊、取消钉住
-        if let p = dragLast, shelf?.pillDragEnded(self, at: ScreenGeometry.toCG(p)) == true { return }
-        flush(animated: false)
-    }
-
-    // MARK: 拖左右边框改宽度、拖底边改高度（鼠标在边上那条 AgentResizeEdge 上拖；全屏层转来的触摸走 touchDragBegan）
-
-    enum ResizeEdge { case left, right, bottom }
-    static let minColumn: CGFloat = 320
-    static let maxColumn: CGFloat = 760
-    /// 边框两边各多宽算「在边上」（手指比指针粗，触摸多给一点）
-    static let edgeGrab: CGFloat = 6
-    static let edgeTouch: CGFloat = 9
-
-    /// 新开的卡多宽：上次拖到的宽度（没拖过 = 360）
-    static var preferredColumnWidth: CGFloat {
-        let w = CGFloat(Settings.shared.aiCardColumnWidth)
-        return w > 0 ? min(max(w, minColumn), maxColumn) : M.column
-    }
-
-    /// 底边两头各让开多少（圆角那一段不算，免得和左右边框抢）
-    static let bottomEdgeInset: CGFloat = 26
-    /// 高度上限最矮多少（问题那一行 + 中间至少一截 + 输入胶囊）
-    static let minColumnHeight: CGFloat = 220
-
-    /// 新开的卡的高度上限：上次拖到的（没拖过 = nil，按屏幕可见高度的 76%）
-    static var preferredColumnHeight: CGFloat? {
-        let h = CGFloat(Settings.shared.aiCardColumnHeight)
-        return h > 0 ? max(h, minColumnHeight) : nil
-    }
-
-    /// 整列最高多高：拖过底边按拖到的（不超过这块屏幕放得下的），没拖过是可见高度的 76%
-    static func columnHeightLimit(cap: CGFloat?, visible vis: CGRect) -> CGFloat {
-        let fit = floor(vis.height - 16)
-        guard let cap else { return min(fit, floor(vis.height * M.maxHeightRatio)) }
-        return min(fit, max(minColumnHeight, cap))
-    }
-
-    /// 点（CG）在哪条边框上：问题那一行下面，中间一列左右边各 edgeTouch 以内；输入胶囊下沿上下 edgeTouch 以内（两头让开圆角）。
-    /// 右上角展开着的只有左边能拖（右边贴着屏幕）
-    func resizeEdge(at p: CGPoint) -> ResizeEdge? {
-        guard window.isVisible, !isClosing, !stage.blocksHidden, colFrame.width > 0, drag == nil else { return nil }
-        let col = colFrame, slop = Self.edgeTouch
-        if abs(p.y - col.maxY) <= slop, p.x >= col.minX + Self.bottomEdgeInset, p.x <= col.maxX - Self.bottomEdgeInset { return .bottom }
-        guard p.y >= col.minY + M.row + M.gap, p.y <= col.maxY else { return nil }
-        if abs(p.x - col.minX) <= slop { return .left }
-        if !isDocked, abs(p.x - col.maxX) <= slop { return .right }
-        return nil
-    }
-
-    /// 边框那几条跟着中间一列放（窗口坐标；问题那一行不算，那里是拖动卡片和三个圆钮）
-    private func placeResizeEdges() {
-        let win = ScreenGeometry.toCG(window.frame), col = colFrame, g = Self.edgeGrab
-        let top = col.minY + M.row + M.gap - win.minY
-        let h = max(0, col.maxY - win.minY - top)
-        leftEdge.frame = NSRect(x: col.minX - win.minX - g, y: top, width: 2 * g, height: h)
-        rightEdge.frame = NSRect(x: col.maxX - win.minX - g, y: top, width: 2 * g, height: h)
-        rightEdge.isHidden = isDocked
-        let inset = Self.bottomEdgeInset
-        bottomEdge.frame = NSRect(x: col.minX - win.minX + inset, y: col.maxY - win.minY - g, width: max(0, col.width - 2 * inset), height: 2 * g)
-    }
-
-    private func edgeView(_ e: ResizeEdge) -> AgentResizeEdge {
-        switch e {
-        case .left: return leftEdge
-        case .right: return rightEdge
-        case .bottom: return bottomEdge
-        }
-    }
-
-    private func beginResize(_ e: ResizeEdge, at p: CGPoint) {
-        guard resize == nil, drag == nil else { return }
-        touched()
-        resize = (e, p.x, p.y, columnWidth, colFrame.height, colFrame.minX, colFrame.maxX)
-        userMoved = true                            // 卡片栏放不下时也不再自己挪这一列
-        if spreadL0 != nil { spreadDragged = true } // 两列收回一列时不回到原来的位置
-        edgeView(e).setActive(true, at: p)
-    }
-
-    private func moveResize(to p: CGPoint) {
-        guard let r = resize else { return }
-        if r.edge == .bottom {
-            setHeightCap(r.height + p.y - r.startY)
-        } else {
-            let dx = p.x - r.startX
-            setColumnWidth(r.edge == .right ? r.width + dx : r.width - dx, keeping: r.edge == .right ? .left : .right,
-                           left: r.left, right: r.right, from: r.width)
-        }
-        edgeView(r.edge).setActive(true, at: p)
-    }
-
-    private func endResize() {
-        guard let r = resize else { return }
-        resize = nil
-        leftEdge.setActive(false, at: nil)
-        rightEdge.setActive(false, at: nil)
-        bottomEdge.setActive(false, at: nil)
-        if r.edge == .bottom {
-            guard let cap = heightCap, cap != r.height else { return }
-            Settings.shared.aiCardColumnHeight = Double(cap)
-            Log.info("AI 卡片：拖底边改高度上限 → \(Int(cap))pt（这会儿 \(Int(colFrame.height))pt；新开的卡也用这个上限）")
-            flush(animated: false)
-            return
-        }
-        guard columnWidth != r.width else { return }
-        Settings.shared.aiCardColumnWidth = Double(columnWidth)
-        Log.info("AI 卡片：拖边框改宽度 \(Int(r.width)) → \(Int(columnWidth))pt（新开的卡也用这个宽度）")
-        flush(animated: false)
-    }
-
-    /// 拖底边：顶边不动，上限跟着手指 / 指针（内容没那么高时卡片照旧按内容高，上限先记着）。不超过这块屏幕的底
-    private func setHeightCap(_ want: CGFloat) {
-        let vis = visibleFrame
-        let top = colFrame.minY
-        let room = vis.maxY - 8 - top
-        let h = min(max(want, Self.minColumnHeight), max(Self.minColumnHeight, room)).rounded()
-        guard h != heightCap else { return }
-        heightCap = h
-        // 顶边钉住：放在触点上方的（底边贴着触点）改成按左上角放，不然一变高顶边就往上跑
-        if !isDocked {
-            columnLeft = colFrame.minX
-            placement = .free(CGPoint(x: colFrame.minX, y: top))
-        }
-        layout(animated: false)
-    }
-
-    /// 双击底边：高度上限回到默认（屏幕可见高度的 76%），新开的卡也回到默认
-    func resetColumnHeight() {
-        guard resize == nil, heightCap != nil else { return }
-        touched()
-        heightCap = nil
-        Settings.shared.aiCardColumnHeight = 0
-        Log.info("AI 卡片：双击底边 → 高度上限回到默认（屏幕可见高度的 \(Int(M.maxHeightRatio * 100))%）")
-        flush(animated: true)
-    }
-
-    /// 双击边框：回到默认的 360（另一边不动），新开的卡也回到默认
-    func resetColumnWidth(keeping fixed: ResizeEdge) {
-        guard resize == nil, columnWidth != M.column else { return }
-        touched()
-        userMoved = true
-        if spreadL0 != nil { spreadDragged = true }
-        setColumnWidth(M.column, keeping: fixed, left: colFrame.minX, right: colFrame.maxX, from: columnWidth)
-        Settings.shared.aiCardColumnWidth = 0
-        Log.info("AI 卡片：双击边框 → 宽度回到 \(Int(M.column))pt")
-    }
-
-    /// 改宽度：fixed 那一边不动；不超过 320–760，也不把卡片栏挤出屏幕（已经比能放的宽了就不再往宽里拖，但不会一碰就变窄）
-    private func setColumnWidth(_ want: CGFloat, keeping fixed: ResizeEdge, left: CGFloat, right: CGFloat, from start: CGFloat) {
-        let vis = visibleFrame
-        let railNeed: CGFloat = lastRail != nil ? M.railGap + rail.currentWidth : 0
-        let room: CGFloat
-        if fixed == .left {
-            room = vis.maxX - M.screenMargin - (railSide == .right ? railNeed : 0) - left
-        } else {
-            room = right - (vis.minX + M.screenMargin) - (railSide == .left ? railNeed : 0)
-        }
-        let hi = max(min(start, Self.maxColumn), min(Self.maxColumn, room))
-        let w = min(max(want, Self.minColumn), max(Self.minColumn, hi)).rounded()
-        guard w != columnWidth else { return }
-        columnWidth = w
-        if !isDocked {                              // 右上角展开着的：右边贴着屏幕，左边跟着宽度走（layout 里算）
-            let l = fixed == .left ? left : right - w
-            columnLeft = l
-            if case .free(let tl) = placement { placement = .free(CGPoint(x: l, y: tl.y)) }
-        }
-        layout(animated: false)
     }
 
     // MARK: 右上角（阶段 4a；规矩在 AgentShelf）
@@ -2197,7 +1997,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     }
 
     var isListening: Bool { listening }
-    var isDragging: Bool { drag != nil || resize != nil }
+    var isDragging: Bool { mover.drag != nil || sizer.resize != nil }
 
     /// 在干活：这一轮在跑、卡片上点的在办、一摞里有待发的、交回 Agent 的在等回报 / 等着重试
     var isWorking: Bool {
@@ -2350,7 +2150,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     var visibleFrame: CGRect {
         switch placement {
         case .below(let p), .above(let p): return Self.visibleFrame(containing: p)
-        case .free(let tl): return Self.visibleFrame(containing: CGPoint(x: tl.x + columnWidth / 2, y: tl.y + 20))
+        case .free(let tl): return Self.visibleFrame(containing: CGPoint(x: tl.x + sizer.columnWidth / 2, y: tl.y + 20))
         case .docked(let v): return v
         }
     }
@@ -2360,18 +2160,18 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 卡片栏块区的位置（CG；两列时是整个两列；没显示时 nil）
     var railFrameCG: CGRect? { lastRail.map { CGRect(x: $0.x, y: $0.top, width: rail.currentWidth, height: $0.height) } }
 
-    private func layout(animated: Bool) {
-        guard !isClosing, drag == nil, !hiddenOnShelf else { return }
+    func layout(animated: Bool) {
+        guard !isClosing, mover.drag == nil, !hiddenOnShelf else { return }
         layoutGen += 1
         let gen = layoutGen
         // 上一次的动画还在走时，流式输出带来的变化也接着动，免得块跳一下；拖边框改宽度时不动画（跟手，窗口马上是新的大小）
         let now = CACurrentMediaTime()
-        let anim = (animated || now < animUntil) && resize == nil && !AgentShellStyle.reduceMotion && window.isVisible
+        let anim = (animated || now < animUntil) && sizer.resize == nil && !AgentShellStyle.reduceMotion && window.isVisible
         if anim && animated { animUntil = now + AIMotion.resize + 0.02 }
         // 减弱动态效果：块的位置直接跳到位，新出来的块 150ms 淡入
         let fadeFresh = animated && AgentShellStyle.reduceMotion && window.isVisible
         let vis = visibleFrame
-        let W = columnWidth
+        let W = sizer.columnWidth
 
         // 1. 中间几块的高度
         var mids: [AIGlassBlock] = []
@@ -2381,7 +2181,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if !conclusion.isHidden { mids.append(conclusion) }
         let heights = mids.map { ceil($0.fittingHeight(forWidth: W)) }
         let midContent = heights.reduce(0, +) + CGFloat(max(0, mids.count - 1)) * M.gap
-        let maxTotal = Self.columnHeightLimit(cap: heightCap, visible: vis)
+        let maxTotal = AgentColumnRules.heightLimit(cap: sizer.heightCap, visible: vis)
         // 下面固定的：「下一个等你的」（有时）+ 输入胶囊
         let showNext = showsNextRow
         let nextH: CGFloat = showNext ? AgentNextWaitingBlock.height : 0
@@ -2536,7 +2336,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         }
         nextRowShown = showNext
         place(capsule, NSRect(x: left, y: by, width: W, height: capH), fresh: false)
-        placeResizeEdges()
+        sizer.placeResizeEdges()
         AgentRail.applyFades(midBlocks, in: midScroll, padTop: M.gap, padBottom: M.gap)
         sticky.updateStickyBar()
         swapQuestion = false
@@ -2593,7 +2393,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         }
         if shownCG != winCG {
             DispatchQueue.main.asyncAfter(deadline: .now() + AIMotion.resize + 0.04) { [weak self] in
-                guard let self, !self.isClosing, self.layoutGen == gen, self.drag == nil else { return }
+                guard let self, !self.isClosing, self.layoutGen == gen, self.mover.drag == nil else { return }
                 self.settle(to: winCG, from: shownCG)
             }
         }
@@ -2615,7 +2415,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         for b in midBlocks { b.frame.origin.x -= dx }
         AgentRail.applyFades(midBlocks, in: midScroll, padTop: M.gap, padBottom: M.gap)
         if let r = lastRail { rail.layout(x: r.x, top: r.top, height: r.height, animated: false) }
-        placeResizeEdges()
+        sizer.placeResizeEdges()
         sticky.updateStickyBar()
         window.refreshShadow()
     }
@@ -2719,4 +2519,15 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func columnSnapshot() -> NSImage? { stage.columnSnapshot() }
     var stickyKind: AgentStickyCollapse.StickyKind? { sticky.stickyKind }
     func collapseSticky() { sticky.collapseSticky() }
+    typealias ResizeEdge = AgentColumnRules.Edge
+    static var minColumn: CGFloat { AgentColumnRules.minWidth }
+    static var minColumnHeight: CGFloat { AgentColumnRules.minHeight }
+    static var preferredColumnWidth: CGFloat { AgentColumnSizer.preferredColumnWidth }
+    static var preferredColumnHeight: CGFloat? { AgentColumnSizer.preferredColumnHeight }
+    static func columnHeightLimit(cap: CGFloat?, visible vis: CGRect) -> CGFloat { AgentColumnRules.heightLimit(cap: cap, visible: vis) }
+    var columnWidth: CGFloat { sizer.columnWidth }
+    var heightCap: CGFloat? { sizer.heightCap }
+    func resizeEdge(at p: CGPoint) -> ResizeEdge? { sizer.resizeEdge(at: p) }
+    func resetColumnHeight() { sizer.resetColumnHeight() }
+    func resetColumnWidth(keeping fixed: ResizeEdge) { sizer.resetColumnWidth(keeping: fixed) }
 }

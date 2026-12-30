@@ -94,6 +94,6 @@ final class AgentCapsuleController {
         shell.capsule.setPlaceholder(AgentCapsuleRules.placeholder(facts))
         shell.capsule.setChips(AgentCapsuleRules.chips(facts))
         // 字多了折行、标签占了地方：输入胶囊要的高度变了 → 重排（卡片跟着长高 / 变矮）
-        if shell.capsule.fittingHeight(forWidth: shell.columnWidth) != capsuleHeight { shell.scheduleFlush(animated: true) }
+        if shell.capsule.fittingHeight(forWidth: shell.sizer.columnWidth) != capsuleHeight { shell.scheduleFlush(animated: true) }
     }
 }

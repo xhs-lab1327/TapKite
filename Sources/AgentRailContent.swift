@@ -70,7 +70,7 @@ final class AgentRailContent {
             var i = m.results.firstIndex { $0.id == r.pileTop } ?? -1
             if i < 0 { i = m.results.firstIndex { m.unseen.contains($0.id) } ?? 0; r.pileTop = m.results[i].id }
             m.layout = .pile(top: i)
-        } else if mode == .list && m.results.count >= spreadMin && !shell.isDocked && AgentRail.twoRoom(visible: shell.visibleFrame, column: shell.columnWidth) {
+        } else if mode == .list && m.results.count >= spreadMin && !shell.isDocked && AgentRail.twoRoom(visible: shell.visibleFrame, column: shell.sizer.columnWidth) {
             m.layout = .two      // 右上角展开时不分两列
         }
         // 你打字开的这一轮没带过来的几张：写明还有几张、哪几张，点了拿回来（不让卡片数悄悄变少）

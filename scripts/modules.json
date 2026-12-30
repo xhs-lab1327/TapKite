@@ -6,6 +6,9 @@
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
+        "AgentCardDrag.swift",
+        "AgentColumnSizer.swift",
+        "AgentColumnRules.swift",
         "AgentStickyCollapse.swift",
         "AgentBlockStage.swift",
         "AgentAttention.swift",
@@ -263,6 +266,7 @@
     }
   },
   "domain": [
+    "AgentColumnRules.swift",
     "AgentShelfStatusRules.swift",
     "AgentCapsuleRules.swift",
     "AgentDeckRules.swift",
