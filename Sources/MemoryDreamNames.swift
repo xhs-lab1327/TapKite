@@ -147,4 +147,29 @@ extension MemoryDream {
     static func projectOffLimits(_ c: AgentSessionsConfig, skipped: [String] = [], matters: [Matter], home: String = NSHomeDirectory()) -> [String] {
         DreamProjectRules.projectOffLimits(c, skipped: skipped, matters: matters, home: home)
     }
+
+    typealias DreamDelivery = DreamDelivered
+    static func draftSnapshot() -> [String: Date] { DreamInspector.draftSnapshot() }
+    static func repairMatters(before: [String: Matter], fresh: [ConversationRecord], store: MatterStore) -> [String] {
+        DreamInspector.repairMatters(before: before, fresh: fresh, store: store)
+    }
+    @discardableResult
+    static func markChecked(_ names: [String], today: String, store: MatterStore) -> [String] {
+        DreamInspector.markChecked(names, today: today, store: store)
+    }
+    static func measure(stamp: String, base: String, drafts: [String: Date], before: [String: Matter], after: [String: Matter], matters: MatterStore,
+                        uses: [DreamToolUse], scope: DreamScope, digests: Int, earlier: Int)
+        -> (stats: DreamStats, memoryFiles: [(status: String, path: String)], drafts: [String: String], undo: String?, head: String) {
+        DreamInspector.measure(stamp: stamp, base: base, drafts: drafts, before: before, after: after, matters: matters,
+                               uses: uses, scope: scope, digests: digests, earlier: earlier)
+    }
+    static func deliver(plan: DreamPlan, output: String?, before: [String: Matter], after: [String: Matter], stats: DreamStats,
+                        memoryFiles: [(status: String, path: String)], drafts: [String: String], undo: String?, session: String?,
+                        agent: RewriteAgent?, state: State, history: History, store: ReportStore, budget: DreamBudget,
+                        withoutAgent: Bool, now: Date, repairs: [String] = [], remarks: [String] = [],
+                        beforeSave: () throws -> Bool) rethrows -> DreamDelivery {
+        try DreamPublisher.deliver(plan: plan, output: output, before: before, after: after, stats: stats, memoryFiles: memoryFiles, drafts: drafts,
+                                   undo: undo, session: session, agent: agent, state: state, history: history, store: store, budget: budget,
+                                   withoutAgent: withoutAgent, now: now, repairs: repairs, remarks: remarks, beforeSave: beforeSave)
+    }
 }

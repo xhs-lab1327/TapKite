@@ -504,7 +504,7 @@ final class MemoryDream: ObservableObject {
         MemorySourceHooks.dreamWillStart()
         let snapshot = AgentMemory.commit("整理前快照 \(stamp)")
         a.base = snapshot ?? AgentMemory.git("rev-parse", "--short", "HEAD").out
-        a.drafts = Self.draftSnapshot()
+        a.drafts = DreamInspector.draftSnapshot()
         // 事项也先提交一次（用户可能手改过），再记下整理前的样子：日报里「今天有进展的事项」、哪几段今天改写了都按前后比
         let matters = MatterStore.shared
         matters.writeIndex()
@@ -671,11 +671,11 @@ final class MemoryDream: ObservableObject {
             return
         }
         // 提交之前先补：四段里被写丢了的沿用上一次的、「接着聊这件」开的对话记进那件的相关对话（只进运行明细）
-        let repairs = Self.repairMatters(before: a.before, fresh: a.plan.fresh, store: matters)
+        let repairs = DreamInspector.repairMatters(before: a.before, fresh: a.plan.fresh, store: matters)
         // checks 里有的记下今天核实过（frontmatter 的 checked）：没看到变化的不往进度里加，靠它下一轮才不会再看一遍
-        Self.markChecked(handed?.checks.map(\.matter) ?? [], today: DreamDates.day(a.plan.now), store: matters)
+        DreamInspector.markChecked(handed?.checks.map(\.matter) ?? [], today: DreamDates.day(a.plan.now), store: matters)
         let after = matters.snapshot()
-        let m = Self.measure(stamp: a.stamp, base: a.base, drafts: a.drafts, before: a.before, after: after, matters: matters,
+        let m = DreamInspector.measure(stamp: a.stamp, base: a.base, drafts: a.drafts, before: a.before, after: after, matters: matters,
                              uses: a.toolOrder.compactMap { a.tools[$0] } + a.requests, scope: a.scope, digests: a.written, earlier: a.earlier)
         // measure 会运行 git 并处理主线程事件。范围收窄后不再读取这轮输出。
         guard permitted(a.access) else { discard(head: m.head); return }
@@ -693,41 +693,6 @@ final class MemoryDream: ObservableObject {
         Log.info("后台整理：结束（\(why)）")
     }
 
-    /// 正常结束后 TapKite 自己数的：先提交记忆和事项（Agent 被告知不要提交），再看整理前后两次提交的差异（记忆）、目录前后（草稿）、
-    /// 用过的工具（三类动作）、没有证据的记忆。测试照这个走一遍（临时目录里的记忆仓库）
-    static func measure(stamp: String, base: String, drafts: [String: Date], before: [String: Matter], after: [String: Matter], matters: MatterStore,
-                        uses: [DreamToolUse], scope: DreamScope, digests: Int, earlier: Int)
-        -> (stats: DreamStats, memoryFiles: [(status: String, path: String)], drafts: [String: String], undo: String?, head: String) {
-        AgentMemory.commit("后台整理 \(stamp)")
-        let head = AgentMemory.git("rev-parse", "--short", "HEAD").out
-        matters.writeIndex()
-        matters.commit("后台整理 \(stamp)：" + DreamRunNotes.matterLine(MatterDelta.between(before, after)))
-        var stats = DreamStats(digests: digests, earlier: earlier)
-        var memoryFiles: [(status: String, path: String)] = []
-        if !base.isEmpty, AgentMemory.git("cat-file", "-e", base).ok {
-            let ns = AgentMemory.git("-c", "core.quotePath=false", "diff", "--name-status", "-M", base, "HEAD").out
-            let m = DreamRunNotes.memoryChanges(nameStatus: ns)
-            stats.memories = m.memories
-            stats.files = m.files
-            let learning = AgentMemory.git("diff", "--unified=0", base, "HEAD", "--", "LEARNING.md").out
-            stats.candidates = DreamRunNotes.candidateChanges(learningDiff: learning)
-            // 候选没有单独的文件：LEARNING.md 的差异按条拆开，每条记成 LEARNING.md#<名字>（日报里一条一行地讲）
-            memoryFiles = DreamRunNotes.memoryFiles(nameStatus: ns) + DreamRunNotes.candidateFiles(learningDiff: learning)
-        }
-        let d = DreamRunNotes.draftChanges(before: drafts, after: draftSnapshot())
-        stats.drafts = d.new + d.updated
-        let acts = DreamActions.summarize(uses, scope: scope)
-        stats.looks = acts.looks
-        stats.outward = acts.outward
-        stats.blocked = acts.blocked
-        stats.unevidenced = MemoryEvidence.missingCount(in: AgentMemory.memoryDir)
-        var info: [String: String] = [:]
-        for n in stats.drafts { info[n] = draftDescription(n) }
-        let undo = DreamRunNotes.undoCard(base: base, head: head, files: stats.files, newDrafts: d.new, counted: stats.memories != nil,
-                                          displayRoot: AgentMemory.displayRoot)
-        return (stats, memoryFiles, info, undo, head)
-    }
-
     /// 没开会话的那种：只按事项文件写一份「这几件现在什么情况」
     private func concludeWithoutAgent(_ plan: DreamRoundPlan, access: RunAccess, catchUp: Bool) -> Bool {
         let m = MatterStore.shared.snapshot()
@@ -742,7 +707,7 @@ final class MemoryDream: ObservableObject {
                           agent: RewriteAgent?, access: RunAccess, withoutAgent: Bool = false, repairs: [String] = [],
                           remarks: [String] = [], catchUp: Bool) -> (record: UUID?, basis: [String: [MemorySourceBasis]])? {
         // 状态现读：整理期间用户可能点过「不用了」
-        guard let d = try? Self.deliver(plan: plan, output: output, before: before, after: after, stats: stats, memoryFiles: memoryFiles, drafts: drafts,
+        guard let d = try? DreamPublisher.deliver(plan: plan, output: output, before: before, after: after, stats: stats, memoryFiles: memoryFiles, drafts: drafts,
                              undo: undo, session: session, agent: agent, state: state, history: history(), store: .shared, budget: budget,
                              withoutAgent: withoutAgent, now: clock(), repairs: repairs, remarks: remarks, beforeSave: {
                                  guard self.permitted(access) else { throw CancellationError() }
@@ -770,112 +735,6 @@ final class MemoryDream: ObservableObject {
         return (d.record, basis)
     }
 
-    /// 一轮收尾交出来的
-    struct DreamDelivery {
-        /// 存下的对话记录（没开「保存语音与对话记录」为 nil）
-        var record: UUID?
-        /// 记好账的整理状态（pendingReport 已经换成这一份）
-        var state: DreamState
-        var name: String
-        var markdown: String
-        /// 存进对话记录的原文（开头的关键几行 + 卡片）
-        var raw: String
-        var weekly: String?
-        /// 文档结构、文档和卡片的一致性有问题的地方（空 = 没问题）
-        var problems: [String]
-        var report: DailyReport
-    }
-
-    /// 收尾：算日报（conclude）→ 周报 → 文档和卡片 → 对一遍 → 存对话记录 → 落盘文档和元信息 → 记账。
-    /// history、store 交进来：测试用临时目录里的，不碰用户真的对话记录。
-    /// beforeSave 在发布前复核。抛错即放弃发布，返回 false 时只留报告，不建对话。
-    static func deliver(plan: DreamRoundPlan, output: String?, before: [String: Matter], after: [String: Matter], stats: DreamStats,
-                        memoryFiles: [(status: String, path: String)], drafts: [String: String], undo: String?, session: String?,
-                        agent: RewriteAgent?, state: DreamState, history: History, store: ReportStore, budget: DreamBudget,
-                        withoutAgent: Bool, now: Date, repairs: [String] = [], remarks: [String] = [],
-                        beforeSave: () throws -> Bool) rethrows -> DreamDelivery {
-        var st = state
-        let name = store.nextDailyName(for: plan.now)
-        // 上一份还没看：新的一份取代它成为「回来时打开的那一份」，旧的还在整理记录里；旧的里没处理的事，这一份照样按记录接着列
-        let replaced = st.pendingReport.flatMap { id in store.list().first { $0.meta.conversation == id && $0.meta.kind == .daily } }
-            .map { DreamReplaced(name: $0.meta.name, done: $0.meta.done.count) }
-        let input = DreamWrapUpInput(plan: plan, name: name, output: output, before: before, after: after, stats: stats,
-                                       memoryFiles: memoryFiles, drafts: drafts, doneMatters: st.doneMatters ?? [:], replaced: replaced,
-                                       exists: { history.conversation($0) != nil }, record: { history.conversation($0) },
-                                       budget: budget, withoutAgent: withoutAgent, repairs: repairs, remarks: remarks)
-        var result = DreamWrapUp.conclude(input, reads: DreamMemoryFiles.reads())
-        // 周报：每周第一次整理成功时，出上一周的
-        var weeklyCards: [[String: Any]] = []
-        var weeklyDoc: (String, ReportMeta)?
-        if let w = plan.weekly {
-            let wr = DreamWeekly.build(name: w.name, start: w.start, end: w.end, matters: Array(after.values),
-                                       dailies: store.metas(.daily, from: w.start, to: w.end), open: result.meta.todo,
-                                       exists: { history.conversation($0) != nil }, extra: result.report.work, extraProjects: result.report.projects)
-            weeklyCards = DreamWeekly.cards(wr)
-            var ws = DreamStats()
-            ws.touched = wr.matters.count; ws.done = wr.done.count; ws.stuck = wr.stuck.count; ws.dailies = wr.dailies.count
-            weeklyDoc = (DreamReportText.weekly(wr), ReportMeta(kind: .weekly, name: wr.name, date: plan.now, conversation: nil, session: nil,
-                                                                headline: "这一周 \(wr.matters.count) 件事项有进展，办完 \(wr.done.count) 件，还卡着 \(wr.stuck.count) 件",
-                                                                summary: "周报 \(wr.name)", stats: ws, notes: [], done: wr.done))
-            result.report.weekly = w.name
-        }
-        let markdown = DreamReportText.daily(result.report)
-        // 周报那张接在日报入口后面
-        var cards = DreamReportCards.daily(result.report)
-        if !weeklyCards.isEmpty, let i = cards.firstIndex(where: { ($0["id"] as? String) == "dream-report" }) { cards.insert(contentsOf: weeklyCards, at: i + 1) }
-        var raw = DreamSayRules.prose(result.report) + "\n\n" + cards.map(DreamReportCards.block).joined(separator: "\n\n")
-        if let undo { raw += "\n\n" + undo }
-        let title = DreamText.title(now: plan.now) + (plan.weekly.map { " · 附周报 \($0.name)" } ?? "")
-        // 落盘那一刻拿这一轮的卡片和文档对一遍：卡片照这份记录重放（AICardReplay），就是卡片外壳 / 设置页会画的那组
-        let shown = AICardReplay.replay([.init(user: true, text: title), .init(user: false, text: raw)], states: [:]).cards
-        var problems = DreamReportText.validate(markdown) + DreamReportText.consistency(markdown, cards: shown)
-            + DreamReportText.consistency(markdown, meta: result.meta).map { "元信息：" + $0 }
-        if let w = weeklyDoc { problems += DreamReportText.validate(w.0, kind: .weekly).map { "周报：" + $0 } }
-        if !problems.isEmpty { Log.info("后台整理：日报自检有问题：" + problems.joined(separator: "；")) }
-        // 同步写入前最后核对一次，不先保存历史再尝试删除。
-        let keepHistory = try beforeSave()
-        // 存成对话记录：卡片和卡片状态只在这里（设置页凭记录 id 来取）
-        var record: UUID?
-        if keepHistory, let id = history.startConversation(agent: agent?.displayName ?? "TapKite", app: appName, scene: nil, fieldText: nil, question: title) {
-            record = id
-            history.appendTurn(id, ConversationTurn(role: .assistant, text: AICardProtocol.split(raw).prose, raw: raw))
-            if let agent, let session { history.setSession(id, backend: agent.rawValue, sessionId: session) }
-        }
-        var meta = result.meta
-        meta.conversation = record
-        meta.session = record == nil ? nil : session
-        meta.weekly = plan.weekly?.name
-        store.save(markdown: markdown, meta: meta)
-        if var w = weeklyDoc {
-            w.1.conversation = record
-            w.1.session = meta.session
-            store.save(markdown: w.0, meta: w.1)
-            st.lastWeekly = w.1.name
-        }
-        Log.info("后台整理：日报 daily/\(name).md（要你接着办 \(result.report.todo.count) 件、今天做了 \(result.report.work.count) 件、办完 \(result.report.done.count) 件）"
-                 + (plan.weekly.map { "，周报 weekly/\($0.name).md" } ?? "") + "。" + DreamRunNotes.runLine(result.report.stats))
-        // 记账：判断、列过的、办完的事项、水位线
-        st.lastRun = now
-        st.attempts = nil
-        if let w = plan.maxUpdated { st.watermark = w }
-        st.carry = DreamCarryRules.nextMarks(st.carry ?? [:], all: history.conversations, displayed: result.displayed, held: plan.held + result.held,
-                             verdicts: result.verdicts, now: now)
-        st.doneMatters = result.doneMatters
-        if let e = plan.external { st.externalSince = e.until }
-        // 找过你的：这一轮真查了才挪到这一轮开始的那一刻（没查成的下一轮从原来的地方接着看）
-        if result.report.inboxScanned { st.inboxSince = plan.now }
-        // 问过「留不留」的候选：一条只问一次（最多记 200 条）
-        if !plan.sweep.stale.isEmpty { st.askedCandidates = Array(((st.askedCandidates ?? []) + plan.sweep.stale).suffix(200)) }
-        // 建议过的自动任务：记下来，之后不再提（建没建都算提过）
-        if !result.report.taskIdeas.isEmpty {
-            let marks = result.report.taskIdeas.map { DreamTaskIdeaMark(key: $0.key, what: $0.what, at: plan.now) }
-            st.suggestedTasks = Array(((st.suggestedTasks ?? []) + marks).suffix(DreamTaskIdeaMark.keep))
-        }
-        if let record { st.pendingReport = record }
-        return DreamDelivery(record: record, state: st, name: name, markdown: markdown, raw: raw, weekly: plan.weekly?.name,
-                             problems: problems, report: result.report)
-    }
-
     /// 汇报卡上点了「不用了」（tapkite://dismiss/<id>，main.swift 认出来交到这里）：这份对话眼下没收尾的事不再提醒。
     /// 按点的那一刻记：之后对话又有了新的几轮、或者又有交回没办成，照样再列出来（见 isCurrent）。对话记录已经不在了的返回 false
     @discardableResult
@@ -885,65 +744,6 @@ final class MemoryDream: ObservableObject {
         st.carry = DreamCarryRules.dismissing(st.carry ?? [:], c, now: Date())
         state = st
         return true
-    }
-
-    /// 整理收尾、提交之前 TapKite 补的两样，返回运行明细里的几行（不给用户看）：
-    /// - 四段里这一轮被清空了的（整理前有字，整理后空了或整段没了）：沿用上一次的那一段写回去。提示语要求没结果也写「还没有结果」，
-    ///   空着多半是 Agent 重写文件时丢了；讲法不该因为一次漏写倒退
-    /// - 从「接着聊这件」开的对话（第一句带着事项 id 的标记）：没记进那件「相关对话」的补上，下一轮、设置页都认得出它属于哪件
-    static func repairMatters(before: [String: Matter], fresh: [ConversationRecord], store: MatterStore) -> [String] {
-        var notes: [String] = []
-        let now = store.snapshot()
-        for id in before.keys.sorted() {
-            guard let old = before[id], let new = now[id] else { continue }
-            for (i, label) in MatterStory.labels.enumerated() {
-                let was = old.story(label).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !was.isEmpty, new.story(label).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-                // 没有这一段就插在它后面那几段前面（顺序照格式）
-                if store.setSection(id, label, was, before: Array(MatterFile.sections.dropFirst(i + 1))) {
-                    notes.append("事项 \(id) 的「\(label)」这一轮被写丢了，沿用了上一次的")
-                }
-            }
-        }
-        for c in fresh {
-            guard let id = DreamFactRules.chatMatter(c), now[id] != nil else { continue }
-            if store.addConversation(id, c.id, line: String(DreamText.shortFormatter.string(from: c.started).prefix(5)) + "「接着聊这件」") {
-                notes.append("「接着聊这件」开的对话（\(c.id.uuidString.prefix(8))）记进了事项 \(id) 的相关对话")
-            }
-        }
-        return notes
-    }
-
-    /// daily.json 的 checks 里写到的事项（写了 .md 的去掉）记下今天核实过了，见 MatterStore.markChecked
-    @discardableResult
-    static func markChecked(_ names: [String], today: String, store: MatterStore) -> [String] {
-        store.markChecked(names.map { $0.hasSuffix(".md") ? String($0.dropLast(3)) : $0 }, today: today)
-    }
-
-    /// 技能草稿目录下每份草稿最后一次修改的时间（草稿不在 git 里，靠前后比）
-    static func draftSnapshot() -> [String: Date] {
-        let fm = FileManager.default
-        var out: [String: Date] = [:]
-        let dirs = (try? fm.contentsOfDirectory(at: AgentMemory.draftsDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
-        for d in dirs where (try? d.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-            var latest = Date.distantPast
-            if let files = fm.enumerator(at: d, includingPropertiesForKeys: [.contentModificationDateKey]) {
-                for case let f as URL in files {
-                    if let m = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, m > latest { latest = m }
-                }
-            }
-            out[d.lastPathComponent] = latest
-        }
-        return out
-    }
-
-    /// 草稿 SKILL.md 开头 frontmatter 里的 description（卡片上「采用以后…」那句的兜底）
-    static func draftDescription(_ name: String) -> String {
-        let text = (try? String(contentsOf: AgentMemory.draftsDir.appendingPathComponent(name).appendingPathComponent("SKILL.md"), encoding: .utf8)) ?? ""
-        for row in text.split(separator: "\n").prefix(20) where row.hasPrefix("description:") {
-            return row.dropFirst("description:".count).trimmingCharacters(in: .whitespaces)
-        }
-        return ""
     }
 }
 
