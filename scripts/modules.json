@@ -6,6 +6,8 @@
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
+        "AgentBlockRepair.swift",
+        "AgentCanvasController.swift",
         "AgentInsertController.swift",
         "AgentRoundCarry.swift",
         "AgentReplyText.swift",

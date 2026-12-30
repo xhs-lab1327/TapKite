@@ -213,7 +213,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private var midBlocks: [AIGlassBlock] = []
     private var lastRail: (x: CGFloat, top: CGFloat, height: CGFloat)?
     private var heldButton: AnswerIconButton?
-    private var colFrame: CGRect = .zero
+    var colFrame: CGRect = .zero
     private var conclusionKey = ""
     private var animUntil: CFTimeInterval = 0
     private var nextRowShown = false
@@ -263,23 +263,14 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var repair = AgentBlockRepair(self)
+    private(set) lazy var canvas = AgentCanvasController(self)
     private(set) lazy var insert = AgentInsertController(self)
     /// 一摞里待发的一批：5 秒撤销期，再拍一件计时重来（从第一件算最多 15 秒）
     private var batch: (rows: [AgentDeckRow], first: CFTimeInterval, due: CFTimeInterval, window: TimeInterval)?
     private var batchGen = 0
     /// 交回 Agent 的隐藏消息（按先后，测试用；含【画布自检】）
-    private(set) var sentLog: [String] = []
-    // 视图卡的画布
-    /// 显示过的画布又报了新版：先在离屏查着的那一版（卡片 id → 新版）；查过了才按边做边报的规矩换上
-    private var canvasPrechecks: [String: AICard] = [:]
-    /// 新版画布没过自检、交回改了几轮（换上了 / 放弃了清掉）
-    private var canvasUpdateRounds: [String: Int] = [:]
-    /// ⤢ 放大看画布（用到时才建）
-    private(set) var enlarge: AgentCanvasEnlarge?
-    /// 放大的刚被「点外面」收起（同一下点在 ⤢ 上时别又打开）
-    private var enlargeClosed: (id: String, at: CFTimeInterval)?
-    /// 最近一次在某张卡的画布里按下 / 拖 / 松开 / 按键的时间（在操作）
-    private var canvasInteracted: [String: CFTimeInterval] = [:]
+    var sentLog: [String] = []
     // 1 分钟规则 / 右上角（阶段 4a；AgentShelf 改这些、按这些办）
     weak var shelf: AgentShelf?
     /// 在哪：手边 / 右上角收着 / 右上角展开 / 归档
@@ -791,7 +782,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     }
 
     /// 新的一段回答从头累计（会话插话 / 新一轮都会把回答清零）
-    private func startSegment(_ kind: AgentShellRound.SegmentKind) {
+    func startSegment(_ kind: AgentShellRound.SegmentKind) {
         stream.reset()
         lastMessage = nil
         current.segments.append(AgentShellRound.Segment(kind: kind))
@@ -1123,7 +1114,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             if changed && !r.stopped { seen = false }
         }
         stopping = false
-        if !on { promoteActionSegment(r); flushRepairs() }
+        if !on { promoteActionSegment(r); repair.flushRepairs() }
         if changed { notifyStateChanged() }
         flush(animated: true)
         if !on { scheduleBlockAudit("一轮结束") }
@@ -1183,7 +1174,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                 // 拍过板后更正过的：Agent 再报旧 id 说的是那张更正卡
                 let asked = c.id
                 c.id = r.resolve(c.id)
-                if repairStubs.remove(c.id) != nil { Log.info("AI 卡片：「\(c.title)」重写好了 → 换掉占位") }
+                if repair.repairStubs.remove(c.id) != nil { Log.info("AI 卡片：「\(c.title)」重写好了 → 换掉占位") }
                 if c.id != asked && c.replaces == nil { c.replaces = asked }
                 // 新一轮报了同一个 id（或同一个标题）的卡：换掉带过来的那张（新卡用新的状态，以前的几版接着记，翻得回去）
                 var inherited: [AICardVersion] = []
@@ -1225,7 +1216,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                     if limited { Log.info("AI 卡片：「\(c.title)」是这次回复的第 2 张画布 → 一次最多 1 张，只显示 alt") }
                     liveArrived(c.id, in: r)
                     landed = c.id
-                } else if let routed = canvasPut(c, in: r) {
+                } else if let routed = canvas.canvasPut(c, in: r) {
                     landed = routed
                 } else {
                     landed = liveUpdate(c, in: r)
@@ -1258,7 +1249,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                 if endCard(r.resolve(asked), line: line) { changed = true }
             case .invalid(let raw, let reason):
                 Log.info("AI 卡片：看不懂的 tapkite 块（\(reason)）：\(raw.prefix(120))")
-                if noteBrokenBlock(raw: raw, reason: reason, in: r) { changed = true }
+                if repair.noteBrokenBlock(raw: raw, reason: reason, in: r) { changed = true }
             }
         }
         if changed { handoff.send(.cardsChanged); notifyStateChanged() }
@@ -1423,7 +1414,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if folderMode && folderReading == id && rail.shown(id) != nil { return true }
         if hoverHolds(id) { return true }
         // 在画布里拖、点（随航触摸时指针是藏着的，也算）：最近 timing.hoverHold 秒内动过
-        if let t = canvasInteracted[id], CACurrentMediaTime() - t < timing.hoverHold { return true }
+        if let t = canvas.canvasInteracted[id], CACurrentMediaTime() - t < timing.hoverHold { return true }
         if st.userSelected && !st.isActed { return true }
         return noteEditing == id || notes.contains { $0.id == id }
     }
@@ -1445,7 +1436,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     /// 新到一张：有没有在翻卡片栏（3 秒内滚过）→ 底边记一条「新到 N 条」，不抢滚动；没有 → 滚过去给你看（一阵里只滚一次），
     /// 摞起时结果卡放到最上面（决策卡不摞）。蓝点：这一轮跑着时到的
-    private func liveArrived(_ id: String, in r: AgentShellRound) {
+    func liveArrived(_ id: String, in r: AgentShellRound) {
         guard let st = r.states[id], let c = r.cards[id] else { return }
         st.arrivedLive = running
         let now = CACurrentMediaTime()
@@ -1461,7 +1452,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     }
 
     /// 同一个 id 又报了一版：按你对旧版做到哪一步了换（照稿里 lvUpd）。返回新版落在哪张卡上（拍过板的是新的更正卡）
-    private func liveUpdate(_ c: AICard, in r: AgentShellRound) -> String {
+    func liveUpdate(_ c: AICard, in r: AgentShellRound) -> String {
         let id = c.id
         guard let old = r.cards[id], let st = r.states[id] else { return id }
         if st.pendingCard == c { return id }                    // 挂着的那版原样又报一遍
@@ -1624,11 +1615,11 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         flashPending.removeAll()
         hoverLeft.removeAll()
         hoverMoved.removeAll()
-        canvasInteracted.removeAll()
+        canvas.canvasInteracted.removeAll()
         lastArrival = -10
     }
 
-    private func ensureLiveTimer() {
+    func ensureLiveTimer() {
         guard liveTimer == nil, !isClosing else { return }
         let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.liveTick() }
         RunLoop.main.add(t, forMode: .common)
@@ -1888,7 +1879,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             // 拿回来的排在这一轮的卡后面：带你去看第一张（摞起时翻到它）
             if let first = bringBack(leftBehindIDs).first { revealCard(first) }
         case .canvas(let id, let ev):
-            canvasEvent(id, ev)
+            canvas.canvasEvent(id, ev)
         }
     }
 
@@ -2146,204 +2137,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         sentLog.append(msg)
         out(msg)
     }
-
-    // MARK: 视图卡的画布（自检交回改、新版先查再换、桥、放大）
-
-    /// 同一张画布卡又报了一版。还没显示过（在自检 / 等改 / 没画成）→ 这是改好的 / 重画的版本：悄悄换上（用户没见过旧的），
-    /// 卡片里的画布接着查；显示过的 → 新版先在离屏查，过了才走边做边报（canvasPrechecked）。返回 nil = 不归这里管，照常更新
-    private func canvasPut(_ c: AICard, in r: AgentShellRound) -> String? {
-        guard let old = r.cards[c.id], let st = r.states[c.id], st.dropped == nil, !st.stale, !st.canvasLimited,
-              old.view?.canvas != nil, let nc = c.view?.canvas else {
-            canvasPrechecks[c.id] = nil
-            return nil
-        }
-        let previewed = canvasPreviewed?(nc) == true     // Agent 用工具查过这一版
-        if st.canvasPassed.isEmpty {
-            r.cards[c.id] = c
-            if previewed { st.canvasPassed.insert(nc.checkKey) }
-            st.canvasNote = nil
-            canvasPrechecks[c.id] = nil
-            Log.info("AI 卡片：「\(c.title)」画布改好的版本到了 → 换上，接着查")
-            return c.id
-        }
-        // 查过的那一版（只改了按钮、标题之类，或 Agent 自己查过）：照常更新
-        if previewed { st.canvasPassed.insert(nc.checkKey) }
-        if st.canvasPassed.contains(nc.checkKey) { canvasPrechecks[c.id] = nil; return nil }
-        if canvasPrechecks[c.id] == c { return c.id }
-        canvasPrechecks[c.id] = c
-        let w = rail.canvasView(for: c.id)?.width ?? (AgentRail.width - 32)
-        Log.info("AI 卡片：「\(c.title)」画布报了新版 → 先在离屏查一遍，过了再换（旧的照样显示）")
-        AICanvasSandbox.check(nc, width: w) { [weak self] report in self?.canvasPrechecked(c, report) }
-        return c.id
-    }
-
-    /// 新版画布在离屏查完了：过了 → 记成查过、按边做边报的规矩换上（在操作时挂「有更新 · 换上」）；没过 → 交回改（最多 2 轮），
-    /// 还不行就留着旧的（账本里说一声）
-    private func canvasPrechecked(_ c: AICard, _ report: AICanvasReport) {
-        guard !isClosing, canvasPrechecks[c.id] == c, let nc = c.view?.canvas else { return }   // 又来了更新的一版：以那版为准
-        canvasPrechecks[c.id] = nil
-        guard let r = rounds.last(where: { $0.states[c.id] != nil }), let st = r.states[c.id], st.dropped == nil, !st.stale else { return }
-        if report.ok {
-            st.canvasPassed.insert(nc.checkKey)
-            st.canvasNote = nil
-            canvasUpdateRounds[c.id] = nil
-            let landed = liveUpdate(c, in: r)
-            r.states[landed]?.canvasPassed.insert(nc.checkKey)     // 拍过板的：更正卡用的也是这一版
-            Log.info("AI 卡片：「\(c.title)」新版画布查过了 → 换上")
-            notifyStateChanged()
-            flush(animated: true)
-            return
-        }
-        let n = (canvasUpdateRounds[c.id] ?? 0) + 1
-        if n <= 2 {
-            canvasUpdateRounds[c.id] = n
-            Log.info("AI 卡片：「\(c.title)」新版画布没过自检（\(report.summary)）→ 交回去改，第 \(n) / 2 轮；旧的照样显示")
-            sendCanvasFix(AICardProtocol.canvasFixMessage(card: c, report: report.reportText(round: n, of: 2)))
-        } else {
-            canvasUpdateRounds[c.id] = nil
-            st.canvasNote = "新版画布自检 2 轮没过，还显示旧的"
-            Log.info("AI 卡片：「\(c.title)」新版画布 2 轮都没过 → 留着旧的")
-            notifyStateChanged()
-        }
-    }
-
-    /// 卡片里画布的事（AICardView.CanvasEvent）
-    private func canvasEvent(_ id: String, _ ev: AICardView.CanvasEvent) {
-        let r = current
-        guard let c = r.cards[id], let st = r.states[id] else { return }
-        switch ev {
-        case .needsFix(let report, let round):
-            guard st.dropped == nil, !st.stale else { return }
-            Log.info("AI 卡片：「\(c.title)」画布没过自检（\(report.summary)）→ 交回去改，第 \(round) / 2 轮")
-            sendCanvasFix(AICardProtocol.canvasFixMessage(card: c, report: report.reportText(round: round, of: 2)))
-        case .retry:
-            var why: String?
-            if case .failed(let w)? = rail.canvasView(for: id)?.state { why = w }
-            st.canvasNote = nil
-            Log.info("AI 卡片：「\(c.title)」点了「再画一次」→ 交回 Agent 重画")
-            sendCanvasFix(AICardProtocol.canvasRedrawMessage(card: c, reason: why))
-            notifyStateChanged()
-        case .shown(let spec):
-            st.canvasPassed.insert(spec.checkKey)
-            st.canvasNote = nil
-        case .failed(let why):
-            st.canvasNote = "画布没画成"
-            Log.info("AI 卡片：「\(c.title)」画布没画成（\(why)）")
-            notifyStateChanged()
-        case .act(let act):
-            // 画布里点了声明过的动作 = 点那个按钮（同一条路：一摞、交回 Agent、重试、白名单都照旧）
-            guard let key = c.view?.canvas?.actionKey(for: act), let a = c.action(for: key) else {
-                Log.info("AI 卡片：「\(c.title)」画布想调 tapkite.act('\(act)')，bridge 指的按钮不存在 → 拦下")
-                return
-            }
-            Log.info("AI 卡片：「\(c.title)」画布里点了 tapkite.act('\(act)') → 和点「\(a.title)」一样")
-            cardAction(id, key: key, action: a)
-        case .blocked(let act):
-            Log.info("AI 卡片：「\(c.title)」画布想调没声明的 tapkite.act('\(act)')（或不是用户点的）→ 拦下")
-        case .enlarge:
-            toggleEnlarge(id)
-        case .interact:
-            canvasInteracted[id] = CACurrentMediaTime()
-            if st.hasPending { ensureLiveTimer() }
-        }
-    }
-
-    // MARK: 看不懂的卡片块：交回 Agent 重写一次
-
-    /// 交回去重写过的（卡片 id，没有 id 的用原文开头）：每张只交一次，重写了还不行就算了
-    private var repairAsked: Set<String> = []
-    /// 这一轮结束时一起交回去的
-    private var repairQueue: [(id: String?, reason: String, raw: String)] = []
-    /// TapKite 先放的占位卡（「没画出来，正在重画」）：Agent 重报同一个 id 就换成真的
-    private var repairStubs: Set<String> = []
-    static let repairMaxPerTurn = 3
-
-    private static func jsonField(_ name: String, in raw: String) -> String? {
-        guard let m = raw.firstMatch(of: try! Regex("\"\(name)\"\\s*:\\s*\"([^\"\\n]{1,80})\"")), let v = m.output[1].substring else { return nil }
-        let t = v.trimmingCharacters(in: .whitespaces)
-        return t.isEmpty ? nil : t
-    }
-
-    /// 一个 tapkite 块解析不了：以前只记日志，用户对着「放在旁边的卡片里了」找不到卡，Agent 也不知道自己写坏了。
-    /// 现在先放一张占位（认得出 id、栏里又没有这张时），这一轮结束后把原因和原文开头交回 Agent 重写一次；重写还不行就把占位改成说明。
-    /// status / drop 这类指令写坏的不管（没有可重画的卡）；从记录重新打开时不交（cardClock 有值 = 在照着记录放）
-    private func noteBrokenBlock(raw: String, reason: String, in r: AgentShellRound) -> Bool {
-        guard r === current, cardClock == nil, !raw.contains("\"op\"") || raw.contains("\"put\"") else { return false }
-        let id = Self.jsonField("id", in: raw).map { r.resolve($0) }
-        let key = id ?? String(raw.prefix(80))
-        if repairAsked.contains(key) {
-            // 重写了还是不行：占位改成说明，不再试
-            guard let id, repairStubs.contains(id), let c = r.cards[id] else { return false }
-            var c2 = c
-            c2.status = "这张卡没画出来（\(reason)）"
-            c2.statusWarn = true
-            r.cards[id] = c2
-            repairStubs.remove(id)
-            Log.info("AI 卡片：「\(c.title)」重写了还是解析不了 → 留一行说明，不再试")
-            return true
-        }
-        guard onCardAction != nil, repairQueue.count < Self.repairMaxPerTurn else { return false }
-        repairAsked.insert(key)
-        repairQueue.append((id, reason, raw))
-        guard let id, r.cards[id] == nil else { return false }     // 栏里已经有这张（是一次写坏的更新）：旧的留着
-        var stub = AICard(id: id, type: .object, title: Self.jsonField("title", in: raw) ?? "卡片")
-        stub.icon = "exclamationmark.triangle"
-        stub.status = "这张卡没画出来，正在让 AI 重画…"
-        stub.statusWarn = true
-        r.order.append(id)
-        r.states[id] = AICardState()
-        r.states[id]?.updatedAt = Date()
-        r.cards[id] = stub
-        repairStubs.insert(id)
-        liveArrived(id, in: r)
-        return true
-    }
-
-    /// 这一轮结束了：攒着的看不懂的块一起交回去（和画布自检同一条路：不算用户的一句话，回的不当结论）
-    private func flushRepairs() {
-        guard !repairQueue.isEmpty else { return }
-        let items = repairQueue
-        repairQueue = []
-        guard !isClosing, !current.stopped, onCardAction != nil else { return }
-        Log.info("AI 卡片：\(items.count) 个看不懂的 tapkite 块交回 Agent 重写")
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.isClosing, !self.running else { return }
-            self.sendCanvasFix(AICardProtocol.repairMessage(items))
-        }
-    }
-
-    /// 画布自检交回 Agent（【画布自检】）：和卡片按钮同一条路（运行中插进去、空闲时发一条），不算用户的一句话、不等回报、不自动重试
-    private func sendCanvasFix(_ msg: String) {
-        guard let out = onCardAction else { Log.info("AI 卡片：还没连上 Agent，画布自检的报告发不出去"); return }
-        startSegment(.canvasFix(idle: !running))
-        sentLog.append(msg)
-        out(msg)
-        scheduleFlush()
-    }
-
-    /// ⤢：放大 / 收起这张卡的画布
-    func toggleEnlarge(_ id: String) {
-        if let e = enlarge, e.isOpen, e.cardID == id { e.close(); return }
-        // 「点外面」刚把它收起（这一下就点在 ⤢ 上）：不再打开
-        if let c = enlargeClosed, c.id == id, CACurrentMediaTime() - c.at < 0.5 { return }
-        guard let source = rail.canvasView(for: id), source.state == .shown, let c = current.cards[id] else { return }
-        let e = enlarge ?? AgentCanvasEnlarge()
-        enlarge = e
-        e.onClosed = { [weak self] outside in
-            guard let self, outside, let cid = self.lastEnlargedID else { return }
-            self.enlargeClosed = (cid, CACurrentMediaTime())
-        }
-        lastEnlargedID = id
-        let near = rail.view(for: id).flatMap { v -> CGPoint? in
-            guard let w = v.window else { return nil }
-            let r = ScreenGeometry.toCG(w.convertToScreen(v.convert(v.bounds, to: nil)))
-            return CGPoint(x: r.midX, y: r.midY)
-        } ?? CGPoint(x: colFrame.midX, y: colFrame.midY)
-        current.states[id]?.markSeen()
-        e.open(cardID: id, title: c.title, source: source, visible: visibleFrame, near: near)
-        Log.info("AI 卡片：「\(c.title)」画布放大看")
-    }
-    private var lastEnlargedID: String?
 
     // MARK: 一摞（照稿里 deckRun / deckUndo / deckFlush / deckAdvance）
 
@@ -3459,8 +3252,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         // 关掉了：画布都停掉（网页进程关掉），放大的也收起；改画布的那几件不再查
         enlarge?.close()
         rail.tearDownCanvases()
-        canvasPrechecks.removeAll()
-        canvasUpdateRounds.removeAll()
+        canvas.canvasPrechecks.removeAll()
+        canvas.canvasUpdateRounds.removeAll()
         let finalize = { [weak self] in
             guard let self, !self.finalized else { return }
             self.finalized = true
@@ -4907,7 +4700,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         return screen.map { ScreenGeometry.visibleFrameCG($0) } ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
     }
 
-    private var visibleFrame: CGRect {
+    var visibleFrame: CGRect {
         switch placement {
         case .below(let p), .above(let p): return Self.visibleFrame(containing: p)
         case .free(let tl): return Self.visibleFrame(containing: CGPoint(x: tl.x + columnWidth / 2, y: tl.y + 20))
@@ -5258,4 +5051,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     // MARK: 给测试和别处留着的名字（真身在各自的类型里）
 
     func handleLocalCommand(_ text: String) -> Bool { insert.handleLocalCommand(text) }
+    var enlarge: AgentCanvasEnlarge? { canvas.enlarge }
+    func toggleEnlarge(_ id: String) { canvas.toggleEnlarge(id) }
 }
