@@ -21,7 +21,7 @@ methods() {
         /^    private var aiTypingSwitch:/ { keep = 1 }
         /^    @discardableResult/ { annotation = $0 }
         /^    (private )?(static )?func / {
-            keep = /func (touchLayerAIBegan|touchLayerLongPressEnded|aiServiceChanged|cancelAIGesture|clearAIGesture|validAIGesture|checkAIMicrophone|cancelGlobalInput|beginDictation|submitComposer|startComposerVoice|stopComposerVoice|leaveSessionForComposer|showAITyping|switchAIToTyping|aiJoin|join|returnClickPoint|beginExternalDictation|clickPoint|endExternalDictation|finishDictation|handleAI|followUpListening|beginFollowUpVoice|endFollowUpVoice|cancelFollowUpVoice|detachFollowUp|deliverFollowUp|acceptsFollowUp|route|touchLayerLongPressCancelled|startWatchdog|finishListening|execute|handleKey|cancelByUser|invalidateSession|cancelSession|fail)\(/
+            keep = /func (touchLayerAIBegan|touchLayerLongPressEnded|aiServiceChanged|cancelAIGesture|clearAIGesture|validAIGesture|checkAIMicrophone|cancelGlobalInput|beginDictation|submitComposer|startComposerVoice|stopComposerVoice|leaveSessionForComposer|showAITyping|switchAIToTyping|aiJoin|join|returnClickPoint|beginExternalDictation|clickPoint|endExternalDictation|finishDictation|handleAI|followUpListening|beginFollowUpVoice|endFollowUpVoice|cancelFollowUpVoice|detachFollowUp|deliverFollowUp|acceptsFollowUp|route|touchLayerLongPressCancelled|startWatchdog|finishListening|execute|handleKey|drop|escapePressed|cancelByUser|invalidateSession|cancelSession|fail)\(/
             if (keep && annotation) print annotation
             annotation = ""
         }
@@ -29,13 +29,19 @@ methods() {
         /^    }/ { keep = 0 }
     ' "Sources/$1.swift"
 }
+# type_with_methods <TypeName>: the file up to the first method (state, init, nested types), then the retained methods.
+type_with_methods() {
+    sed -E '/^    (private )?(static )?func /,$d' "Sources/$1.swift"
+    methods "$1"
+    echo '}'
+}
 {
     sed -n '/^struct VoiceTrigger:/,/^}/p' Sources/Core.swift
     sed '/^    \/\/ MARK: 输入源/,$d' Sources/ExternalVoice.swift
     echo '}'
-    sed '/^    func setup(/,$d' Sources/Coordinator.swift
-    methods Coordinator
-    echo '}'
+    cat Sources/VoiceRules.swift
+    type_with_methods EscKeyWatch
+    type_with_methods Coordinator
     echo 'final class AgentConversations {'
     echo '    let asks = AgentAsks()'
     grep '^    private(set) var agentCards:' Sources/AgentConversations.swift

@@ -348,6 +348,27 @@ do {
     check(none.device == nil && none.following, "一个麦克风都没有")
 }
 
+// MARK: - 语音会话里的几条判断（VoiceRules）
+
+do {
+    eq(VoiceRules.join("", " 再说话 "), "再说话", "前面没字：就是新说的")
+    eq(VoiceRules.join("先打字", " \n"), "先打字", "没说话：原来的不变")
+    eq(VoiceRules.join("先打字", "再说话"), "先打字再说话", "中文直接接上")
+    eq(VoiceRules.join("send to", "Bob"), "send to Bob", "英文之间加空格")
+    eq(VoiceRules.join("send to ", "Bob"), "send to Bob", "已经有空格就不再加")
+    eq(VoiceRules.join("发给", "Bob"), "发给Bob", "中文后面接英文不加")
+    let box = R(100, 100, 200, 40)
+    eq(VoiceRules.clickPoint(CGPoint(x: 150, y: 120), in: box), CGPoint(x: 150, y: 120), "长按在框里：就点那里")
+    eq(VoiceRules.clickPoint(CGPoint(x: 50, y: 200), in: box), CGPoint(x: 104, y: 137), "长按在留白里：点框里最近的位置")
+    eq(VoiceRules.clickPoint(CGPoint(x: 0, y: 0), in: R(10, 10, 4, 2)), CGPoint(x: 12, y: 11), "框太小：点正中间")
+    check(!VoiceRules.missedRelease(silent: true, idle: 8, dictation: false) && VoiceRules.missedRelease(silent: true, idle: 8.1, dictation: true),
+          "一直没说话超过 8 秒：当作已松手")
+    check(!VoiceRules.missedRelease(silent: false, idle: 2.5, dictation: false) && VoiceRules.missedRelease(silent: false, idle: 2.6, dictation: false),
+          "说指令：2.5 秒没有新内容当作已松手")
+    check(!VoiceRules.missedRelease(silent: false, idle: 4, dictation: true) && VoiceRules.missedRelease(silent: false, idle: 4.1, dictation: true),
+          "语音输入：4 秒")
+}
+
 // MARK: - 结果
 
 print("VoiceTypingTests：通过 \(passed)，失败 \(failed)")

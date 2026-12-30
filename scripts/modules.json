@@ -115,8 +115,11 @@
         "FieldInsertion.swift",
         "MicLevelMonitor.swift",
         "SpeechEngine.swift",
+        "VoiceBar.swift",
         "VoiceRouter.swift",
-        "VoiceTyping.swift"
+        "VoiceRules.swift",
+        "VoiceTyping.swift",
+        "VoiceWarmup.swift"
       ],
       "tests": [
         "VoiceTypingTests",
@@ -140,7 +143,9 @@
     },
     "Gestures": {
       "files": [
+        "EscKeyWatch.swift",
         "HIDTouchMonitor.swift",
+        "PointedWindow.swift",
         "PointerGate.swift",
         "PointerHit.swift",
         "TouchLayer.swift",
@@ -157,6 +162,7 @@
       "files": [
         "AppCatalog.swift",
         "CommandExecutor.swift",
+        "CommandHighlight.swift",
         "CommandParser.swift",
         "SystemActions.swift",
         "WindowManager.swift"
@@ -247,12 +253,14 @@
     "AgentRouter.swift",
     "AskPrompt.swift",
     "CarryModel.swift",
+    "CommandHighlight.swift",
     "CommandParser.swift",
     "ComposerModel.swift",
     "PermissionGuideModel.swift",
     "PointerHit.swift",
     "RecordConversations.swift",
-    "RecordDriveRules.swift"
+    "RecordDriveRules.swift",
+    "VoiceRules.swift"
   ],
   "maxLines": 1500,
   "legacyLines": {
@@ -267,7 +275,7 @@
     "AgentShelf.swift": 3021,
     "AnswerPanel.swift": 2677,
     "Composer.swift": 3211,
-    "Coordinator.swift": 1750,
+    "Coordinator.swift": 1580,
     "DailyPage.swift": 1848,
     "DreamReport.swift": 1963,
     "HUD.swift": 1631,

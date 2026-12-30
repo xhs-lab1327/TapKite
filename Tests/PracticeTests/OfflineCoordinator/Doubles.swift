@@ -321,20 +321,13 @@ final class VoiceRouter {
 }
 extension Coordinator {
     enum Kind { case ai, dictation, command }
-    enum Effect { case keep, hide, follow }
     static var history: [String] = []
     static var sourceID: String?
     static var asked: [String] = []
-    func setEscWatch(_ on: Bool) {}
     func hudApp(target: TextFocus?, at: CGPoint?, ai: Bool) -> (title: String, icon: NSImage?) { ("offline", nil) }
     func glowForAI(at: CGPoint?, target: TextFocus?) {}
-    static func onScreenWindowIDs() -> [CGWindowID: (name: String, pid: pid_t)] { [:] }
-    static func voiceBarPIDs(_ fresh: [(name: String, pid: pid_t)]) -> Set<pid_t> { [] }
-    static func voiceBarVisible(pids: Set<pid_t>, before: Set<CGWindowID>) -> Bool { false }
-    static func eventTapSummary(_ pids: Set<pid_t>) -> String { "" }
     func watchVoiceBar(pids: Set<pid_t>, before: Set<CGWindowID>, sid: Int) {}
     func timeVoiceBar(sid: Int, before: Set<CGWindowID>, pressedAt: TimeInterval) {}
-    static func highlightEffect(of: [CommandParser.Command]) -> Effect { .keep }
     func recordVoice(_ kind: Kind, _ text: String, target: TextFocus?, app: String? = nil, bundleID: String? = nil, result: String, ok: Bool) {
         Self.sourceID = bundleID
         Self.history.append(text)
@@ -367,4 +360,17 @@ struct AIServiceStamp { let revision: Int; let selected: Agent?; let effective: 
 enum AppWiring {
     static func conversations(_ c: Coordinator) -> AgentConversations { AgentConversations() }
     static func carry(_ c: Coordinator) -> CarryCapture { CarryCapture() }
+}
+extension EscKeyWatch {
+    func setEscWatch(_ on: Bool) {}
+}
+enum VoiceBar {
+    static func onScreenWindowIDs() -> [CGWindowID: (name: String, pid: pid_t)] { [:] }
+    static func voiceBarPIDs(_ fresh: [(name: String, pid: pid_t)]) -> Set<pid_t> { [] }
+    static func voiceBarVisible(pids: Set<pid_t>, before: Set<CGWindowID>) -> Bool { false }
+    static func eventTapSummary(_ pids: Set<pid_t>) -> String { "" }
+}
+enum CommandHighlight {
+    enum HighlightEffect { case keep, hide, follow }
+    static func highlightEffect(of: [CommandParser.Command]) -> HighlightEffect { .keep }
 }

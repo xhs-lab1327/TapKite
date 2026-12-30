@@ -17,7 +17,7 @@ final class Coordinator: TouchLayerDelegate {
         var cancellable: Bool { self == .listening || self == .finishing }
     }
     private var state: State = .idle {
-        didSet { if state.cancellable != oldValue.cancellable { setEscWatch(state.cancellable) } }
+        didSet { if state.cancellable != oldValue.cancellable { escapeKey.setEscWatch(state.cancellable) } }
     }
     /// 没在听、没在执行（调试通道用）
     var isIdle: Bool { state == .idle && aiGesture == nil }
@@ -79,8 +79,8 @@ final class Coordinator: TouchLayerDelegate {
     /// 最近一次长按成立的时刻（只为了在日志里写「长按成立后多久按下语音键」）
     private var holdRecognizedAt: TimeInterval = 0
     private var watchdog: Timer?
-    /// 听 / 收尾时接住 esc 的事件 tap（只在这时开着）
-    private var escTap: CFMachPort?
+    /// 听 / 收尾时接住 esc
+    private(set) lazy var escapeKey = EscKeyWatch(cancellable: { [unowned self] in state.cancellable }, cancel: { [unowned self] in escapePressed() })
 
     private var hud: HUDController { .shared }
     private var speech: SpeechEngine { .shared }
@@ -328,7 +328,7 @@ final class Coordinator: TouchLayerDelegate {
         mode = .dictation
         dictationTarget = target
         // 编辑区：长按时按下被本工具接住了，格子没选中、文本框没进入；说完先点一下长按处再填
-        canvasClickPoint = target.flatMap { t in t.isCanvas ? point.map { Self.clickPoint($0, in: t.frame) } : nil }
+        canvasClickPoint = target.flatMap { t in t.isCanvas ? point.map { VoiceRules.clickPoint($0, in: t.frame) } : nil }
         triggerTime = ProcessInfo.processInfo.systemUptime
         lastTranscriptChange = triggerTime
         transcript = ""
@@ -395,7 +395,7 @@ final class Coordinator: TouchLayerDelegate {
         let id = composer.open(Composer.Request(point: point, capsule: target == nil ? capsule : nil, avoid: target?.frame,
                                                 field: field, text: text, owner: owner))
         let center = target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? point
-        hud.flashGlow(at: point, windowFrame: Self.appWindow(at: center)?.frame, ripple: ripple)
+        hud.flashGlow(at: point, windowFrame: PointedWindow.appWindow(at: center)?.frame, ripple: ripple)
         Log.info("字条：打开（\(target?.summary ?? "无输入框")\(text.isEmpty ? "" : "，已有 \(text.count) 字")）")
         switch source {
         case .ready(let s):
@@ -426,7 +426,7 @@ final class Coordinator: TouchLayerDelegate {
             hud.showResult(.fail("字条已经带满 \(ComposerChips.max) 样了"))
             return
         }
-        hud.flashGlow(at: point, windowFrame: Self.appWindow(at: point)?.frame, ripple: true)
+        hud.flashGlow(at: point, windowFrame: PointedWindow.appWindow(at: point)?.frame, ripple: true)
         composer.activate()   // 停着的字条亮回来、拿回键盘：看得见加上了，接着就能写
         Log.info("字条：再带上一处 (\(Int(point.x)),\(Int(point.y)))")
         TextInputProbe.queue.async { [weak self] in
@@ -671,23 +671,14 @@ final class Coordinator: TouchLayerDelegate {
     }
 
     /// 已有的话 + 新说的
-    private func aiJoin(_ t: String) -> String { aiMode ? Self.join(aiPrefix, t) : t }
-
-    /// 中文直接接上；前面以英文字母 / 标点结尾、后面以英文字母 / 数字开头时，中间加空格
-    private static func join(_ a: String, _ b: String) -> String {
-        let b = b.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let last = a.last else { return b }
-        guard let first = b.first else { return a }
-        let space = last.isASCII && !last.isWhitespace && first.isASCII && (first.isLetter || first.isNumber)
-        return space ? a + " " + b : a + b
-    }
+    private func aiJoin(_ t: String) -> String { aiMode ? VoiceRules.join(aiPrefix, t) : t }
 
     /// 发出前点哪里把光标放回去：长按处（落在输入框外围留白时改点框里最近的位置）；
     /// 焦点输入框里有选中的文字时不点，点下去选区就没了
     private func returnClickPoint(_ target: TextFocus?, at point: CGPoint?) -> CGPoint? {
         guard let t = target, let p = point else { return nil }
         let selected = t.isSameElement(as: FocusTracker.shared.current) ? t.selection?.length ?? 0 : 0
-        return selected > 0 ? nil : Self.clickPoint(p, in: t.frame)
+        return selected > 0 ? nil : VoiceRules.clickPoint(p, in: t.frame)
     }
 
     // MARK: 交给输入法的语音输入
@@ -708,7 +699,7 @@ final class Coordinator: TouchLayerDelegate {
         // 指针长按时按键还没松开，合成点击还会让系统丢掉真正的抬起。说完后再点回长按处，插入时会把目标调到前台并聚焦。
         // 焦点输入框里有选中的文字时不点：点下去选区就没了，留着给「删除」「改成…」或直接替换
         let selected = target.flatMap { t in t.isSameElement(as: FocusTracker.shared.current) ? t.selection?.length : nil } ?? 0
-        externalClickPoint = target.flatMap { t in selected > 0 ? nil : point.map { Self.clickPoint($0, in: t.frame) } }
+        externalClickPoint = target.flatMap { t in selected > 0 ? nil : point.map { VoiceRules.clickPoint($0, in: t.frame) } }
         if selected > 0 { Log.info("语音输入 #\(sessionID)：输入框里选中了 \(selected) 个字，说的内容会替换它（说「删除」删掉）") }
         var previous: String?
         if let want = provider.inputSourceID, let cur = ExternalVoice.currentInputSourceID(), cur != want {
@@ -747,7 +738,7 @@ final class Coordinator: TouchLayerDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
             // 这期间已经取消或结束了（立刻滑开、又开了新的一次）：不再按语音键，按下去就没人松开了
             guard let self, sid == self.sessionID, self.external != nil else { return }
-            let before = Self.onScreenWindowIDs()
+            let before = VoiceBar.onScreenWindowIDs()
             self.voiceBar = (sid, Set(before.keys), [])
             StagingInput.shared.focus()
             guard sid == self.sessionID, self.external != nil,
@@ -761,13 +752,13 @@ final class Coordinator: TouchLayerDelegate {
             // 诊断：输入法有没有响应快捷键（弹出语音条），键盘焦点在不在暂存输入框
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 guard let self, sid == self.sessionID, self.voiceBar?.sid == sid else { return }
-                let fresh = Self.onScreenWindowIDs().filter { before[$0.key] == nil }.values
+                let fresh = VoiceBar.onScreenWindowIDs().filter { before[$0.key] == nil }.values
                 let owners = Set(fresh.map(\.name)).sorted()
-                let barPIDs = Self.voiceBarPIDs(Array(fresh))
+                let barPIDs = VoiceBar.voiceBarPIDs(Array(fresh))
                 self.voiceBar?.pids = barPIDs
                 Log.info("语音输入 #\(sid) 诊断：\(owners.isEmpty ? "按键后没有新窗口出现（输入法可能没收到快捷键）" : "按键后新出现窗口：\(owners.joined(separator: "、"))")"
                          + "；暂存框\(StagingInput.shared.isKey ? "是" : "不是") key，前台应用=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "-")，输入法=\(ExternalVoice.currentInputSourceID() ?? "-")"
-                         + Self.eventTapSummary(barPIDs))
+                         + VoiceBar.eventTapSummary(barPIDs))
                 self.watchVoiceBar(pids: barPIDs, before: Set(before.keys), sid: sid)
             }
         }
@@ -783,17 +774,11 @@ final class Coordinator: TouchLayerDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: w)
     }
 
-    /// 说完后点哪里放光标：长按处；长按在输入框外围的留白里时，改点输入框里离它最近的位置（点留白不一定能聚焦输入框）
-    private static func clickPoint(_ p: CGPoint, in frame: CGRect) -> CGPoint {
-        let r = frame.insetBy(dx: min(4, frame.width / 2), dy: min(3, frame.height / 2))
-        return CGPoint(x: min(max(p.x, r.minX), r.maxX), y: min(max(p.y, r.minY), r.maxY))
-    }
-
     /// 胶囊里那行「应用图标 应用名 · 按住说话」的应用：输入框所在的应用；
     /// AI 没对着输入框时取手指下的窗口，桌面上就是「桌面」；在回答卡片上语音追问 / 重说是「追问」/「重说这句」
     private func hudApp(target: TextFocus?, at point: CGPoint?, ai: Bool) -> (title: String, icon: NSImage?) {
         if !ai, target == nil, let card = followUpCard { return (card.isEditing ? "重说这句" : "追问", NSApp.applicationIconImage) }
-        let pid = target?.pid ?? (ai ? point.flatMap { Self.appWindow(at: $0)?.pid } : nil)
+        let pid = target?.pid ?? (ai ? point.flatMap { PointedWindow.appWindow(at: $0)?.pid } : nil)
         if let app = pid.flatMap({ NSRunningApplication(processIdentifier: $0) }) {
             return (app.localizedName ?? "输入框", app.icon)
         }
@@ -802,65 +787,15 @@ final class Coordinator: TouchLayerDelegate {
         return (front?.localizedName ?? "输入框", front?.icon)
     }
 
-    /// 屏幕上其它应用的窗口：窗口号 → 所属应用名
     /// AI 提问时的彩虹光环：手指下的应用窗口四周亮起；桌面上（没有窗口）沿整个屏幕边缘亮起
     private func glowForAI(at point: CGPoint?, target: TextFocus?) {
         let p = point ?? target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? ScreenGeometry.toCG(NSEvent.mouseLocation)
-        if let f = Self.appWindow(at: p)?.frame { hud.highlight(windowFrame: f) } else { hud.glowScreen(at: p) }
+        if let f = PointedWindow.appWindow(at: p)?.frame { hud.highlight(windowFrame: f) } else { hud.glowScreen(at: p) }
     }
 
     /// 那一点放一圈波纹、所在窗口亮一下
     func glowUnderFinger(at point: CGPoint) {
-        hud.flashGlow(at: point, windowFrame: Self.appWindow(at: point)?.frame, ripple: true)
-    }
-
-    /// 某点下最上层的普通应用窗口（CG 坐标；不含本应用和桌面）
-    private static func appWindow(at p: CGPoint) -> (frame: CGRect, pid: pid_t)? {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
-        let me = getpid()
-        let wins: [(frame: CGRect, pid: pid_t)] = list.compactMap { d in
-            guard (d[kCGWindowLayer as String] as? Int) == 0, let pid = d[kCGWindowOwnerPID as String] as? pid_t, pid != me,
-                  let bd = d[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
-            if let a = d[kCGWindowAlpha as String] as? Double, a < 0.05 { return nil }
-            return (CGRect(x: bd["X"] ?? 0, y: bd["Y"] ?? 0, width: bd["Width"] ?? 0, height: bd["Height"] ?? 0), pid)
-        }
-        let screen = ScreenGeometry.screen(containing: p).map { ScreenGeometry.toCG($0.frame) }
-        for w in wins where w.frame.contains(p) {
-            // 全屏窗口的标题栏（系统另开的那条窗口）：算作底下的全屏窗口
-            if let s = screen, let full = wins.first(where: {
-                $0.pid == w.pid && $0.frame != w.frame && HeaderWindowInfo.isFullScreenWindow($0.frame, on: s)
-                    && HeaderWindowInfo.isFullScreenTitleBar(w.frame, of: $0.frame, on: s)
-            }) { return full }
-            if w.frame.width >= 120, w.frame.height >= 80 { return w }
-        }
-        return nil
-    }
-
-    private static func onScreenWindowIDs() -> [CGWindowID: (name: String, pid: pid_t)] {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [:] }
-        let me = getpid()
-        var out: [CGWindowID: (name: String, pid: pid_t)] = [:]
-        for d in list {
-            guard let id = d[kCGWindowNumber as String] as? CGWindowID, let pid = d[kCGWindowOwnerPID as String] as? pid_t, pid != me else { continue }
-            out[id] = (d[kCGWindowOwnerName as String] as? String ?? "?", pid)
-        }
-        return out
-    }
-
-    /// 诊断：语音条所属进程装了哪些事件 tap（主动 tap 会吞掉点击 / 抬起）
-    private static func eventTapSummary(_ pids: Set<pid_t>) -> String {
-        guard !pids.isEmpty else { return "" }
-        var n: UInt32 = 0
-        CGGetEventTapList(0, nil, &n)
-        var taps = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(n))
-        CGGetEventTapList(n, &taps, &n)
-        let mine = taps.prefix(Int(n)).filter { pids.contains($0.tappingProcess) && $0.enabled }
-        guard !mine.isEmpty else { return "；语音条进程没有事件 tap" }
-        let desc = mine.map { t -> String in
-            let mouse = t.eventsOfInterest & 0x1E != 0   // 左右键按下 / 抬起
-            return "\(t.options == .defaultTap ? "主动" : "监听")\(mouse ? "·含鼠标" : "")"
-        }
-        return "；语音条进程的事件 tap：\(desc.joined(separator: "、"))"
+        hud.flashGlow(at: point, windowFrame: PointedWindow.appWindow(at: point)?.frame, ripple: true)
     }
 
     /// 输入法的语音条自己关掉了（例如用户点了一下鼠标，输入法把这次点击当成「停止」吞掉）：
@@ -869,7 +804,7 @@ final class Coordinator: TouchLayerDelegate {
         guard !pids.isEmpty else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let self, sid == self.sessionID, self.external != nil else { return }
-            if Self.voiceBarVisible(pids: pids, before: before) { self.watchVoiceBar(pids: pids, before: before, sid: sid); return }
+            if VoiceBar.voiceBarVisible(pids: pids, before: before) { self.watchVoiceBar(pids: pids, before: before, sid: sid); return }
             guard gone >= 1 else { self.watchVoiceBar(pids: pids, before: before, sid: sid, gone: gone + 1); return }
             Log.info("语音输入 #\(sid)：输入法的语音条已关闭 → 结束")
             self.endExternalDictation()   // 追问卡片的麦克风等拿到文字（deliverFollowUp）再熄：重说靠它判断有没有结果
@@ -881,24 +816,13 @@ final class Coordinator: TouchLayerDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
             guard let self, sid == self.sessionID, self.external != nil else { return }
             let waited = ProcessInfo.processInfo.systemUptime - pressedAt
-            let fresh = Self.onScreenWindowIDs().filter { !before.contains($0.key) }.values
-            if !Self.voiceBarPIDs(Array(fresh)).isEmpty {
+            let fresh = VoiceBar.onScreenWindowIDs().filter { !before.contains($0.key) }.values
+            if !VoiceBar.voiceBarPIDs(Array(fresh)).isEmpty {
                 Log.info("语音输入 #\(sid)：按键后 \(Int(waited * 1000))ms 输入法的语音条出现")
             } else if waited < 2 {
                 self.timeVoiceBar(sid: sid, before: before, pressedAt: pressedAt)
             }
         }
-    }
-
-    /// 语音条 = 新出现的、属于第三方应用的窗口（排除 WindowServer、控制中心的麦克风指示等系统窗口）
-    private static func voiceBarPIDs(_ fresh: [(name: String, pid: pid_t)]) -> Set<pid_t> {
-        Set(fresh.filter { w in
-            NSRunningApplication(processIdentifier: w.pid)?.bundleIdentifier.map { !$0.hasPrefix("com.apple.") } ?? false
-        }.map(\.pid))
-    }
-
-    private static func voiceBarVisible(pids: Set<pid_t>, before: Set<CGWindowID>) -> Bool {
-        onScreenWindowIDs().contains { !before.contains($0.key) && pids.contains($0.value.pid) }
     }
 
     /// tail：语音键晚这么久再松 / 再按（松手结束时用：最后一个字往往还没说完，让输入法多听一小段）
@@ -929,8 +853,8 @@ final class Coordinator: TouchLayerDelegate {
         // 按键后不到 0.8 秒就松手时还不知道语音条是谁的：现在找
         var barOpen: (() -> Bool)?
         if started, let bar = voiceBar, bar.sid == sid {
-            let pids = bar.pids.isEmpty ? Self.voiceBarPIDs(Self.onScreenWindowIDs().filter { !bar.before.contains($0.key) }.map(\.value)) : bar.pids
-            if !pids.isEmpty { barOpen = { Self.voiceBarVisible(pids: pids, before: bar.before) } }
+            let pids = bar.pids.isEmpty ? VoiceBar.voiceBarPIDs(VoiceBar.onScreenWindowIDs().filter { !bar.before.contains($0.key) }.map(\.value)) : bar.pids
+            if !pids.isEmpty { barOpen = { VoiceBar.voiceBarVisible(pids: pids, before: bar.before) } }
         }
         voiceBar = nil
         let settled: (String) -> Void = { [weak self] text in
@@ -1171,7 +1095,7 @@ final class Coordinator: TouchLayerDelegate {
 
     /// 调试：在某点亮起 AI 手势的光环和胶囊（不录音、不按语音键），secs 秒后收起；同时记下手指下的输入框与场景判断
     func debugAIGlow(at p: CGPoint, secs: Double) {
-        let w = Self.appWindow(at: p)
+        let w = PointedWindow.appWindow(at: p)
         Log.info("DEBUG AI 光环 (\(Int(p.x)),\(Int(p.y))) → \(w.map { "窗口 \(Int($0.frame.minX)),\(Int($0.frame.minY)) \(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "无窗口 → 整屏")")
         hud.beginListening(at: p, context: .desktop, title: "调试", icon: nil, hint: "光环测试", ai: true)
         glowForAI(at: p, target: nil)
@@ -1387,46 +1311,16 @@ final class Coordinator: TouchLayerDelegate {
 
     // MARK: - 长按成立之前先准备
 
-    private var warmWatch: Timer?
+    private lazy var warmup = VoiceWarmup(idle: { [unowned self] in isIdle }, noteOpen: { [unowned self] in composer.isOpen },
+                                          pressing: { TouchLayer.shared.pressInFlight })
 
-    /// 一次按下 / 触摸停了一小会儿没动、多半要成为长按（TouchLayer.onPressIntent）。离长按成立还有一段，趁这一段：
-    /// - 按在窗口内容区 / AI 手势：先看那一点是不是输入框，长按成立时不用再等这一趟（实测中位 230ms），胶囊和语音键早出来；
-    /// - 这次会用内置识别（桌面 / 标题栏说指令；没交给输入法的语音输入和 AI 手势）：先把麦克风开起来收着声音，
-    ///   长按成立时接着用，开口早的那一截也在（SpeechEngine.warmUp）。交给输入法听写的不开：录音在输入法里。
-    /// 按下最后没成为长按：麦克风马上关掉（warmWatch），收着的声音丢掉。
     private func pressIntent(at p: CGPoint, _ intent: PressIntent) {
-        let s = Settings.shared
-        guard s.enabled, state == .idle, aiGesture == nil else { return }
-        let external = ExternalVoice.usesExternal
-        var builtin = false
         switch intent {
-        case .command:
-            builtin = true
-        case .text, .any:
-            // 全屏层上的触摸还不知道落在标题栏（说指令，内置识别）还是内容区；内容区不做语音输入时只可能是标题栏
-            guard s.voiceTypingEnabled, s.voiceTypingLongPress else { builtin = intent == .any; break }
-            TextInputProbe.prefetchTextFocus(at: p)
-            builtin = !external
-        case .ai:
-            // 字条开着时再长按是「把这里也带上」，不说话；设成打字的也不说话
-            guard !composer.isOpen else { return }
-            TextInputProbe.prefetchTextFocus(at: p)
-            builtin = !external && s.aiInputMode != "typing"
+        case .command: warmup.prepare(at: p, .command)
+        case .text: warmup.prepare(at: p, .text)
+        case .ai: warmup.prepare(at: p, .ai)
+        case .any: warmup.prepare(at: p, .any)
         }
-        guard builtin, speech.isAuthorized, !speech.isRunning else { return }
-        speech.warmUp()
-        guard speech.isWarming, warmWatch == nil else { return }
-        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] t in
-            guard let self, self.speech.isWarming else { t.invalidate(); self?.warmWatch = nil; return }
-            // 按下松开了 / 挪开了 / 那里不是输入框，也没开始任何一段：不用了
-            if !TouchLayer.shared.pressInFlight, self.state == .idle, self.aiGesture == nil {
-                self.speech.cancelWarm()
-                t.invalidate()
-                self.warmWatch = nil
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        warmWatch = timer
     }
 
     // MARK: - 会话
@@ -1483,8 +1377,7 @@ final class Coordinator: TouchLayerDelegate {
             guard self.holdMode else { return }   // 自动结束模式由识别引擎处理
             guard !TouchLayer.shared.holdReleaseTracked else { return }   // 触控板 / 鼠标能确切知道什么时候松手，不用猜
             let idle = ProcessInfo.processInfo.systemUptime - self.lastTranscriptChange
-            let pause: TimeInterval = self.mode == .dictation ? 4 : 2.5
-            if (!self.transcript.isEmpty && idle > pause) || (self.transcript.isEmpty && idle > 8) {
+            if VoiceRules.missedRelease(silent: self.transcript.isEmpty, idle: idle, dictation: self.mode == .dictation) {
                 Log.info("会话 #\(sid)：\(self.transcript.isEmpty ? "8s 没有说话" : "2.5s 没有新内容")，自动结束（未收到松手）")
                 t.invalidate()
                 self.finishListening()
@@ -1533,7 +1426,7 @@ final class Coordinator: TouchLayerDelegate {
         hud.showProcessing()
         let sid = sessionID
         // 蓝框策略：会让窗口消失/变形的操作立即收起；布局类操作执行后跟随窗口新位置再淡出
-        let effect = Self.highlightEffect(of: cmds)
+        let effect = CommandHighlight.highlightEffect(of: cmds)
         if effect == .hide { hud.highlight(windowFrame: nil) }
         let target = context.windowTarget
         CommandExecutor.shared.execute(cmds, context: context) { [weak self] r in
@@ -1557,73 +1450,11 @@ final class Coordinator: TouchLayerDelegate {
         }
     }
 
-    enum HighlightEffect { case keep, hide, follow }
-
-    /// 指令对目标窗口高亮的影响
-    static func highlightEffect(of cmds: [Command]) -> HighlightEffect {
-        var effect = HighlightEffect.keep
-        for c in cmds {
-            switch c {
-            case .window(let a, nil):
-                switch a {
-                case .close, .minimize, .hideApp, .quitApp, .toggleFullScreen, .enterFullScreen, .exitFullScreen,
-                     .newWindow, .newTab, .closeTab, .reload: return .hide
-                default: effect = .follow
-                }
-            case .window(_, _?), .quitApp, .hideApp, .openApp: return .hide
-            default: break
-            }
-        }
-        return effect
-    }
-
     // MARK: esc / 点别处
 
-    /// 听的时候按 esc：取消，说过的话也不要。接住这次 esc，前台应用不会收到（不会顺带退出全屏、关掉对话框）
-    private func setEscWatch(_ on: Bool) {
-        if on, !TouchLayer.shared.hasGlobalAccess() { return }
-        if on, escTap == nil {
-            let cb: CGEventTapCallBack = { _, type, ev, refcon in
-                // 在监听线程上：听的这段时间，别的键一律当场放行，打字不等主线程。只有 esc 要问，问不到就先接住，主线程有空了照样取消
-                let me = Unmanaged<Coordinator>.fromOpaque(refcon!).takeUnretainedValue()
-                let pass = Unmanaged.passUnretained(ev)
-                guard type == .tapDisabledByTimeout || type == .tapDisabledByUserInput || ev.getIntegerValueField(.keyboardEventKeycode) == 53 else { return pass }
-                let copy = ev.copy() ?? ev
-                let q = MainQuestion()
-                MainRelay.post {
-                    q.begin()
-                    _ = q.finish(me.handleKey(type, copy) != nil)
-                }
-                guard type == .keyDown else { return pass }
-                if let a = q.wait(until: .now() + PointerGate.askLimit) { return a ? pass : nil }
-                if case .answered(let a) = q.leave(delivered: false) { return a ? pass : nil }
-                return nil
-            }
-            escTap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                       eventsOfInterest: 1 << CGEventMask(CGEventType.keyDown.rawValue),
-                                       callback: cb, userInfo: Unmanaged.passUnretained(self).toOpaque())
-            guard let t = escTap else { Log.info("esc 取消：创建事件 tap 失败"); return }
-            TapThread.shared.add(t)
-        }
-        if let t = escTap { CGEvent.tapEnable(tap: t, enable: on) }
-    }
-
-    private func handleKey(_ type: CGEventType, _ ev: CGEvent) -> Unmanaged<CGEvent>? {
-        let pass = Unmanaged.passUnretained(ev)
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            guard TouchLayer.shared.hasGlobalAccess() else {
-                if let t = escTap { CFMachPortInvalidate(t); escTap = nil }
-                TouchLayer.shared.stop(accessRevoked: true)
-                return pass
-            }
-            if state.cancellable, let t = escTap { CGEvent.tapEnable(tap: t, enable: true) }
-            return pass
-        }
-        let mods: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
-        guard type == .keyDown, ev.getIntegerValueField(.keyboardEventKeycode) == 53, ev.flags.intersection(mods).isEmpty,
-              !EventSynth.isSynthetic(ev), state.cancellable else { return pass }
-        // 这里在主线程。先拦下已经排队的识别、上屏和探测回调，
-        // 清理窗口等工作留到 tap 返回后；这期间如果用户又开了一轮，不能取消新的一轮。
+    /// 按了 esc：这里在主线程，事件 tap 还等着。先拦下已经排队的识别、上屏和探测回调，
+    /// 清理窗口等工作留到 tap 返回后；这期间如果用户又开了一轮，不能取消新的一轮。
+    private func escapePressed() {
         sessionID += 1
         aiSceneToken += 1
         let sid = sessionID
@@ -1631,7 +1462,6 @@ final class Coordinator: TouchLayerDelegate {
             guard let self, sid == self.sessionID else { return }
             self.cancelSession()
         }
-        return nil
     }
 
     /// 用户取消：识别 / 输入法的结果晚到也不再送出
@@ -1691,7 +1521,7 @@ final class Coordinator: TouchLayerDelegate {
 
     /// 撤销辅助功能只收掉跨应用输入。由浮卡自己的按钮触发的追问不依赖触控层。
     func cancelGlobalInput(holdingCard: Bool) {
-        if let t = escTap { CFMachPortInvalidate(t); escTap = nil }
+        escapeKey.drop()
         guard holdingCard || followUpCard == nil else { return }
         if isIdle { sessionID += 1; return }   // 尚在探测的普通输入框长按也失效
         cancelSession()

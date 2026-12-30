@@ -65,6 +65,7 @@ extension Coordinator {
         get { conversations.openCards }
         set { conversations.openCards = newValue }
     }
+    private func handleKey(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? { escapeKey.handleKey(type, event) }
 }
 
 extension Coordinator {
