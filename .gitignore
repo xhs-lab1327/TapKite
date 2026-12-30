@@ -9,3 +9,7 @@ build/
 .vscode/
 .idea/
 *.swp
+
+# Python 缓存（里面带本机路径）
+__pycache__/
+*.pyc
