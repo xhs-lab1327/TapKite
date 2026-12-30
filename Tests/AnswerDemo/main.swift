@@ -85,7 +85,7 @@
 //   Tests/AnswerDemo/main.swift -o build/answer-demo && ./build/answer-demo
 import Cocoa
 
-// 下面几个定义在 ACPClient.swift / TouchLayer.swift / Coordinator.swift（会牵出整个应用）；演示单独编译时放同名桩（再引入新依赖时在此补桩）
+// 下面几个定义在 ACPAgentTypes.swift / TouchLayer.swift / Coordinator.swift（会牵出整个应用）；演示单独编译时放同名桩（再引入新依赖时在此补桩）
 enum AgentToolKind: String { case search, fetch, read, edit, execute, think, other }
 enum AgentToolImage {
     case file(String)

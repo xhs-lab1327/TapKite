@@ -1,5 +1,5 @@
 // ACPTests — ACP 改写后端真实联调（会真的调用本机已登录的 Codex / Claude Code）
-//   swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift \
+//   swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift \
 //     Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Tests/ACPTests/main.swift -o build/acp-tests && ./build/acp-tests
 // --model-defaults 只测模型偏好，不启动适配器，不联网。
 // 可选参数：codex / claude 只测其一；ai 只测 AI 模式（respond）；agent 只测完整能力 Agent 会话；--no-auth-test 跳过「未登录」模拟；
@@ -7,7 +7,7 @@
 import Foundation
 
 /// Core.swift 的 Settings.customVoiceTrigger 引用了 ExternalVoice.swift 里的 VoiceTrigger，
-/// 而 ExternalVoice 又依赖一串 UI/事件模块。本测试只编译 Core + ACPClient，所以放一个最小替身。
+/// 而 ExternalVoice 又依赖一串 UI/事件模块。本测试只编译 Core + ACP 那几个文件，所以放一个最小替身。
 /// （若以后 VoiceTrigger 挪进 Core.swift，删掉这行即可）
 
 setvbuf(stdout, nil, _IOLBF, 0)

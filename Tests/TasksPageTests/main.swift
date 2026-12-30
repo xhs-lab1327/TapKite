@@ -5,7 +5,7 @@
 // ⚠️ 清单建在临时目录里（不碰 ~/tapkite/tasks）、不开 Agent 会话、不开窗口、不截屏：NSHostingView 不放进窗口，直接 cacheDisplay。
 //   不用 ImageRenderer：它画不了 AppKit 撑着的控件（开关画成黄底禁止符号、ScrollView 里的内容是空的），看不出列表和开关排得对不对。
 //   mkdir -p build && swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -framework SwiftUI \
-//     Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
+//     Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
 //     Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Sources/History.swift Sources/TaskStore.swift \
 //     Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift Sources/TaskRecovery.swift Sources/DesignSystem.swift \
 //     Sources/TasksPage.swift Tests/TasksPageTests/main.swift -o build/tasks-page-tests && TASKS_PAGE_SNAPSHOT_DIR=/tmp/tapkite-settings ./build/tasks-page-tests

@@ -2,7 +2,9 @@
   "features": {
     "Conversation": {
       "files": [
+        "ACPAgentTypes.swift",
         "ACPClient.swift",
+        "ACPTypes.swift",
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
@@ -229,6 +231,7 @@
     }
   },
   "domain": [
+    "ACPAgentTypes.swift",
     "AICardModel.swift",
     "AICardProtocol.swift",
     "AIViewFlow.swift",

@@ -1,5 +1,5 @@
 // ACPDirectProbe — 自带 ACP 的命令行（Antigravity / Kimi Code / DeepSeek Harness）真实联调：会真的调用本机装的那个命令、用它登录的账号
-//   swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift \
+//   swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift \
 //     Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Tests/ACPDirectProbe/main.swift -o build/acp-direct-probe
 //   ./build/acp-direct-probe agy        （或 kimi / dsh；加 rewrite / agent 只测其一）
 // 测三件事：改写（不动手、只出文字）、AI 模式的意图判断、完整 Agent 会话（TapKite 的说明带没带到：让它出一张决策卡）

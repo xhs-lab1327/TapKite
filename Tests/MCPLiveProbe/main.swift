@@ -1,5 +1,5 @@
 // MCPLiveProbe — 拿本机真的 Claude Code / Codex 试 TapKite 的 MCP 工具 tapkite_canvas_preview（会真的调用已登录的 Agent，花少量 token）
-// 直接用 node 启动 ACP 适配器（同 ACPClient：npx 缓存里的固定版本、CLAUDE_CODE_EXECUTABLE、CODEX_CONFIG / INITIAL_AGENT_MODE），
+// 直接用 node 启动 ACP 适配器（同 ACPEnvironment：npx 缓存里的固定版本、CLAUDE_CODE_EXECUTABLE、CODEX_CONFIG / INITIAL_AGENT_MODE），
 // session/new 带上 tapkite 的 http MCP 项，session/prompt 让 Agent 检查一张故意有毛病的画布（深色字在深色底上 + 超高）、照报告改、再查，
 // 最后回一行结果。画布里有个圆点，颜色由脚本随机挑（品红 / 黄 / 青），只有真看了截图才答得对。
 // 记录：Agent 看没看到工具（tools/list）、调了几次、每次的报告、拿没拿到截图、几轮修好；适配器为这个工具发的权限请求 / 别的请求（原样打出来）。
@@ -43,7 +43,7 @@ func scrub(_ o: Any) -> Any {
     return o
 }
 
-// MARK: - 找 node、适配器（同 ACPClient 的 ACPEnvironment，只留最少）
+// MARK: - 找 node、适配器（同 ACPEnvironment，只留最少）
 
 func run(_ exe: String, _ a: [String]) -> String {
     let p = Process(); p.executableURL = URL(fileURLWithPath: exe); p.arguments = a
@@ -326,7 +326,7 @@ func probe(_ a: AgentSpec) {
     let caps = iniD["agentCapabilities"] as? [String: Any] ?? [:]
     print("initialize：\((iniD["agentInfo"] as? [String: Any]).map { "\($0["name"] ?? "?") \($0["version"] ?? "")" } ?? "?") · mcpCapabilities \(json(caps["mcpCapabilities"] ?? [:]))")
 
-    // session/new（同 ACPClient.createAgentSession，多了 mcpServers）
+    // session/new（同 ACPAgentConnection.createAgentSession，多了 mcpServers）
     var params: [String: Any] = ["cwd": cwd, "mcpServers": [entry]]
     if a.id == "claude" {
         params["_meta"] = ["claudeCode": ["options": [

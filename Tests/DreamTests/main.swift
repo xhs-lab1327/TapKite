@@ -8,7 +8,7 @@
 // 接着办之后的记账、无人值守的那一轮不会触发接着办、睡过头补跑的调度、记忆的改动（按 git 差异核对、改了什么 / 为什么 / 来自哪次对话、卡片和地址）；最后用构造的十来份对话跑两天加一个周一「TapKite 这一侧」的全流程，
 // 产物写到独立临时目录；其它项目的进展（模型交回的核对和兜底、提示语里有活动才出现、日报一节和一张卡、周报汇一周、不许自己读会话记录），
 // 再用造的 Claude Code / Codex 会话和 git 仓库跑一遍全流程，产物也写到独立临时目录
-//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift \
+//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift \
 //     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift \
 //     Sources/MemoryEvidence.swift Sources/History.swift Sources/Matters.swift Sources/DreamGuard.swift Sources/DreamReport.swift \
 //     Sources/MemoryDream.swift Sources/AgentSessions.swift Sources/DreamProjects.swift Tests/DreamTests/main.swift -o build/dream-tests && ./build/dream-tests

@@ -236,7 +236,7 @@ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sour
 - `CardLiveTests`、`MCPLiveProbe`、`RouteLiveProbe`：拿本机真的 Agent 验证卡片说明、画布预检工具、接着问的判断
 
 ```bash
-swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACPClient.swift Sources/AIAgentSelector.swift \
+swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AIAgentSelector.swift \
   Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentRouter.swift Sources/AgentMemory.swift \
   Tests/ACPTests/main.swift -o build/acp-tests && ./build/acp-tests --model-defaults
 ```
