@@ -155,6 +155,12 @@ def globals_used(code):
     singles = collections.Counter()
     for text in code.values():
         singles.update(n for n in re.findall(r"\b([A-Z]\w*)\.shared\b", text) if n not in SYSTEM_SHARED)
+        # 省略类型名的写法也算：var hud: HUDController { .shared }、history: History = .shared
+        short = len(re.findall(r"(?<!storageMode = )(?<![\w)\]>?!])\.shared\b", text))
+        named = re.findall(r":\s*([A-Z]\w*)[?!]?\s*[={]\s*(?:return\s+)?\.shared\b", text)
+        singles.update(n for n in named if n not in SYSTEM_SHARED)
+        if short > len(named):
+            singles["（没写类型名）"] += short - len(named)
     return singles, lambda f: len(re.findall(r"\.shared\b|\bDate\(\)|\bDate\.now\b|\bUserDefaults\b", code[f]))
 
 
