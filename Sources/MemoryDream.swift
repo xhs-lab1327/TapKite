@@ -242,11 +242,12 @@ final class MemoryDream: ObservableObject {
         let st = state
         let matters = MatterStore.shared
         matters.ensureLayout()
-        var draft = Self.plan(all: history().conversations, state: st, matters: matters.list(), now: now, budget: budget,
-                              reports: ReportStore.shared, external: external, inbox: inboxEnabled())
+        let reports = ReportStore.shared
+        var draft = DreamPlanRules.plan(all: history().conversations, state: st, matters: matters.list(), now: now, budget: budget,
+                                        hadDaily: { !reports.metas(.daily, from: $0, to: $1).isEmpty }, external: external, inbox: inboxEnabled(), skip: Self.skipApps)
         // 收拾：写成流水账的记忆、太长的现状、该清的候选（只在这一轮本来就要开会话时做，不为它单开一轮）
-        draft.tidy = Self.tidyTargets(budget: budget)
-        draft.sweep = Self.candidateSweep(asked: st.askedCandidates ?? [], now: now, budget: budget)
+        draft.tidy = DreamMemoryFiles.tidyTargets(budget: budget)
+        draft.sweep = DreamMemoryFiles.candidateSweep(asked: st.askedCandidates ?? [], now: now, budget: budget)
         // 自动任务的建议：现在有哪些任务、之前建议过哪些，都交给它看（已经有的、提过的不再提）
         draft.tasks = existingTasks()
         draft.pastIdeas = st.suggestedTasks ?? []
@@ -276,7 +277,7 @@ final class MemoryDream: ObservableObject {
             running = true
             let preferred = self.agent()
             let today = DreamSchedule.dayString(now, .current)
-            let agent = Self.pickAgent(preferred: preferred, failed: st.attempts?.day == today ? st.attempts?.agents ?? [] : [], usable: agentReady)
+            let agent = DreamRunRules.pickAgent(preferred: preferred, failed: st.attempts?.day == today ? st.attempts?.agents ?? [] : [], usable: agentReady)
             if agent != preferred { Log.info("后台整理：\(preferred.displayName) " + (preferred.unattendedMode == nil ? "不支持自动执行" : "今天没做成") + "，这一轮改用 \(agent.displayName)") }
             guard permitted(access) else { running = false; return }
             guard agent.unattendedMode != nil else {
@@ -304,20 +305,8 @@ final class MemoryDream: ObservableObject {
     /// 没做成的一次：记原因、排下一次（开始前检查没过的不算进当天的次数）；agent：会话开起来了、没做成的那个后端（下一次换一个试）
     private func recordFailure(_ why: String, preflight: Bool, now: Date, agent: RewriteAgent? = nil) {
         var s = state
-        s.attempts = Self.failed(s.attempts, why: why, preflight: preflight, now: now, agent: agent?.rawValue)
+        s.attempts = DreamRunRules.failed(s.attempts, why: why, preflight: preflight, now: now, agent: agent?.rawValue)
         state = s
-    }
-
-    /// 这一轮用哪个后端：首选的（设置里选的）支持自动执行、今天还没在它上面失败过，就用它；
-    /// 不然换一个能用的（Claude Code / Codex 里登录着的那个）；都失败过、或者没有别的可换，还是首选的（不支持自动执行的照旧在开始前说明）。
-    /// usable 只在要换的时候才问（会去读登录信息）
-    static func pickAgent(preferred: RewriteAgent, failed: [String], candidates: [RewriteAgent] = [.claude, .codex],
-                          usable: (RewriteAgent) -> Bool) -> RewriteAgent {
-        let capable = preferred.unattendedMode != nil
-        if capable, !failed.contains(preferred.rawValue) { return preferred }
-        let others = candidates.filter { $0 != preferred && $0.unattendedMode != nil && usable($0) }
-        if let fresh = others.first(where: { !failed.contains($0.rawValue) }) { return fresh }
-        return capable ? preferred : (others.first ?? preferred)
     }
 
     private func recordBlock(_ reason: String, manual: Bool, preflight: Bool) {
@@ -326,23 +315,6 @@ final class MemoryDream: ObservableObject {
         if manual || last?.lastError != reason || last?.day != state.attempts?.day {
             notify("后台整理：\(reason)")
         }
-    }
-
-    /// 记一次没做成（纯函数）：换了一天从头记；会话没正常结束的算一次，开始前检查没过的只记原因；排好下一次最早什么时候再试
-    /// 这一轮不是设置里选的那个后端整理的：日报里说一句（你的对话交给了哪个服务，要让你知道）
-    static func switchRemark(used: RewriteAgent, preferred: RewriteAgent?) -> String? {
-        guard let preferred, preferred != used else { return nil }
-        return "这一轮是 \(used.displayName) 整理的（\(preferred.displayName) " + (preferred.unattendedMode == nil ? "不支持自动执行" : "今天没做成") + "）"
-    }
-
-    static func failed(_ old: DreamAttempts?, why: String, preflight: Bool, now: Date, calendar: Calendar = .current, agent: String? = nil) -> DreamAttempts {
-        let day = DreamSchedule.dayString(now, calendar)
-        var a = old?.day == day ? old! : DreamAttempts(day: day)
-        if !preflight { a.failures += 1 }
-        if !preflight, let agent, a.agents?.contains(agent) != true { a.agents = (a.agents ?? []) + [agent] }
-        a.lastError = why
-        a.nextTry = now.addingTimeInterval(preflight ? DreamSchedule.retryAfterPreflight : DreamSchedule.retryAfterFailure)
-        return a
     }
 
     // MARK: 一轮会话
@@ -368,7 +340,7 @@ final class MemoryDream: ObservableObject {
     }
 
     private final class Active {
-        let plan: DreamPlan
+        let plan: DreamRoundPlan
         let stamp: String
         let dir: URL
         let agent: RewriteAgent
@@ -401,7 +373,7 @@ final class MemoryDream: ObservableObject {
         var nudges = 0
         var nudgeNotes: [String] = []
 
-        init(plan: DreamPlan, stamp: String, dir: URL, agent: RewriteAgent, access: RunAccess, scope: DreamScope, now: Date) {
+        init(plan: DreamRoundPlan, stamp: String, dir: URL, agent: RewriteAgent, access: RunAccess, scope: DreamScope, now: Date) {
             self.plan = plan; self.stamp = stamp; self.dir = dir; self.agent = agent; self.access = access; self.scope = scope
             watch = DreamWatch(started: now)
         }
@@ -507,7 +479,7 @@ final class MemoryDream: ObservableObject {
         }
     }
 
-    private func startSession(_ plan: DreamPlan, agent: RewriteAgent, preferred: RewriteAgent, access: RunAccess, catchUp: Bool) {
+    private func startSession(_ plan: DreamRoundPlan, agent: RewriteAgent, preferred: RewriteAgent, access: RunAccess, catchUp: Bool) {
         let manual = access.manual
         let all = history().conversations
         guard permitted(access) else { running = false; return }
@@ -708,7 +680,7 @@ final class MemoryDream: ObservableObject {
         let output = try? String(contentsOf: outputFile, encoding: .utf8)
         guard let done = conclude(plan: a.plan, output: output, before: a.before, after: after, stats: m.stats, memoryFiles: m.memoryFiles,
                                   drafts: m.drafts, undo: m.undo, session: sid, agent: a.agent, access: a.access, repairs: repairs + a.nudgeNotes,
-                                  remarks: Self.switchRemark(used: a.agent, preferred: a.preferred).map { [$0] } ?? [], catchUp: a.catchUp) else {
+                                  remarks: DreamRunRules.switchRemark(used: a.agent, preferred: a.preferred).map { [$0] } ?? [], catchUp: a.catchUp) else {
             discard(head: m.head)
             return
         }
@@ -754,7 +726,7 @@ final class MemoryDream: ObservableObject {
     }
 
     /// 没开会话的那种：只按事项文件写一份「这几件现在什么情况」
-    private func concludeWithoutAgent(_ plan: DreamPlan, access: RunAccess, catchUp: Bool) -> Bool {
+    private func concludeWithoutAgent(_ plan: DreamRoundPlan, access: RunAccess, catchUp: Bool) -> Bool {
         let m = MatterStore.shared.snapshot()
         return conclude(plan: plan, output: nil, before: m, after: m, stats: DreamStats(memories: 0), memoryFiles: [], drafts: [:], undo: nil,
                      session: nil, agent: nil, access: access, withoutAgent: true, catchUp: catchUp) != nil
@@ -762,7 +734,7 @@ final class MemoryDream: ObservableObject {
 
     /// 收尾（正常结束、或者不用开会话的）：算日报、落盘、存对话记录、记账（deliver），打开或等用户回来。
     /// 返回存下的对话记录 id、每条记忆依据的对话（给来源账本补记）
-    private func conclude(plan: DreamPlan, output: String?, before: [String: Matter], after: [String: Matter], stats: DreamStats,
+    private func conclude(plan: DreamRoundPlan, output: String?, before: [String: Matter], after: [String: Matter], stats: DreamStats,
                           memoryFiles: [(status: String, path: String)], drafts: [String: String], undo: String?, session: String?,
                           agent: RewriteAgent?, access: RunAccess, withoutAgent: Bool = false, repairs: [String] = [],
                           remarks: [String] = [], catchUp: Bool) -> (record: UUID?, basis: [String: [MemorySourceBasis]])? {
@@ -814,7 +786,7 @@ final class MemoryDream: ObservableObject {
     /// 收尾：算日报（conclude）→ 周报 → 文档和卡片 → 对一遍 → 存对话记录 → 落盘文档和元信息 → 记账。
     /// history、store 交进来：测试用临时目录里的，不碰用户真的对话记录。
     /// beforeSave 在发布前复核。抛错即放弃发布，返回 false 时只留报告，不建对话。
-    static func deliver(plan: DreamPlan, output: String?, before: [String: Matter], after: [String: Matter], stats: DreamStats,
+    static func deliver(plan: DreamRoundPlan, output: String?, before: [String: Matter], after: [String: Matter], stats: DreamStats,
                         memoryFiles: [(status: String, path: String)], drafts: [String: String], undo: String?, session: String?,
                         agent: RewriteAgent?, state: DreamState, history: History, store: ReportStore, budget: DreamBudget,
                         withoutAgent: Bool, now: Date, repairs: [String] = [], remarks: [String] = [],
@@ -979,104 +951,6 @@ final class MemoryDream: ObservableObject {
         return out
     }
 
-    // MARK: 这一轮做什么（纯函数）
-
-    /// 用户点过「不用了」的一件（给模型认「换了个对话的同一件事」用，编号 D1、D2……）
-    struct DismissedRef: Equatable {
-        var key: String
-        var conv: UUID
-        var title: String
-        var at: Date
-    }
-
-    struct DreamPlan {
-        enum Mode: Equatable { case nothing, tapkiteOnly, agent }
-        var mode: Mode
-        var now: Date
-        var since: Date
-        /// 上次整理以来的新对话（给摘录、整理记忆和事项）
-        var fresh: [ConversationRecord]
-        /// 交给模型细看的没办完的事（编号 C1、C2……按先后）
-        var reviewed: [DreamCarryItem]
-        /// 超过细看件数、事实成立的：日报里按记录列出（「这次没细看」）
-        var overflow: [DreamCarryItem]
-        /// 超过细看件数、只有字面线索的：这次不列，下一轮接着排
-        var held: [DreamCarryItem]
-        /// 到了该核实的事项（TapKite 挑的，最多 maxChecks 件）
-        var due: [Matter]
-        /// 整理前的全部事项
-        var matters: [Matter]
-        var dismissed: [DismissedRef]
-        /// 这一轮要不要出周报（覆盖的那一周）
-        var weekly: (name: String, start: Date, end: Date)?
-        /// 新对话里最晚的更新时间（正常结束后挪水位线）
-        var maxUpdated: Date?
-        /// 其它项目这段时间的摘录（设置里关着为 nil；开着、没有活动是空的）
-        var external: AgentActivity? = nil
-        /// 「找过你的」从哪一刻看起（上次真查到的那一刻；最多回看 DreamBudget.inboxDays 天，第一次看 inboxFirstDays 天）；
-        /// nil = 这一轮不查（设置里关了、不开会话的那种）
-        var inboxSince: Date? = nil
-        /// 该收短的记忆 / 现状（TapKite 按字数挑的，写进 tidy.md；空 = 这一轮没有）
-        var tidy: [TidyTarget] = []
-        /// 候选里该清的：已经采用成技能的（让模型去掉那一行）、只出现过一次放了很久的（日报里问一句）
-        var sweep = CandidateSweep()
-        /// 现在启用着的自动任务，一条一行（做什么 + 什么时候）：写进 ideas.md，已经有的不再建议
-        var tasks: [String] = []
-        /// 之前在日报里建议过的自动任务：写进 ideas.md，不再提
-        var pastIdeas: [DreamTaskIdeaMark] = []
-        /// 摘录里标了「可以查证」的项目有几个（只读核实的预算按它另加）
-        var verifiable: Int { external?.projects.filter(\.verify).count ?? 0 }
-
-        func key(_ i: Int) -> String { "C\(i + 1)" }
-        var keyed: [(key: String, item: DreamCarryItem)] { reviewed.enumerated().map { (key($0.offset), $0.element) } }
-    }
-
-    static func plan(all: [ConversationRecord], state st: DreamState, matters: [Matter], now: Date, budget: DreamBudget,
-                     reports: ReportStore?, external: AgentActivity? = nil, inbox: Bool = true) -> DreamPlan {
-        let since = st.watermark ?? now.addingTimeInterval(-7 * 86400)
-        let fresh = Array(all.filter { c in
-            c.updated > since && !skipApps.contains(c.app ?? "") && c.turns.contains { $0.role == .assistant }
-        }.sorted { $0.updated < $1.updated }.suffix(60))
-        let open = DreamCarryRules.openItems(all, marks: st.carry ?? [:], since: since, now: now, skip: skipApps)
-        let reviewed = Array(open.prefix(budget.reviewLimit))
-        let rest = open.dropFirst(budget.reviewLimit)
-        let today = DreamDates.day(now)
-        let due = Array(MatterStore.due(matters, today: today).prefix(budget.maxChecks))
-        // 用户点过「不用了」的（最近的 10 件）：模型认「换了个对话的同一件」
-        let horizon = now.addingTimeInterval(-Double(DreamCarryRules.lookbackDays) * 86400)
-        var refs: [DismissedRef] = []
-        for (k, m) in st.carry ?? [:] {
-            guard let at = m.dismissed ?? (m.verdict == "dismissed" ? m.resolved : nil), at > horizon,
-                  let id = UUID(uuidString: k), let c = all.first(where: { $0.id == id }) else { continue }
-            refs.append(DismissedRef(key: "", conv: id, title: DreamText.line(c.title, 60), at: at))
-        }
-        refs = refs.sorted { $0.at > $1.at }.prefix(10).enumerated().map { var r = $0.element; r.key = "D\($0.offset + 1)"; return r }
-        // 周报：这一周第一次整理成功时（一般是周一；周一没做成就是之后第一次做成的那天），上一周有东西（日报、事项进度）才出。
-        // 这一周已经做成过一次、当时没出：不再补 —— 不然头一回用的人周一刚建好事项，周二会冒出一份上一周的周报（进度是从旧对话里补记的）
-        var weekly: (name: String, start: Date, end: Date)?
-        let thisWeek = DreamDates.weekStart(now)
-        let prev = Calendar.current.date(byAdding: .day, value: -7, to: thisWeek) ?? thisWeek.addingTimeInterval(-7 * 86400)
-        let wname = DreamDates.isoWeek(prev)
-        let ranThisWeek = (st.lastRun ?? .distantPast) >= thisWeek
-        if st.lastWeekly != wname && !ranThisWeek {
-            let from = DreamDates.day(prev), to = DreamDates.day(thisWeek)
-            let hadDaily = !(reports?.metas(.daily, from: prev, to: thisWeek).isEmpty ?? true)
-            let hadProgress = matters.contains { $0.progress.contains { $0.date >= from && $0.date < to } }
-            if hadDaily || hadProgress { weekly = (wname, prev, thisWeek) }
-        }
-        let tracked = matters.contains { $0.status.isTracked }
-        // 其它项目有活动：要模型写「做了什么、停在哪」，也开会话
-        let outside = !(external?.isEmpty ?? true)
-        let mode: DreamPlan.Mode = !fresh.isEmpty || !reviewed.isEmpty || !due.isEmpty || outside ? .agent
-            : (tracked || weekly != nil ? .tapkiteOnly : .nothing)
-        var plan = DreamPlan(mode: mode, now: now, since: since, fresh: fresh, reviewed: reviewed,
-                             overflow: rest.filter { $0.facts.isOpen }, held: rest.filter { !$0.facts.isOpen }, due: due, matters: matters,
-                             dismissed: refs, weekly: weekly, maxUpdated: fresh.map(\.updated).max(), external: external)
-        // 设置里关了「看谁找过你」：nil（提示语里那一步写明不查，TapKite 也不追）
-        plan.inboxSince = inbox ? max(st.inboxSince ?? now.addingTimeInterval(-budget.inboxFirstDays * 86400), now.addingTimeInterval(-budget.inboxDays * 86400)) : nil
-        return plan
-    }
-
     /// 其它项目的摘录在这一轮临时目录里的文件名
     static let agentsFile = "agents.md"
 
@@ -1088,7 +962,7 @@ final class MemoryDream: ObservableObject {
 
     /// 这一轮的材料写进临时目录：新对话的摘录 NN.md、要细看的没办完的事所在的更早的对话 earlier/NN.md、pending.md、due.md、week.md。
     /// 返回写出来的摘录数（运行说明里「读了几份」）
-    static func prepare(_ plan: DreamPlan, dir: URL, all: [ConversationRecord]) -> (written: Int, earlier: Int, files: [UUID: String], agentsReady: Bool) {
+    static func prepare(_ plan: DreamRoundPlan, dir: URL, all: [ConversationRecord]) -> (written: Int, earlier: Int, files: [UUID: String], agentsReady: Bool) {
         let fm = FileManager.default
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         var written = 0, earlier = 0
@@ -1121,7 +995,7 @@ final class MemoryDream: ObservableObject {
 
     /// pending.md：要模型判断的没办完的事（编号、在哪份摘录、对话 id、当时要的、TapKite 按记录算的事实、已经归到哪件事项），
     /// 后面是用户点过「不用了」的几件（认「换了个对话的同一件」用）
-    static func pendingList(_ plan: DreamPlan, files: [UUID: String]) -> String {
+    static func pendingList(_ plan: DreamRoundPlan, files: [UUID: String]) -> String {
         var out = "# 没办完的事：要你逐件判断（\(plan.reviewed.count) 件，编号 C1…C\(max(plan.reviewed.count, 1))）\n"
         if plan.reviewed.isEmpty { out += "\n这次没有要判断的没办完的事：daily.json 的 items 写空数组。\n" }
         for (k, it) in plan.keyed {
@@ -1151,7 +1025,7 @@ final class MemoryDream: ObservableObject {
 
     /// due.md：到了该核实的事项（TapKite 挑的：没办完、今天还没核实过的，见 MatterStore.due）——每件带上现在记的「到哪了、下一步、在等谁」，
     /// 核实就是拿它和现实对；末尾是四段没写全的事项（旧格式只有「背景」的、空着的、写成空话的），让 Agent 顺手补齐
-    static func dueList(_ plan: DreamPlan) -> String {
+    static func dueList(_ plan: DreamRoundPlan) -> String {
         var out = "# 到了该核实的事项（\(plan.due.count) 件，TapKite 挑的：没办完、今天还没核实过的；每件都要在 daily.json 的 checks 里有一条）\n"
         if plan.due.isEmpty { out += "\n这次没有：只核实第 2 步碰过的事项。\n" }
         for m in plan.due {
@@ -1178,56 +1052,12 @@ final class MemoryDream: ObservableObject {
         return out
     }
 
-    // MARK: 收拾：写成流水账的记忆、太长的现状、该清的候选
-    //
-    // 记忆只增不减会坏：项目档案连着几天被会话一条条往后加，包号、合并请求到哪了都写进去，同一件事留着三个说法。
-    // 两头治：会话里此刻的进度有地方放（现状 now/<项目>.md，规则在 AgentMemory.rules）；夜里 TapKite 按字数挑出写长了的，
-    // 让模型整份重写（进度挪去现状、被取代的只留最新、重复的合并），做完 TapKite 再数一遍字数——没动的追一句，
-    // 收短了的在日报「记忆的改动」里写「收短」和从多少字到多少字（照旧能撤销）。候选：采用成技能的那一行去掉；
-    // 只出现过一次、放了两周的在日报里问一句留不留（一条只问一次）。
-
-    /// 该收短的一份
-    struct TidyTarget: Equatable {
-        /// 相对记忆目录：project-x.md / now/project-x.md
-        var file: String
-        /// 整理前多少字
-        var chars: Int
-        /// 要收到多少字以内
-        var limit: Int
-        var isNow: Bool { file.hasPrefix(MemoryDream.nowPrefix) }
-    }
-
-    /// 做完以后这一份怎么样了
-    struct TidyResult: Equatable {
-        enum DreamState: Equatable {
-            /// 收短了（到上限以内，或者至少短了 DreamBudget.tidyShrink）；文件删掉了也算
-            case done
-            /// 没收短，但说了为什么留着
-            case kept(String)
-            /// 没动、也没说
-            case untouched
-        }
-        var target: TidyTarget
-        /// 现在多少字（文件没了是 0）
-        var chars: Int
-        var state: DreamState
-    }
-
-    struct CandidateSweep: Equatable {
-        /// 已经采用成技能的：那一行该去掉了
-        var adopted: [String] = []
-        /// 只出现过一次、放了很久的
-        var stale: [String] = []
-    }
-
     static let tidyFile = "tidy.md"
-
-    // MARK: 自动任务的建议
 
     static let ideasFile = "ideas.md"
 
     /// ideas.md：现在有哪些自动任务、之前建议过哪些（都不要再建议）
-    static func ideasList(_ plan: DreamPlan) -> String {
+    static func ideasList(_ plan: DreamRoundPlan) -> String {
         var out = "# 自动任务：已经有的、之前建议过的（都不要再建议）\n\n## 现在启用着的自动任务\n"
         out += plan.tasks.isEmpty ? "（一条都没有）\n" : plan.tasks.map { "- " + DreamText.oneLine($0) + "\n" }.joined()
         out += "\n## 之前在日报里建议过的（建没建都算提过：没建就是用户不要，不要换个说法再提）\n"
@@ -1236,77 +1066,8 @@ final class MemoryDream: ObservableObject {
         return out
     }
 
-    /// 短名只留小写字母、数字和连字符（当卡片 id 用）；什么都不剩就按序号给一个
-    static func ideaKey(_ raw: String, index: Int) -> String {
-        let s = raw.lowercased().map { c -> Character in c.isASCII && (c.isLetter || c.isNumber) ? c : "-" }
-        let k = String(s).split(separator: "-").joined(separator: "-")
-        return k.isEmpty ? "idea-\(index + 1)" : String(k.prefix(40))
-    }
-
-    /// 模型交回的建议过一道：没写全的（做什么、什么时候、为什么缺一样）不要；之前建议过的（同一个短名，或者做什么一字不差）不要；
-    /// 已经有一条一样的任务不要；同一轮重复的只留一条；最多 budget.taskIdeas 条。不要的每条在运行明细里记一行为什么
-    static func taskIdeas(_ raw: [DreamTaskIdea], past: [DreamTaskIdeaMark], existing: [String], budget: DreamBudget, notes: inout [String]) -> [DreamTaskIdea] {
-        func norm(_ s: String) -> String { s.filter { !$0.isWhitespace && !$0.isPunctuation }.lowercased() }
-        let pastKeys = Set(past.map(\.key)), pastWhat = Set(past.map { norm($0.what) })
-        let have = existing.map(norm)
-        var out: [DreamTaskIdea] = [], seen = Set<String>()
-        for (i, r) in raw.enumerated() {
-            var t = r
-            t.what = DreamText.oneLine(t.what); t.when = DreamText.oneLine(t.when); t.why = DreamText.oneLine(t.why); t.how = DreamText.oneLine(t.how)
-            t.key = ideaKey(t.key, index: i)
-            let name = t.what.isEmpty ? t.key : "「\(t.what)」"
-            if t.what.isEmpty || t.when.isEmpty || t.why.isEmpty { notes.append("建议的自动任务\(name)没写全（做什么、什么时候、为什么要齐），没放进日报"); continue }
-            if pastKeys.contains(t.key) || pastWhat.contains(norm(t.what)) { notes.append("建议的自动任务\(name)之前提过，不再提"); continue }
-            if have.contains(where: { $0.hasPrefix(norm(t.what)) }) { notes.append("建议的自动任务\(name)已经有一条一样的任务，不再提"); continue }
-            guard seen.insert(t.key).inserted, seen.insert(norm(t.what)).inserted else { continue }
-            if out.count >= budget.taskIdeas { notes.append("建议的自动任务一晚最多 \(budget.taskIdeas) 条，\(name)这次没放进日报（没记成提过，之后还可以提）"); continue }
-            out.append(t)
-        }
-        if !out.isEmpty { notes.append("建议了 \(out.count) 条自动任务：" + out.map(\.what).joined(separator: "；")) }
-        return out
-    }
-    static let tidyVerb = "收短"
-    /// 现状文件相对记忆目录的前缀
-    static let nowPrefix = AgentMemory.nowFolder + "/"
-
-    /// 记忆目录里写长了的：记忆文件超过 AgentMemory.fileLimit 字、现状超过 nowLimit 字；超得最多的排前面，一晚最多 tidyFiles 份
-    static func tidyTargets(dir: URL = AgentMemory.memoryDir, budget: DreamBudget) -> [TidyTarget] {
-        guard let folder = MemoryFolder(dir) else { return [] }
-        var out: [TidyTarget] = []
-        func scan(_ f: MemoryFolder, prefix: String, limit: Int) {
-            for name in f.names where MemoryFolder.memoryName(name) {
-                guard let text = (try? f.text(name)) ?? nil, text.count > limit else { continue }
-                out.append(TidyTarget(file: prefix + name, chars: text.count, limit: limit))
-            }
-        }
-        scan(folder, prefix: "", limit: AgentMemory.fileLimit)
-        if let now = folder.child(AgentMemory.nowFolder) { scan(now, prefix: nowPrefix, limit: AgentMemory.nowLimit) }
-        out.sort { a, b in
-            let x = Double(a.chars) / Double(a.limit), y = Double(b.chars) / Double(b.limit)
-            return x != y ? x > y : a.file < b.file
-        }
-        return Array(out.prefix(max(0, budget.tidyFiles)))
-    }
-
-    /// 候选里该清的。asked：日报里已经问过的（不再问）
-    static func candidateSweep(dir: URL = AgentMemory.memoryDir, asked: [String], now: Date, budget: DreamBudget) -> CandidateSweep {
-        guard let folder = MemoryFolder(dir) else { return CandidateSweep() }
-        var out = CandidateSweep()
-        let cutoff = DreamDates.day(now.addingTimeInterval(-Double(budget.staleCandidateDays) * 86400))
-        for line in MemoryInventory.lines(folder, "LEARNING.md") {
-            let p = MemoryInventory.parseLearning(line)
-            guard !p.name.isEmpty else { continue }
-            if p.summary.contains("已采用为技能") || p.summary.contains("已采用成技能") { out.adopted.append(p.name); continue }
-            guard p.summary.contains("出现 1 次") || p.summary.contains("出现1次"), !asked.contains(p.name) else { continue }
-            // 证据文件名开头的日期：最近一次出现是哪天
-            let days = p.summary.matches(of: #/cases\/(\d{4}-\d{2}-\d{2})/#).map { String($0.1) }
-            if let last = days.max(), last < cutoff { out.stale.append(p.name) }
-        }
-        return out
-    }
-
     /// tidy.md：该收短的每一份（现在多少字、要收到多少字以内）和该去掉的候选行；都没有就不写这个文件
-    static func tidyList(_ plan: DreamPlan) -> String? {
+    static func tidyList(_ plan: DreamRoundPlan) -> String? {
         guard !plan.tidy.isEmpty || !plan.sweep.adopted.isEmpty else { return nil }
         var out = "# 该收拾的（TapKite 挑的）\n"
         if !plan.tidy.isEmpty {
@@ -1322,64 +1083,17 @@ final class MemoryDream: ObservableObject {
         return AgentMemory.located(out)
     }
 
-    /// 做完以后数一遍：每一份现在多少字、算不算收短了
-    static func tidyOutcome(_ targets: [TidyTarget], kept: [String: String], dir: URL = AgentMemory.memoryDir, budget: DreamBudget) -> [TidyResult] {
-        guard !targets.isEmpty else { return [] }
-        let folder = MemoryFolder(dir)
-        return targets.map { t in
-            let name = (t.file as NSString).lastPathComponent
-            let home = t.isNow ? folder?.child(AgentMemory.nowFolder) : folder
-            let chars = (((try? home?.text(name)) ?? nil) ?? "").count
-            if chars <= t.limit || Double(chars) <= Double(t.chars) * (1 - budget.tidyShrink) { return TidyResult(target: t, chars: chars, state: .done) }
-            let why = kept[t.file] ?? kept[name] ?? kept[(name as NSString).deletingPathExtension]
-            if let why, !why.trimmingCharacters(in: .whitespaces).isEmpty { return TidyResult(target: t, chars: chars, state: .kept(DreamText.whole(why))) }
-            return TidyResult(target: t, chars: chars, state: .untouched)
-        }
-    }
-
-    /// 运行明细里的几行：每一份收得怎么样、现状改了哪几份、候选
-    static func tidyNotes(_ results: [TidyResult], sweep: CandidateSweep, nowFiles: [String]) -> [String] {
-        var out: [String] = []
-        for r in results {
-            switch r.state {
-            case .done: out.append("收拾：\(r.target.file) 从 \(r.target.chars) 字收到 \(r.chars) 字")
-            case .kept(let why): out.append("收拾：\(r.target.file) 还是 \(r.chars) 字（上限 \(r.target.limit)），留着的原因：\(why)")
-            case .untouched: out.append("收拾：\(r.target.file) 还是 \(r.chars) 字（上限 \(r.target.limit)），这一轮没收短，下一轮接着挑")
-            }
-        }
-        if !nowFiles.isEmpty { out.append("现状这一轮动了 \(nowFiles.count) 份：" + nowFiles.sorted().prefix(6).joined(separator: "、")) }
-        if !sweep.adopted.isEmpty { out.append("候选里已经采用成技能的 \(sweep.adopted.count) 条让它去掉：" + sweep.adopted.joined(separator: "、")) }
-        if !sweep.stale.isEmpty { out.append("候选里只出现过一次、放了很久的 \(sweep.stale.count) 条，在日报里问了留不留：" + sweep.stale.joined(separator: "、")) }
-        return out
-    }
-
-    /// 日报「这一轮整理」里的一两行：收短了几份（没收下来的点名）、有几条候选等你定
-    static func tidyBrief(_ results: [TidyResult], sweep: CandidateSweep) -> [String] {
-        var out: [String] = []
-        let done = results.filter { $0.state == .done && !$0.target.isNow }.count
-        let left = results.filter { $0.state == .untouched && !$0.target.isNow }
-        var a: [String] = []
-        if done > 0 { a.append("把 \(done) 条写得太长的记忆收短了（进度挪去现状，过时和重复的删了；在「记忆的改动」里能撤销）") }
-        if !left.isEmpty { a.append("还有 \(left.count) 条太长、这次没收下来：" + left.map { "\($0.target.file)（\($0.chars) 字）" }.joined(separator: "、")) }
-        if !a.isEmpty { out.append(a.joined(separator: "；")) }
-        if !sweep.stale.isEmpty {
-            out.append("候选里有 \(sweep.stale.count) 条只出现过一次、放了很久没再遇到：" + sweep.stale.prefix(5).map { "「\($0)」" }.joined(separator: "、")
-                       + (sweep.stale.count > 5 ? " 等" : "") + "。留不留在「记忆」页的候选里定（升进记忆或删掉），这里只问这一次")
-        }
-        return out
-    }
-
     // MARK: 做完了没有（TapKite 数，不听它说「写好了」）
 
     /// 这一轮还缺什么（给模型看的话，一条一句；空 = 齐了）：日报交了没有、pending.md 的每件判断了没有、due.md 的每件核实了没有
     /// （checks 里有一条、或者事项里今天记了核实、或者办完了）、看没看谁找过你、其它项目写了没有。日报读不懂时只说这一条
-    static func gaps(plan: DreamPlan, output: String?, after: [String: Matter], memoryDir: URL = AgentMemory.memoryDir,
+    static func gaps(plan: DreamRoundPlan, output: String?, after: [String: Matter], memoryDir: URL = AgentMemory.memoryDir,
                      budget: DreamBudget = DreamBudget()) -> [String] {
         let out = DreamOutput.parse(output)
         guard out.delivered else { return [out.problems.first ?? "daily.json 还没写"] }
         var gaps: [String] = []
         // 该收短的：没动、也没说为什么留着的，点名
-        let long = tidyOutcome(plan.tidy, kept: out.tidyKept, dir: memoryDir, budget: budget).filter { $0.state == .untouched }
+        let long = DreamMemoryFiles.tidyOutcome(plan.tidy, kept: out.tidyKept, dir: memoryDir, budget: budget).filter { $0.state == .untouched }
         if !long.isEmpty {
             gaps.append("\(tidyFile) 里还有没收短的：" + long.map { "\($0.target.file)（现在 \($0.chars) 字，要 \($0.target.limit) 字以内）" }.joined(separator: "、")
                         + "（照第 1 步「收拾」重写；确实都是稳定的引用、压不下来，在 daily.json 的 tidy 里写 kept 和原因）")
@@ -1396,7 +1110,7 @@ final class MemoryDream: ObservableObject {
     }
 
     /// due.md 里这一轮没核实到的：checks 里没有它、事项里今天没记核实、也没办完
-    static func uncheckedDue(plan: DreamPlan, checks: [String], after: [String: Matter]) -> [Matter] {
+    static func uncheckedDue(plan: DreamRoundPlan, checks: [String], after: [String: Matter]) -> [Matter] {
         let today = DreamDates.day(plan.now)
         let named = Set(checks.map { $0.hasSuffix(".md") ? String($0.dropLast(3)) : $0 })
         return plan.due.filter { m in
@@ -1414,7 +1128,7 @@ final class MemoryDream: ObservableObject {
 
     // MARK: 提示语
 
-    static func prompt(dir: String, plan: DreamPlan, budget: DreamBudget) -> String {
+    static func prompt(dir: String, plan: DreamRoundPlan, budget: DreamBudget) -> String {
         let now = plan.now
         let today = DreamDates.day(now)
         let n = plan.fresh.count
@@ -1448,7 +1162,7 @@ final class MemoryDream: ObservableObject {
         let tidyLine = tidying ? "\n- \(tidyFile)：该收拾的（TapKite 按字数挑的）：写长了的记忆和现状 \(plan.tidy.count) 份" + (plan.sweep.adopted.isEmpty ? "" : "、该去掉的候选 \(plan.sweep.adopted.count) 行") + "；没有新对话也要做。" : ""
         let tidyStep = plan.tidy.isEmpty ? "" : """
 
-        - 收拾（\(tidyFile) 里的每一份）：整份重写。只留几周都不会变的（路径、仓库、文档和群的链接、谁负责、定下的规矩和原因、用户确认过的口径）；当前进度（版本、包号、合并请求、日期）挪进 ~/tapkite/memory/now/<同名>.md 对应段落。删去过期进度。同一件事只留最新那句。同一个链接只留一处；删去弃用方案和历史参考。「上次确认」放在最后。收到 \(tidyFile) 写的字数以内，同步缩短索引，无需证据。daily.json 的 memory 里照样一条，change 写「\(tidyVerb)」，what 写挪走了什么、删了什么（字数不用写，TapKite 数了会补上；这一份还改了别的，也写在这同一条里）。流水账里夹着以后还用得上的做法（构建要带的参数、容易认错的地址、踩过的坑）：把那半句拆出来留下——删掉的每一句，要么已经过去，要么被后来的取代，要么写明了去哪能查到。有一份确实都是稳定的引用、压不下来：不要硬删，在 daily.json 的 tidy 里写为什么留着。TapKite 会数字数，没动的会让你接着做。
+        - 收拾（\(tidyFile) 里的每一份）：整份重写。只留几周都不会变的（路径、仓库、文档和群的链接、谁负责、定下的规矩和原因、用户确认过的口径）；当前进度（版本、包号、合并请求、日期）挪进 ~/tapkite/memory/now/<同名>.md 对应段落。删去过期进度。同一件事只留最新那句。同一个链接只留一处；删去弃用方案和历史参考。「上次确认」放在最后。收到 \(tidyFile) 写的字数以内，同步缩短索引，无需证据。daily.json 的 memory 里照样一条，change 写「\(DreamTidyRules.tidyVerb)」，what 写挪走了什么、删了什么（字数不用写，TapKite 数了会补上；这一份还改了别的，也写在这同一条里）。流水账里夹着以后还用得上的做法（构建要带的参数、容易认错的地址、踩过的坑）：把那半句拆出来留下——删掉的每一句，要么已经过去，要么被后来的取代，要么写明了去哪能查到。有一份确实都是稳定的引用、压不下来：不要硬删，在 daily.json 的 tidy 里写为什么留着。TapKite 会数字数，没动的会让你接着做。
         """
         let adoptedStep = plan.sweep.adopted.isEmpty ? "" : "\n- \(tidyFile) 末尾列的候选已经采用成技能：从 LEARNING.md 里去掉那几行（这几行不用在 daily.json 的 memory 里交代）。"
         let tidyField = plan.tidy.isEmpty ? "" : "\n  \"tidy\": [{\"file\": \"\(tidyFile) 里没收短的那一份\", \"kept\": \"为什么留着\"}],"
@@ -1764,7 +1478,7 @@ final class MemoryDream: ObservableObject {
     // MARK: 收尾怎么算（纯函数，测试直接调）
 
     struct DreamConcludeInput {
-        var plan: DreamPlan
+        var plan: DreamRoundPlan
         var name: String
         var output: String?
         var before: [String: Matter]
@@ -1809,7 +1523,7 @@ final class MemoryDream: ObservableObject {
     /// 被停掉、出错、卡片没点只是线索，要不要接着办是判断（打个招呼就停了的对话，哪来的「另一份对话」可引）。
     /// 以前事实成立的一律要依据：模型判对了也被推翻，列上日报的全是用户随手点「不用了」的。
     /// 只有交给助手办、回报没办成的那种还要依据（用户多半以为办了，漏报的代价大）；「同一件」要指得上点过「不用了」的那件
-    static func accept(_ it: DreamOutput.Item, item: DreamCarryItem, dismissed: [DismissedRef], exists: (UUID) -> Bool) -> Bool {
+    static func accept(_ it: DreamOutput.Item, item: DreamCarryItem, dismissed: [DreamDismissedRef], exists: (UUID) -> Bool) -> Bool {
         let ev = (it.evidence ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let referenced = it.evidenceConversation.map(exists) == true || !(it.evidenceWhere ?? "").trimmingCharacters(in: .whitespaces).isEmpty
         switch it.verdict {
@@ -2063,10 +1777,10 @@ final class MemoryDream: ObservableObject {
         }
         let inboxScanned = plan.inboxSince != nil && out.inbox?.scanned == true
         // 记忆的改动：git 差异里每一处（每个记忆文件、每条候选）都有一条，讲清改了什么、为什么、来自哪次对话；模型漏的 TapKite 补，多报的丢掉
-        let tidied = input.withoutAgent ? [] : Self.tidyOutcome(plan.tidy, kept: out.tidyKept, budget: input.budget)
+        let tidied = input.withoutAgent ? [] : DreamMemoryFiles.tidyOutcome(plan.tidy, kept: out.tidyKept, budget: input.budget)
         let memory = Self.memoryLines(out.memory, convs: out.memoryConvs, files: input.memoryFiles, fresh: plan.fresh, record: input.record,
                                       exists: input.exists, tidied: tidied, adopted: plan.sweep.adopted, notes: &details)
-        details += Self.tidyNotes(tidied, sweep: plan.sweep, nowFiles: input.memoryFiles.filter { $0.path.hasPrefix(Self.nowPrefix) }.map(\.path))
+        details += DreamTidyRules.tidyNotes(tidied, sweep: plan.sweep, nowFiles: input.memoryFiles.filter { $0.path.hasPrefix(DreamTidyRules.nowPrefix) }.map(\.path))
         // 技能草稿：这一轮写了 / 改了的，每份一张；模型没写说明的用 SKILL.md 里的 description
         var skills: [DreamSkill] = []
         for name in input.drafts.keys.sorted() {
@@ -2078,7 +1792,7 @@ final class MemoryDream: ObservableObject {
             }
         }
         // 自动任务的建议：模型写的过一道（没写全的、提过的、已经有的不要），不开会话的那种轮次没有
-        let ideas = input.withoutAgent ? [] : Self.taskIdeas(out.taskIdeas, past: plan.pastIdeas, existing: plan.tasks, budget: input.budget, notes: &details)
+        let ideas = input.withoutAgent ? [] : DreamTidyRules.taskIdeas(out.taskIdeas, past: plan.pastIdeas, existing: plan.tasks, budget: input.budget, notes: &details)
         // 统计和运行说明
         var stats = input.stats
         stats.mattersCreated = delta.created.count
@@ -2176,7 +1890,7 @@ final class MemoryDream: ObservableObject {
             }
             brief.append(c.isEmpty ? "没有对外做任何动作" : c.joined(separator: "；"))
             if stats.unevidenced > 0 { brief.append("有 \(stats.unevidenced) 条记忆还说不出是从哪次对话来的，在「记忆」右上角点「缺少证据」能看到") }
-            brief += Self.tidyBrief(tidied, sweep: plan.sweep)
+            brief += DreamTidyRules.tidyBrief(tidied, sweep: plan.sweep)
         }
         // 其它项目：看了几个项目的几份会话；有活动、没算进来的新项目点名
         brief += Self.projectBrief(plan.external)
@@ -2507,7 +2221,7 @@ final class MemoryDream: ObservableObject {
     static func memoryChanges(nameStatus: String) -> (memories: Int, files: Int) {
         let rows = memoryFiles(nameStatus: nameStatus)
         let memories = rows.filter { r in
-            !(r.path.hasPrefix("cases/") || r.path.hasPrefix(nowPrefix) || r.path == "MEMORY.md" || r.path == "LEARNING.md") && r.path.hasSuffix(".md")
+            !(r.path.hasPrefix("cases/") || r.path.hasPrefix(DreamTidyRules.nowPrefix) || r.path == "MEMORY.md" || r.path == "LEARNING.md") && r.path.hasSuffix(".md")
                 && !(r.path as NSString).lastPathComponent.hasPrefix(".")
         }.count
         return (memories, rows.count)
@@ -2558,13 +2272,13 @@ final class MemoryDream: ObservableObject {
     /// 差异里没有的（多报的）丢掉。补了什么、丢了什么记进 notes
     static func memoryLines(_ given: [DreamMemoryLine], convs: [[String]], files: [(status: String, path: String)], fresh: [ConversationRecord],
                             record: (UUID) -> ConversationRecord?, exists: (UUID) -> Bool, dir: URL = AgentMemory.memoryDir,
-                            tidied: [TidyResult] = [], adopted: [String] = [], notes: inout [String]) -> [DreamMemoryLine] {
+                            tidied: [DreamTidyResult] = [], adopted: [String] = [], notes: inout [String]) -> [DreamMemoryLine] {
         func stem(_ f: String) -> String { ((f as NSString).lastPathComponent as NSString).deletingPathExtension }
         // 这一轮收短了的（不是现状）：文件 → 从多少字到多少字
         let shortened = Dictionary(tidied.filter { $0.state == .done && !$0.target.isNow }.map { ($0.target.file, $0) }, uniquingKeysWith: { a, _ in a })
         // 现状（now/）不是记忆：不在「记忆的改动」里一条条讲
         let memFiles = files.filter { f in
-            f.path.hasSuffix(".md") && !f.path.hasPrefix("cases/") && !f.path.hasPrefix(nowPrefix) && f.path != "MEMORY.md" && f.path != "LEARNING.md"
+            f.path.hasSuffix(".md") && !f.path.hasPrefix("cases/") && !f.path.hasPrefix(DreamTidyRules.nowPrefix) && f.path != "MEMORY.md" && f.path != "LEARNING.md"
                 && !(f.path as NSString).lastPathComponent.hasPrefix(".") && !f.path.hasPrefix(learningPrefix)
         }
         let cands = files.filter { $0.path.hasPrefix(learningPrefix) }.map { (status: $0.status, name: String($0.path.dropFirst(learningPrefix.count))) }
@@ -2641,7 +2355,7 @@ final class MemoryDream: ObservableObject {
             let said = g?.line.change.trimmingCharacters(in: .whitespaces) ?? ""
             var l = DreamMemoryLine(file: f.path, change: said.isEmpty || said == "改了" || promoted.contains(name) ? verb : said, what: g?.line.what ?? "", why: "")
             if let t = shortened[f.path], !f.status.hasPrefix("A"), !f.status.hasPrefix("D") {
-                l.change = tidyVerb
+                l.change = DreamTidyRules.tidyVerb
                 let size = "从 \(t.target.chars) 字收到 \(t.chars) 字"
                 // 字数 TapKite 数过了写在后面：模型自己估的那半句（「7728 字收到约 2500 字：」）去掉，不然一句里两个对不上的数
                 l.what = l.what.replacing(#/^\s*(?:从\s*)?(?:约\s*)?\d+\s*字(?:收|缩|减|压)短?到了?\s*(?:约|大约|大概)?\s*\d+\s*字(?:以内|左右)?\s*[：:，,；;。]?\s*/#, with: "")

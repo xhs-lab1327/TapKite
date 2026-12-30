@@ -39,4 +39,38 @@ extension MemoryDream {
     static var stateEncoder: JSONEncoder { DreamStateStore.stateEncoder }
     static func readState() -> State { DreamStateStore.readState() }
     static func writeState(_ s: State) { DreamStateStore.writeState(s) }
+
+    typealias DismissedRef = DreamDismissedRef
+    typealias DreamPlan = DreamRoundPlan
+    typealias TidyTarget = DreamTidyTarget
+    typealias TidyResult = DreamTidyResult
+    typealias CandidateSweep = DreamCandidateSweep
+    static func plan(all: [ConversationRecord], state st: State, matters: [Matter], now: Date, budget: DreamBudget,
+                     reports: ReportStore?, external: AgentActivity? = nil, inbox: Bool = true) -> DreamPlan {
+        DreamPlanRules.plan(all: all, state: st, matters: matters, now: now, budget: budget,
+                            hadDaily: { !(reports?.metas(.daily, from: $0, to: $1).isEmpty ?? true) }, external: external, inbox: inbox, skip: skipApps)
+    }
+    static func pickAgent(preferred: RewriteAgent, failed: [String], candidates: [RewriteAgent] = [.claude, .codex],
+                          usable: (RewriteAgent) -> Bool) -> RewriteAgent {
+        DreamRunRules.pickAgent(preferred: preferred, failed: failed, candidates: candidates, usable: usable)
+    }
+    static func switchRemark(used: RewriteAgent, preferred: RewriteAgent?) -> String? { DreamRunRules.switchRemark(used: used, preferred: preferred) }
+    static func failed(_ old: DreamAttempts?, why: String, preflight: Bool, now: Date, calendar: Calendar = .current, agent: String? = nil) -> DreamAttempts {
+        DreamRunRules.failed(old, why: why, preflight: preflight, now: now, calendar: calendar, agent: agent)
+    }
+    static func ideaKey(_ raw: String, index: Int) -> String { DreamTidyRules.ideaKey(raw, index: index) }
+    static func taskIdeas(_ raw: [DreamTaskIdea], past: [TaskIdeaMark], existing: [String], budget: DreamBudget, notes: inout [String]) -> [DreamTaskIdea] {
+        DreamTidyRules.taskIdeas(raw, past: past, existing: existing, budget: budget, notes: &notes)
+    }
+    static func tidyTargets(dir: URL = AgentMemory.memoryDir, budget: DreamBudget) -> [TidyTarget] { DreamMemoryFiles.tidyTargets(dir: dir, budget: budget) }
+    static func candidateSweep(dir: URL = AgentMemory.memoryDir, asked: [String], now: Date, budget: DreamBudget) -> CandidateSweep {
+        DreamMemoryFiles.candidateSweep(dir: dir, asked: asked, now: now, budget: budget)
+    }
+    static func tidyOutcome(_ targets: [TidyTarget], kept: [String: String], dir: URL = AgentMemory.memoryDir, budget: DreamBudget) -> [TidyResult] {
+        DreamMemoryFiles.tidyOutcome(targets, kept: kept, dir: dir, budget: budget)
+    }
+    static func tidyNotes(_ results: [TidyResult], sweep: CandidateSweep, nowFiles: [String]) -> [String] {
+        DreamTidyRules.tidyNotes(results, sweep: sweep, nowFiles: nowFiles)
+    }
+    static func tidyBrief(_ results: [TidyResult], sweep: CandidateSweep) -> [String] { DreamTidyRules.tidyBrief(results, sweep: sweep) }
 }
