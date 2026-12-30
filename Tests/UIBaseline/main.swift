@@ -11,7 +11,7 @@
 //
 // 固定下来的：时间（Date() 换成 2026-12-08 10:00）、时区、语言、24 小时制、浅色、减弱动态效果、滚动条样式、屏幕大小和倍率、
 // 装了哪些应用、权限状态、主目录（空的临时目录）。系统版本固定不了：基准记着在哪个系统上录的（Baseline/系统.txt），
-// 换了系统，文字、角色、层级、能不能点照样要一样，位置（原处或跟着上一行）和大小容许差几个点（looseTolerance），图标的名字不比。
+// 换了系统，文字、角色、层级、能不能点照样要一样，只容许 sameBox、sameItem 里写明的那几种不同。
 //
 // 环境变量：TAPKITE_UI_UPDATE=1 更新基准；TAPKITE_UI_OUT=目录 只导出到那里、不比；TAPKITE_UI_ONLY=名字 只搭名字里带它的界面；
 // TAPKITE_UI_LOOSE=1 在录基准的系统上也按换了系统那样比。
@@ -154,6 +154,8 @@ func plain(_ v: Any??) -> String {
     return ""
 }
 
+let headingDescription = plain(NSAccessibility.Role(rawValue: "AXHeading").description(with: nil))
+
 struct Dumper {
     let window: NSWindow
     /// 从这块开始算 0,0
@@ -268,12 +270,19 @@ struct Dumper {
             guard let o = e as? NSObject, o.responds(to: Selector(selector)) else { return "" }
             return plain(o.perform(Selector(selector))?.takeUnretainedValue())
         }
-        let label = ["accessibilityLabel", "accessibilityTitle", "accessibilityPlaceholderValue"].lazy.map(read).first { !$0.isEmpty }.map { symbolLabels[$0] ?? $0 } ?? ""
+        // 菜单按钮：代码里起的名字，macOS 26 放在 label；27 挪到了 title，label 里换成了图标自带的说明。title 有字就用它
+        let names = raw == "AXMenuButton" ? ["accessibilityTitle", "accessibilityLabel"] : ["accessibilityLabel", "accessibilityTitle", "accessibilityPlaceholderValue"]
+        let label = names.lazy.map(read).first { !$0.isEmpty }.map { symbolLabels[$0] ?? $0 } ?? ""
         var value = read("accessibilityValue")
         if let t = e as? NSTextView { value = plain(t.string) }
-        let written = add(depth, roleNames[raw] ?? raw, label, value, place(frame), enabled: e is NSTextView || a.isAccessibilityEnabled?() ?? false,
+        // 能选中的标题（.textSelection + .isHeader）：26 上角色是标题；27 上角色成了文字，只有角色说明还写着标题
+        let role = raw == "AXStaticText" && read("accessibilityRoleDescription") == headingDescription ? "标题" : roleNames[raw] ?? raw
+        let written = add(depth, role, label, value, place(frame), enabled: e is NSTextView || a.isAccessibilityEnabled?() ?? false,
                           selected: a.isAccessibilitySelected?() ?? false)
+        let own = items.count
         for c in (a.accessibilityChildren?() ?? nil) ?? [] { node(c, depth + (written ? 1 : 0)) }
+        // 能选中的文字，27 上外面多包一层，同一句话、同一个位置出现两遍；26 上只有一遍。写一遍
+        if written, items.count == own + 1, items[own].role == "文字", items[own].text == items[own - 1].text, items[own].frame == items[own - 1].frame { items.removeLast() }
     }
 }
 /// 导出一块界面：排到不再变了为止（连着 6 次、至少 0.12 秒一样）
@@ -312,8 +321,27 @@ let system = "macOS \(os.majorVersion).\(os.minorVersion)，SDK \(programSDK() >
 let systemFile = baselineDir.appendingPathComponent("系统.txt")
 let recordedOn = (try? String(contentsOf: systemFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 let loose = environment["TAPKITE_UI_LOOSE"] == "1" || recordedOn != system
-/// 换了系统时，自己的大小、和上一行的距离容许差几个点
-let looseTolerance: CGFloat = 8
+/// 换了系统时只容许这几种不同，都是在 macOS 26.5 上实测到的，别的一样严格：
+/// 1. 引号这些标点的字距变了，带标点的文字和标题宽度差到 4 点，居中的跟着横着差到 2 点。竖的位置、高度、控件的大小没有差别，只留 1 点取整的余量
+/// 2. 同一个图标，27 的图标库改了名字（mic → microphone）
+/// 3. SwiftUI 里没起名字的图标，27 念它的中文说明，26 念图标的名字：两边没法对应，只比有没有、在哪
+func sameBox(_ a: CGRect, _ b: CGRect, _ shift: CGPoint, _ role: String) -> Bool {
+    guard loose else { return a == b }
+    /// 在原处附近，或者跟着上一行一起挪的，都算没动
+    func near(_ d: CGFloat, _ shift: CGFloat, _ most: CGFloat) -> Bool { min(abs(d), abs(d - shift)) <= most }
+    return near(b.minX - a.minX, shift.x, 2) && near(b.minY - a.minY, shift.y, 1) && abs(a.height - b.height) <= 1
+        && abs(a.width - b.width) <= (role == "文字" || role == "标题" ? 4 : 1)
+}
+func sameItem(_ a: Item, _ b: Item) -> Bool {
+    if a.key == b.key { return true }
+    guard loose, a.role == "图", b.role == "图", a.depth == b.depth else { return false }
+    func isName(_ s: String) -> Bool { s.contains("「") && s.allSatisfy { $0.isASCII || "「」".contains($0) } }
+    func renamed(_ s: String) -> String {
+        [("microphone", "mic"), ("document", "doc"), ("text.doc", "doc.text"), ("pointer.arrow", "cursorarrow")].reduce(s) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+    }
+    if isName(a.text), isName(b.text) { return renamed(a.text) == renamed(b.text) }
+    return isName(b.text) && a.text.hasSuffix("」")      // 基准（27 上录的）是中文说明，这台念的是图标名字
+}
 var written: Set<String> = []
 
 /// 一块界面和它的基准：name 是文件名，title 是给人看的名字
@@ -347,12 +375,7 @@ func differences(_ lines: [String], _ now: [Item]) -> [String] {
     func at(_ i: Int) -> String { "第 \(i + 2) 行" }     // 文件第 1 行是标题
     func box(_ f: CGRect) -> String { "\(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))×\(Int(f.height))" }
     var gone: Set<Int> = [], new: Set<Int> = []
-    // 图标的名字和说明跟着系统的图标库走，换了系统不比（有没有、在哪、多大照样比）
-    func key(_ i: Item) -> String {
-        guard loose, i.role == "图" else { return i.key }
-        var j = i; j.text = i.text.contains("选中") ? "＝选中" : ""; return j.key
-    }
-    for c in now.map(key).difference(from: old.map(key)) {
+    for c in now.difference(from: old, by: sameItem) {
         switch c {
         case .remove(let i, _, _): gone.insert(i)
         case .insert(let i, _, _): new.insert(i)
@@ -375,8 +398,6 @@ func differences(_ lines: [String], _ now: [Item]) -> [String] {
         }
         moved = []
     }
-    /// 换了系统时：在原处附近，或者跟着上一行一起挪的，都算没动
-    func near(_ d: CGFloat, _ shift: CGFloat) -> Bool { min(abs(d), abs(d - shift)) <= looseTolerance }
     var i = 0, j = 0
     while i < old.count || j < now.count {
         if gone.contains(i) || new.contains(j) {
@@ -397,10 +418,7 @@ func differences(_ lines: [String], _ now: [Item]) -> [String] {
         }
         let a = old[i].frame, b = now[j].frame
         let d = CGPoint(x: b.minX - a.minX, y: b.minY - a.minY)
-        let same = loose
-            ? near(d.x, shift.x) && near(d.y, shift.y) && abs(a.width - b.width) <= looseTolerance && abs(a.height - b.height) <= looseTolerance
-            : a == b
-        if !same { moved.append((i, a, b)) }
+        if !sameBox(a, b, shift, old[i].role) { moved.append((i, a, b)) }
         shift = d
         i += 1; j += 1
     }
@@ -725,7 +743,7 @@ if only.isEmpty {
 }
 if NSApp.windows.contains(where: \.isVisible) { failed += 1; print("✗ 有窗口真的显示出来了") }
 if updating, failed == 0 { try? (system + "\n").write(to: systemFile, atomically: true, encoding: .utf8) }
-else if !updating, outDir == nil, loose { print("  基准是在「\(recordedOn)」上录的，这台是「\(system)」：文字、角色、层级、能不能点照样要一样，位置和大小差 \(Int(looseTolerance)) 点以内、图标名字不同不算") }
+else if !updating, outDir == nil, loose { print("  基准是在「\(recordedOn)」上录的，这台是「\(system)」：文字、角色、层级、能不能点照样要一样，只容许文字宽度差 4 点、横着差 2 点，和图标库自己改的名字") }
 if failed > 0, !updating {
     print("""
     ✗ 没过：\(failed) 处（过了 \(passed) 个界面）
