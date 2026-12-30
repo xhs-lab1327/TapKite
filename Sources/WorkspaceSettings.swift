@@ -49,7 +49,7 @@ private struct SettingsLayout<Content: View>: View {
                     .clipped()
                     if let preview {
                         ScrollView {
-                            GestureDemoCard(m: m, scene: preview, device: $m.device,
+                            GestureDemoCard(m: m, shown: m.shown, scene: preview, device: $m.device,
                                             typingSettings: page == .typing,
                                             chooseAI: page == .ai ? { m.guideScene = $0 } : nil)
                         }

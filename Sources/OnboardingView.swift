@@ -87,7 +87,8 @@ struct OnboardingHeading: View {
 
 /// 顶栏保留系统窗口控件的位置。引导进度归主窗口，练习私有文本仅留在本页。
 struct OnboardingView: View {
-    @ObservedObject var m: SettingsModel
+    @ObservedObject var m: GestureSettings
+    let ai: () -> PracticeService
     @ObservedObject var progress: OnboardingProgress
     @Binding var scene: PracticeScene
     @Binding var device: PracticeDevice
@@ -124,7 +125,7 @@ struct OnboardingView: View {
                         case .permissions:
                             permissions(fit)
                         case .practice:
-                            OnboardingPractice(m:m, progress:progress, scene:$scene, device:$device, fit:fit, connectAI:connectAI, skip:finish)
+                            OnboardingPractice(m:m, ai:ai, progress:progress, scene:$scene, device:$device, fit:fit, connectAI:connectAI, skip:finish)
                         case .finish:
                             completion(fit)
                         }
@@ -348,7 +349,7 @@ struct PracticeWayPicker: View {
 /// 介绍之后先选一种用法：两边同时循环演同一件事（按住输入框让 AI 把话改得更礼貌），一边说、一边打字。
 /// 选哪边，后面的权限和练习就按哪边来；之后随时能在设置里换
 private struct OnboardingWayChoice: View {
-    @ObservedObject var m: SettingsModel
+    @ObservedObject var m: GestureSettings
     let fit: OnboardingLayout
     let device: PracticeDevice
     let back: () -> Void

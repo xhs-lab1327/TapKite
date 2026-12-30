@@ -18,34 +18,33 @@ struct WorkspaceLoginItem {
     static let offline = Self(read: { .notRegistered }, update: { _ in }, openSettings: {})
 }
 
-final class SettingsModel: ObservableObject {
+/// 主窗口的状态：手势开关和权限在 GestureSettings，这里加上页面、AI 服务和其余设置
+final class SettingsModel: GestureSettings {
     /// 开关改了，让手势和菜单栏跟着变；启动时由 AppWiring 接上
     static var applyEnabled: () -> Void = {}
-    /// 离屏渲染不查询外部 AI 服务，不观察用户目录。
-    let preview: Bool
+    override func apply(_ part: Part) {
+        switch part {
+        case .app: SettingsModel.applyEnabled()
+        case .touchLayer: TouchLayer.shared.applySettings()
+        case .pointer: TouchLayer.shared.syncPointerLongPress()
+        }
+    }
     private let serviceProbe: WorkspaceServiceProbe
     var copyRecordText: (String) -> Bool
     init(preview: Bool = false, loginItem: WorkspaceLoginItem? = nil, serviceProbe: WorkspaceServiceProbe? = nil,
          taskConnection: WorkspaceTaskConnection? = nil) {
         self.serviceProbe = serviceProbe ?? (preview ? .preview : .local)
         self.taskConnection = taskConnection ?? (preview ? .preview : .local)
-        self.preview = preview
         copyRecordText = preview ? { _ in false } : { copyToPasteboard($0) }
         let service = loginItem ?? (preview ? .offline : .system)
         self.loginItem = service
         loginState = service.read()
+        super.init(preview: preview)
     }
-    @Published var axTrusted = AX.isTrusted
-    @Published var micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
-    @Published var speechStatus = SFSpeechRecognizer.authorizationStatus()
     @Published var touchStatus = TouchLayer.shared.statusSummary
 
-    @Published var enabled = Settings.shared.enabled { didSet { guard !preview else { return }; Settings.shared.enabled = enabled; SettingsModel.applyEnabled() } }
-    @Published var desktopEnabled = Settings.shared.desktopEnabled { didSet { guard !preview else { return }; Settings.shared.desktopEnabled = desktopEnabled; TouchLayer.shared.applySettings() } }
-    @Published var headerEnabled = Settings.shared.headerEnabled { didSet { guard !preview else { return }; Settings.shared.headerEnabled = headerEnabled; TouchLayer.shared.applySettings() } }
     @Published var gesturesEnabled = Settings.shared.gesturesEnabled { didSet { Settings.shared.gesturesEnabled = gesturesEnabled } }
     @Published var swipeInverted = Settings.shared.swipeInverted { didSet { Settings.shared.swipeInverted = swipeInverted } }
-    @Published var voiceTyping = Settings.shared.voiceTypingEnabled { didSet { guard !preview else { return }; Settings.shared.voiceTypingEnabled = voiceTyping; SettingsModel.applyEnabled() } }
     @Published var voiceTypingBubble = Settings.shared.voiceTypingBubble { didSet { guard !preview else { return }; Settings.shared.voiceTypingBubble = voiceTypingBubble; SettingsModel.applyEnabled() } }
     @Published var provider = Settings.shared.voiceTypingProvider {
         didSet {
@@ -63,14 +62,7 @@ final class SettingsModel: ObservableObject {
     @Published var customTrigger = Settings.shared.customVoiceTrigger { didSet { Settings.shared.customVoiceTrigger = customTrigger } }
     @Published var customSource = Settings.shared.customVoiceInputSource { didSet { Settings.shared.customVoiceInputSource = customSource } }
     @Published var recording = false
-    @Published var aiTwoFinger = Settings.shared.aiGestureTwoFinger { didSet { Settings.shared.aiGestureTwoFinger = aiTwoFinger } }
     @Published var aiTapHold = Settings.shared.aiGestureTapHold { didSet { Settings.shared.aiGestureTapHold = aiTapHold } }
-    @Published var aiInputMode = Settings.shared.aiInputMode { didSet { Settings.shared.aiInputMode = aiInputMode } }
-    /// 交给 AI 时是说还是打字（引导里选、设置里换；手势预览和练习跟着它演）
-    var way: PracticeWay {
-        get { PracticeWay(setting: aiInputMode) }
-        set { if newValue.setting != aiInputMode { aiInputMode = newValue.setting } }
-    }
     /// 用键盘唤起字条：off / lcmd / rcmd / ropt / rshift / rctrl / custom
     @Published var composerHotkey = Settings.shared.composerHotkey { didSet {
         guard composerHotkey != oldValue else { return }
@@ -127,6 +119,12 @@ final class SettingsModel: ObservableObject {
     var preparationFailed: Bool { service.phase == .failed }
     var serviceStarting: Bool { service.phase == .warming || service.phase == .checking }
     var serviceStartFailed: Bool { failedStarts.contains(service.agent) }
+    /// 给练习看的那几样
+    var practiceService: PracticeService {
+        PracticeService(choice: rewriteAgent, ready: agentReady,
+                        hold: .first(preparing: preparingService, starting: serviceStarting, startFailed: serviceStartFailed, failed: preparationFailed),
+                        agent: { self.modelAgent })
+    }
     var canUseCurrentService: Bool { agentReady && !checkingService && modelAgent == service.agent }
     private var checkingService = false
     private var failedStarts = Set<RewriteAgent>()
@@ -394,12 +392,8 @@ final class SettingsModel: ObservableObject {
         recorder.start()
     }
 
-    @Published var voiceTypingLongPress = Settings.shared.voiceTypingLongPress { didSet { Settings.shared.voiceTypingLongPress = voiceTypingLongPress } }
     @Published var hideCursor = Settings.shared.hideCursorOnTouch { didSet { guard !preview else { return }; Settings.shared.hideCursorOnTouch = hideCursor; if !hideCursor { CursorHider.show() } } }
-    @Published var fullscreenGestures = Settings.shared.fullscreenGestures { didSet { guard !preview else { return }; Settings.shared.fullscreenGestures = fullscreenGestures; TouchLayer.shared.applySettings() } }
     @Published var pencilLongPress = Settings.shared.pencilLongPress { didSet { guard !preview else { return }; Settings.shared.pencilLongPress = pencilLongPress; TouchLayer.shared.syncPointerLongPress() } }
-    @Published var trackpadLongPress = Settings.shared.trackpadLongPress { didSet { guard !preview else { return }; Settings.shared.trackpadLongPress = trackpadLongPress; TouchLayer.shared.syncPointerLongPress() } }
-    @Published var mouseLongPress = Settings.shared.mouseLongPress { didSet { guard !preview else { return }; Settings.shared.mouseLongPress = mouseLongPress; TouchLayer.shared.syncPointerLongPress() } }
     @Published var playSounds = Settings.shared.playSounds { didSet { Settings.shared.playSounds = playSounds } }
     @Published var preferOnDevice = Settings.shared.preferOnDevice { didSet { Settings.shared.preferOnDevice = preferOnDevice } }
     /// 选中的麦克风（UID），空 = 跟随系统
@@ -443,7 +437,6 @@ final class SettingsModel: ObservableObject {
             }
         }
     }
-    @Published var longPress = Settings.shared.longPressDuration { didSet { Settings.shared.longPressDuration = longPress } }
     @Published var command = ""
     @Published var keepHistory = Settings.shared.keepHistory { didSet { Settings.shared.keepHistory = keepHistory } }
     let loginItem: WorkspaceLoginItem
@@ -735,17 +728,12 @@ final class SettingsModel: ObservableObject {
 
     /// 每秒一次（设置窗口看得见时）。没变的值不写回去：@Published 哪怕写的是同一个值也会让整个设置页重算、重排一遍，
     /// 以前窗口最小化着也照样每秒重排，空闲时主线程常年占着 30% 左右
-    func refresh() {
+    override func refresh() {
         guard !preview else { return }
         ticks += 1
         if page == .permissions && ticks % 4 == 1 { refreshAIPermissions() }
         if page == .typing { refreshTypingProvider() }
-        let ax = AX.isTrusted
-        if ax != axTrusted { axTrusted = ax }
-        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
-        if mic != micStatus { micStatus = mic }
-        let sp = SFSpeechRecognizer.authorizationStatus()
-        if sp != speechStatus { speechStatus = sp }
+        super.refresh()
         let touch = TouchLayer.shared.statusSummary
         if touch != touchStatus { touchStatus = touch }
         if axTrusted { TouchLayer.shared.upgradePointerMonitorIfPossible() }

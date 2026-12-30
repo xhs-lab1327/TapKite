@@ -111,8 +111,9 @@ TAPKITE_UPDATES=1 ./build.sh fast     # 开发构建里也带上，用来试
 | `Sources/Updater.swift` | 自动更新：开关、什么时候可以重启、重启后不弹窗口。Sparkle 只在正式打包时编进来 |
 | `Sources/MenuChoice.swift` | 菜单栏菜单里带勾的选项行（AI 后端、模型、推理强度、唤起后、各项开关）：点了不收菜单、勾当场挪过去、跟着变的字当场换；自绘成和系统的行一样（macOS 26 起，更早的系统照旧点了收起） |
 | `Sources/WorkspaceOverview.swift`、`WorkspaceLookup.swift`、`WorkspaceRecords.swift` | 概览、最近七天活动及按日跳转、跨页查找、对话与语音详情、来源筛选和删除确认 |
+| `Sources/GestureSettings.swift` | 手势开关和它要的权限（麦克风、语音识别、辅助功能）。`SettingsModel` 继承它，引导、练习和手势示范只认它；开关先存进 `Settings` 再通知别处 |
 | `Sources/WorkspaceSettings.swift`、`WorkspaceService.swift` | 五组设置、右侧手势预览、用户主动准备本机服务及取消、登录与就绪状态 |
-| `Sources/Onboarding*.swift`、`GestureDemo*.swift`、`Practice*.swift` | 新用户引导、可重播的手势示范、练习桌面、录音互斥、取消及独立 AI 请求。交给 AI 有两种用法（`PracticeWay`：说话 / 打字，就是设置里的「唤起后」）：引导在介绍之后先选一种（两边同时演同一件事），选了打字的不强制要麦克风和语音识别，练习只练 AI 的两个场景——按够了出一张练习字条、打完回车（练习窗口里连按两下唤起键也能直接开始），示范动画和设置 / 手势指南里的预览跟着换成打字版；单指长按的窗口指令、语音输入只有说话这一种 |
+| `Sources/Onboarding*.swift`、`GestureDemo*.swift`、`Practice*.swift` | 主窗口经 `OnboardingAPI.swift` 把 AI 服务状态交给练习。新用户引导、可重播的手势示范、练习桌面、录音互斥、取消及独立 AI 请求。交给 AI 有两种用法（`PracticeWay`：说话 / 打字，就是设置里的「唤起后」）：引导在介绍之后先选一种（两边同时演同一件事），选了打字的不强制要麦克风和语音识别，练习只练 AI 的两个场景——按够了出一张练习字条、打完回车（练习窗口里连按两下唤起键也能直接开始），示范动画和设置 / 手势指南里的预览跟着换成打字版；单指长按的窗口指令、语音输入只有说话这一种 |
 | `Sources/History.swift` | 本机语音与对话记录。写入前核对文件身份和内容，显式删除需写盘成功。`History.recordChanged` 携带记录 ID，通知相应视图重绘 |
 | `Sources/TaskStore.swift` | 定时任务 / 条件任务的清单（`~/tapkite/tasks`，独立 git 仓库）：定义进 git，运行状态不进（含没跑成之后排着的重试、「需要处理」的标记）；运行记录、探针检查记录每条任务一份（`<任务>/state/.tapkite/`，有上限，后台追加），跨任务的近 7 天汇总。结果去哪是一个菜单（`TaskThread`）：发回建它的那份对话（`origin`，`TaskDefinition.origin` 记着是哪份对话的记录，`busy` 是它正在跑时插话还是等这一轮做完）/ 任务自己的对话（每次新开、同一天、同一周、一直同一份） |
 | `Sources/TaskScheduler.swift` | 任务调度：算下一次触发时间、到点排队、一次只跑一个、后台整理在跑就等（你自己的对话在跑不等，到点就跑）、睡过头只补一次；没跑成后到点的重试、等着的修任务从运行状态里排（重启接得上） |

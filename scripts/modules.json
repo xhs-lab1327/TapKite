@@ -185,6 +185,7 @@
         "GestureDemoCard.swift",
         "GestureDemoMotion.swift",
         "GestureDemoStage.swift",
+        "OnboardingAPI.swift",
         "OnboardingPractice.swift",
         "OnboardingView.swift",
         "PermissionGuide.swift",
@@ -218,6 +219,7 @@
         "DesignSystem.swift",
         "EventSynth.swift",
         "FloatingTouch.swift",
+        "GestureSettings.swift",
         "Glow.swift",
         "HUD.swift",
         "MainThreadWatch.swift",
@@ -371,9 +373,6 @@
     "Onboarding -> Voice": [
       "SpeechEngine"
     ],
-    "Onboarding -> Workspace": [
-      "SettingsModel"
-    ],
     "Tasks -> Cards": [
       "AICardLinkOutcome",
       "AICardProtocol",
@@ -474,8 +473,7 @@
       "OnboardingView",
       "PracticeDevice",
       "PracticePermissions",
-      "PracticeScene",
-      "PracticeWay"
+      "PracticeScene"
     ],
     "Workspace -> Tasks": [
       "TapKiteTask",
@@ -495,10 +493,7 @@
       "SpeechEngineError"
     ]
   },
-  "legacyCycles": [
-    "Onboarding -> Workspace",
-    "Workspace -> Onboarding"
-  ],
+  "legacyCycles": [],
   "singletons": {
     "ACPRewriter": 24,
     "AICardLinks": 4,
@@ -538,7 +533,7 @@
     "TaskTools": 2,
     "TasksPageNavigator": 2,
     "TouchHub": 4,
-    "TouchLayer": 51,
+    "TouchLayer": 48,
     "TrackpadContacts": 5,
     "UnattendedRun": 6,
     "VoiceRouter": 7,
