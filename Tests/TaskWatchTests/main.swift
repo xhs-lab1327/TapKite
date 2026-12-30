@@ -4,7 +4,7 @@
 // ⚠️ 探针、筛选、无人值守都是假的：不跑脚本、不调模型、不开 Agent 会话、不写对话记录、不碰 ~/tapkite/tasks（清单建在临时目录里）、不弹窗口，
 //   可以随时跑。时间用假时钟，手动 tick。需要本机有 git 的那一段没有 git 就跳过
 //   mkdir -p build && swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift \
-//     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift \
+//     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift \
 //     Sources/History.swift Sources/TaskStore.swift Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift \
 //     Sources/TaskRecovery.swift Sources/TaskWatcher.swift Tests/TaskWatchTests/main.swift -o build/task-watch-tests && ./build/task-watch-tests
 import Foundation

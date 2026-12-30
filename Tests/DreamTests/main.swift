@@ -9,7 +9,7 @@
 // 产物写到独立临时目录；其它项目的进展（模型交回的核对和兜底、提示语里有活动才出现、日报一节和一张卡、周报汇一周、不许自己读会话记录），
 // 再用造的 Claude Code / Codex 会话和 git 仓库跑一遍全流程，产物也写到独立临时目录
 //   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift \
-//     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift \
+//     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift \
 //     Sources/MemoryEvidence.swift Sources/History.swift Sources/Matters.swift Sources/Dream*.swift \
 //     Sources/MemoryDream*.swift Sources/AgentSession*.swift Tests/DreamTests/main.swift -o build/dream-tests && ./build/dream-tests
 // 不开 Agent 会话、不调模型、不读写 ~/tapkite 和真的对话记录：记忆、事项、日报、对话记录都建在临时目录里（AgentMemory.root 换成临时目录，

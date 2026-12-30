@@ -10,7 +10,7 @@ mkdir "$t/home" "$t/tmp"
 cat Sources/ACP*.swift Tests/DreamTests/Protocol/main.swift > "$t/main.swift"
 swiftc -j 4 -swift-version 5 -target arm64-apple-macos14.0 -Onone \
     Sources/Core.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
-    Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Sources/MemoryEvidence.swift \
+    Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift Sources/MemoryEvidence.swift \
     Sources/History.swift Sources/Matters.swift Sources/Dream*.swift Sources/MemoryDream*.swift \
     Sources/AgentSession*.swift "$t/main.swift" -o "$t/checks"
 # isExecutableFile 也会检查 process-exec。只额外允许临时目录里无任何执行内容的空文件通过检查。

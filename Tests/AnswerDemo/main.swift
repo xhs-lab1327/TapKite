@@ -82,8 +82,8 @@
 //
 // mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -framework WebKit -framework MapKit Sources/Core.swift Sources/AnswerPanel.swift \
 //   Sources/AgentRouter.swift Sources/ComposerModel.swift Sources/CarryModel.swift Sources/CarryPreview.swift \
-//   Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvasSandbox.swift \
-//   Sources/AICardViews.swift Sources/AgentCardBlocks.swift Sources/AgentRail.swift Sources/AgentFolderModel.swift Sources/AgentFolder.swift Sources/AgentCardShell.swift Sources/AgentShelf.swift Sources/DesignSystem.swift \
+//   Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvas*.swift \
+//   Sources/AICardView*.swift Sources/AgentCardBlocks.swift Sources/AgentRail.swift Sources/AgentFolderModel.swift Sources/AgentFolder.swift Sources/AgentCardShell.swift Sources/AgentShelf.swift Sources/DesignSystem.swift \
 //   Sources/RecordConversations.swift Sources/RecordDriveRules.swift Sources/RecordDriver.swift \
 //   Tests/AnswerDemo/main.swift -o build/answer-demo && ./build/answer-demo
 import Cocoa
@@ -4362,7 +4362,7 @@ then(0.4) {
     check(demoDismissed.count == n, "了结过的再点也不再办")
     check(press("关闭", in: s9.window), "关闭")
 }
-// 同一份三轮、带更正卡的记录（CardProtocolTests 里那份）：照 Coordinator.continueConversation 的做法让真的外壳重放，
+// 同一份三轮、带更正卡的记录（CardProtocolTests 里那份）：照 AgentConversations.continueConversation 的做法让真的外壳重放，
 // 卡片栏的先后（最上面的、一摞、结果卡）和只凭记录取的（AICardReplay.replay，设置页 / 日报用）一致
 let replayTheme = #"{"id":"theme","type":"choice","title":"博客主题选哪个","options":[{"title":"浅色"},{"title":"深色"}]"#
 let replayTurns: [AICardReplay.Turn] = [
@@ -4404,7 +4404,7 @@ let replayStates: [String: AICardStateRecord] = {
 }()
 func openReplay9() {
     agent9 = panel.openAgentCard(question: replayTurns[0].text, near: CGPoint(x: vis.minX + 260, y: vis.minY + 140), agentName: "Codex")
-    // 和 Coordinator.continueConversation 同一个入口
+    // 和 AgentConversations.continueConversation 同一个入口
     agent9.replay(replayTurns.map { AgentReplayTurn(user: $0.user, text: $0.text) }, states: replayStates)
 }
 // 卡片夹：清单里还算数的那几张和只凭记录取的是同样几张（先后各按各的：清单按到的先后，只凭记录取的按旧排法一摞的先后）
@@ -4501,7 +4501,7 @@ then(0.6) {
     check(s9.current.carried.count == 12 && s9.railModel().leftBehind == nil && s9.rail.leftBehind.superview == nil, "拿回来了：12 张都在这一轮，那一行收掉了")
     let recs = s9.cardStateRecords()
     check(recs["0/r9"]?.back == [1] && recs["1/r9"]?.back == [1] && recs["1/r1"]?.back == nil, "记进状态：拿回到第 1 轮（带过来的那几张不记）")
-    // 按记录重新打开（和 Coordinator.continueConversation 同一个入口）
+    // 按记录重新打开（和 AgentConversations.continueConversation 同一个入口）
     check(press("关闭", in: s9.window), "关闭")
     agent9 = oldRail { panel.openAgentCard(question: "日报", near: CGPoint(x: vis.minX + 260, y: vis.minY + 140), agentName: "Codex") }
     agent9.replay(many9, states: recs)

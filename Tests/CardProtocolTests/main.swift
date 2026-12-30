@@ -1,7 +1,8 @@
 // CardProtocolTests — AI 卡片协议的纯逻辑测试：解析 tapkite 块（含视图卡、关系图）、关系图排版（纯函数，假量字）、流式提取、隐藏消息（含【画布自检】）、账本、给 Agent 的说明、
 // 清单里那一句（gist）、卡片夹三栏怎么分（AgentFolderSort）
-//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AIViewFlow.swift Sources/AICardProtocol.swift Sources/AgentFolderModel.swift Tests/CardProtocolTests/main.swift -o build/card-protocol-tests && ./build/card-protocol-tests
+//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AIViewFlow.swift Sources/AICardProtocol*.swift Sources/AICanvasReport.swift Sources/AICanvasInbox.swift Sources/AICanvasLook.swift Sources/AICardViewRules.swift Sources/AgentFolderModel.swift Tests/CardProtocolTests/main.swift -o build/card-protocol-tests && ./build/card-protocol-tests
 // 卡片样例照审阅页 v3.5 的 EVT_SHARE / objReply / LIST_CARD / BUDGET_METRIC / DRAFT_REPLY / MEET_CHOICE / CONFIRM_MIA / DIFF_CARD
+import CoreGraphics
 import Foundation
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -1885,6 +1886,280 @@ section("TapKite 卡片和半截流式围栏") {
         eq(AICardProtocol.split("```\(tag)ger\n{}\n```").ops.count, 0, "不误认相似标签")
     }
     check(!AICardLinks.isLink("tapkites://conversation/\(id)"), "外部协议不会被内部接管")
+}
+
+section("解析：没写年的日期按给的「现在」算") {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = .current
+    func event(_ year: Int, _ date: String) -> AICardEvent? {
+        let now = cal.date(from: DateComponents(year: year, month: 6, day: 15, hour: 12))!
+        guard case .put(let c)? = AICardProtocol.parseBlock(#"{"id":"e","type":"event","title":"会","date":"\#(date)"}"#, now: now).first else { return nil }
+        return c.event
+    }
+    eq(event(2026, "11-26")?.weekday, "周四", "2026 年的 11-26")
+    eq(event(2027, "11-26")?.weekday, "周五", "2027 年的 11-26：同一句话，年不同星期不同")
+    eq(event(2027, "2026-11-26")?.weekday, "周四", "写了年的照写的算")
+    eq(event(2027, "2月29日"), AICardEvent(title: "会", month: "2月", day: "29", weekday: "周一"), "2 月 29 日没有这一天时照日历往后推")
+    eq(event(2026, "13-40"), nil, "不像日期：没有日期卡的内容")
+}
+
+section("校验：是哪种卡、少了的补上") {
+    func json(_ s: String) -> CardJSON { CardJSONParser.parseAll(s).values.first ?? .null }
+    func kind(_ s: String) -> String {
+        do { return try AICardCheck.type(of: json(s)).rawValue } catch let e as AICardCheck.Bad { return "✗ " + e.reason } catch { return "?" }
+    }
+    eq(kind(#"{"type":"event"}"#), "event", "写了认识的")
+    eq(kind(#"{"type":"TODO"}"#), "list", "别名、大小写")
+    eq(kind(#"{"type":"table","rows":[{"title":"a"}]}"#), "object", "不认识的 type：看内容猜")
+    eq(kind(#"{"type":"poster","html":"<b>a</b>"}"#), "view", "不认识的 type 但带着画布")
+    eq(kind(#"{"options":["a"]}"#), "choice", "没写 type：看内容猜")
+    eq(kind(#"{"type":"poster"}"#), "✗ 不认识的卡片类型「poster」", "猜不出：说哪里不对")
+    eq(kind(#"{"title":"a"}"#), "✗ 卡片缺少 type", "什么都没有")
+    var c = AICard(id: "c", type: .confirm, title: "发邮件")
+    c.actions = [AICardAction(title: "不用了", kind: .deny)]
+    let done = AICardCheck.finished(c)
+    eq(done.actions.map(\.title), ["确认", "不用了"], "确认卡没有能同意的按钮：补一个放最前面")
+    eq(done.actions[0].say, "用户确认了「发邮件」：照卡片上写的做", "补的按钮交回去的话")
+    c.actions = [AICardAction(title: "好", kind: .allow)]
+    eq(AICardCheck.finished(c), c, "有「同意」的不补")
+    var d = AICard(id: "d", type: .draft, title: "回复")
+    d.tones = [AICardTone(name: "正式", text: "您好"), AICardTone(name: "轻松", text: "嗨")]
+    d.defaultTone = 5
+    eq(AICardCheck.finished(d).defaultTone, 0, "默认语气超出范围：第一种")
+    d.defaultTone = 1
+    eq(AICardCheck.finished(d), d, "在范围里的不动")
+}
+
+section("合并更新：put / drop / status / resolve / close 各自落到卡片上") {
+    let now = Date(timeIntervalSince1970: 1_790_000_000)
+    func round(_ ops: [AICardOp]) -> AICardReplay.Round {
+        let r = AICardReplay.Round()
+        AICardMerge.apply(ops, rounds: [r], now: now) { _, _, _ in nil }
+        return r
+    }
+    var a = AICard(id: "a", type: .confirm, title: "发出去？")
+    a.actions = [AICardAction(title: "再想想", kind: .local), AICardAction(title: "发", kind: .agent, style: .primary)]
+    var a2 = a; a2.body = "改了一句"
+    var pick = AICard(id: "p", type: .choice, title: "哪天")
+    pick.options = [AICardOption(title: "周三"), AICardOption(title: "周四", actions: [AICardAction(title: "就这天", kind: .agent)])]
+    let info = AICard(id: "i", type: .object, title: "结果")
+
+    let r1 = round([.put(a), .put(a2)])
+    eq(r1.order, ["a"], "没拍过板：原地换")
+    check(r1.cards["a"] == a2 && r1.states["a"]?.version == 2 && r1.states["a"]?.history.map(\.card) == [a] && r1.states["a"]?.puts == 2, "记版本、留旧的、数 put")
+    eq(r1.states["a"]?.updatedAt, now, "时间是给的那个")
+
+    let r2 = round([.put(a), .status(id: "a", ok: true, line: " 发了 "), .put(a2)])
+    eq(r2.states["a"]?.statusLine, "发了", "status：结果写上")
+    eq(r2.order, ["a"], "回报不带按钮、没有在办的：不算拍过板，照样原地换")
+    let r3 = round([.put(a), .status(id: "a#a1", ok: true, line: nil), .put(a2)])
+    check(r3.states["a"]?.done == ["a1"] && r3.states["a"]?.stale == true, "status 带按钮：按过了；又来新版 → 旧的过时")
+    check(r3.order == ["a", "a-fix"] && r3.alias["a"] == "a-fix" && r3.cards["a-fix"]?.replaces == "a", "追加更正卡，之后的旧 id 都算它")
+    let r4 = round([.put(a), .status(id: "a#a1", ok: false, line: nil)])
+    check(r4.states["a"]?.failed == "没成功" && r4.states["a"]?.failedKey == "a1", "没办成：记是哪个按钮、写没成功")
+
+    eq(round([.put(info), .drop(id: "i", why: nil)]).states["i"]?.dropped, "不再需要", "drop：没写原因的补一句")
+    let r5 = round([.put(a), .status(id: "a#a1", ok: true, line: nil), .drop(id: "a", why: "取消了")])
+    check(r5.states["a"]?.dropped == nil && r5.states["a"]?.stale == true && r5.states["a"]?.staleNote == "取消了", "拍过板的撤回：只标过时")
+
+    let r6 = round([.put(pick), .resolve(id: "p", pick: "2", line: nil)])
+    check(r6.states["p"]?.picked?.option == 1 && r6.states["p"]?.done == ["o1:0"] && r6.states["p"]?.usedLine == "对话里定了" && r6.states["p"]?.usedAt == now, "resolve：按序号选、收进用过的")
+    eq(round([.put(pick), .resolve(id: "p", pick: "周三", line: "定周三")]).states["p"]?.picked?.option, 0, "resolve：按标题选")
+    eq(round([.put(a), .resolve(id: "a", pick: nil, line: nil)]).states["a"]?.done, ["a1"], "resolve：别的卡记主按钮按过")
+
+    let r7 = round([.put(info), .close(id: "i", line: " "), .close(id: "i", line: "上线了")])
+    check(r7.states["i"]?.ended == true && r7.states["i"]?.usedLine == nil, "close：结束了；已经结束的不再改")
+    let r8 = round([.plan([(id: "x", title: "看天气")]), .progress(id: "a", line: "在做"), .invalid(raw: "", reason: ""), .drop(id: "没有", why: nil), .status(id: "没有", ok: true, line: nil)])
+    check(r8.order.isEmpty && r8.states.isEmpty, "plan / progress / 看不懂的 / 没有这张卡的：什么都不动")
+}
+
+section("画布的桥：页面发来的消息收不收、tapkite.act 放不放行") {
+    func act(_ id: String) -> [String: Any] { ["t": "act", "id": id] }
+    var box = AICanvasInbox()
+    eq(box.receive(act("go"), live: true, mainFrame: true, lastUserEvent: -1, now: 100), .rejectedAct("go"), "用户没点过：页面自己调的，拦下")
+    eq(box.receive(act("go"), live: true, mainFrame: true, lastUserEvent: 98.9, now: 100), .rejectedAct("go"), "点过已经超过 1 秒：拦下")
+    eq(box.receive(act("go"), live: true, mainFrame: true, lastUserEvent: 99, now: 100), .act("go"), "1 秒内点过：放行")
+    eq(box.receive(act("go"), live: true, mainFrame: true, lastUserEvent: 99, now: 100), .rejectedAct("go"), "一次点击只算一次")
+    eq(box.receive(act("go"), live: true, mainFrame: true, lastUserEvent: 99.5, now: 100), .act("go"), "又点了一次：再放行")
+    eq(box.receive(act("go"), live: true, mainFrame: false, lastUserEvent: 100, now: 100), nil, "子框架里调的不收")
+    eq(box.receive(act("go"), live: false, mainFrame: true, lastUserEvent: 100, now: 100), nil, "自检时不执行")
+    eq(box.acts.count, 6, "主框架里调过的都记着（自检报告用）")
+    eq(box.receive(["t": "nav", "what": "open"], live: true, mainFrame: true, lastUserEvent: 100, now: 100), .navigation, "开新窗口：记一次")
+    for bad: Any in ["act", ["t": "eval", "id": "x"], ["id": "x"], ["t": "act"], ["t": "act", "id": 3]] {
+        eq(box.receive(bad, live: true, mainFrame: true, lastUserEvent: 100, now: 100), nil, "别的消息都不认：\(bad)")
+    }
+    eq(box.acts.count, 6, "不认的不算调过")
+    for i in 0..<12 {
+        _ = box.receive(["t": i % 2 == 0 ? "err" : "console", "msg": "错 \(i)", "line": i], live: false, mainFrame: true, lastUserEvent: -1, now: 1)
+        _ = box.receive(["t": "csp", "uri": "https://a.com/\(i)"], live: false, mainFrame: true, lastUserEvent: -1, now: 1)
+    }
+    _ = box.receive(["t": "err", "msg": "错 0", "line": 9], live: false, mainFrame: true, lastUserEvent: -1, now: 1)
+    check(box.errors.count == 8 && box.errors[0] == ("错 0", 0) && box.errors[3].1 == 3, "报错去重、最多记 8 条")
+    eq(box.blocked.count, 8, "被拦的请求最多记 8 条")
+    var csp = AICanvasInbox()
+    _ = csp.receive(["t": "csp", "uri": "inline", "dir": "script-src"], live: true, mainFrame: true, lastUserEvent: -1, now: 1)
+    _ = csp.receive(["t": "csp", "uri": String(repeating: "u", count: 500)], live: true, mainFrame: true, lastUserEvent: -1, now: 1)
+    check(csp.blocked[0] == "内联代码（script-src）" && csp.blocked[1].count == 160, "内联代码写是哪条；地址截到 160 字")
+}
+
+section("画布自检：量到的和截图上有没有问题") {
+    let size = CGSize(width: 100, height: 50)
+    func text(_ s: String, _ r: [Double], _ color: String = "rgb(255, 255, 255)", fs: Double = 12) -> [String: Any] {
+        ["s": s, "r": [r.map { NSNumber(value: $0) }], "c": color, "o": 1, "fs": fs]
+    }
+    func page(_ texts: [[String: Any]] = [], sh: Double = 50, sw: Double = 100) -> AICanvasLook.Page {
+        AICanvasLook.Page(["W": 100, "H": 50, "sh": sh, "sw": sw, "texts": texts, "chars": texts.count], size: size)
+    }
+    let run = AICanvasLook.runProblems(errors: [("x is not defined", 3), ("无行号", 0)], blocked: ["https://a.com"], called: ["go", "go", "ok"], declared: ["ok"])
+    eq(run.map(\.detail), ["脚本报错：x is not defined（第 3 行）", "脚本报错：无行号", "请求被拦：https://a.com", "调了没声明的 tapkite.act('go')"], "跑的时候的问题：先后、去重")
+    eq(run.map(\.kind), [.scriptError, .scriptError, .blocked, .undeclaredAct], "种类")
+    eq(AICanvasLook.sizeProblems(page(sh: 58, sw: 102)), [], "超高 8pt、超宽 2pt 以内不算")
+    eq(AICanvasLook.sizeProblems(page(sh: 59, sw: 103)).map(\.detail), ["超高：内容高 59pt，画布只有 50pt", "超宽：内容宽 103pt，画布只有 100pt"], "再多就报")
+    let none = AICanvasLook.Page([:], size: size)
+    check(none.W == 100 && none.H == 50 && none.sh == 50 && none.sw == 100 && none.texts.isEmpty && none.chars == 0, "没量到：按画布大小算")
+
+    /// 画一张截图（左上角起的方块），合成在深色底上
+    func shot(_ rects: [CGRect]) -> AICanvasPixels? {
+        guard let ctx = CGContext(data: nil, width: 100, height: 50, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        for r in rects { ctx.fill(CGRect(x: r.minX, y: 50 - r.maxY, width: r.width, height: r.height)) }
+        return ctx.makeImage().flatMap { AICanvasPixels($0, background: CGColor(srgbRed: 0.1, green: 0.1, blue: 0.1, alpha: 1)) }
+    }
+    guard let blank = shot([]), let drawn = shot([CGRect(x: 60, y: 5, width: 20, height: 20)]) else { check(false, "截图造不出来"); return }
+    func look(_ p: AICanvasLook.Page, _ px: AICanvasPixels, oversize: Bool = false) -> [AICanvasProblem.Kind] {
+        AICanvasLook.lookProblems(p, px, scale: 1, oversize: oversize).map(\.kind)
+    }
+    eq(look(page(), blank), [.blank], "一片纯色：空白")
+    eq(look(page(), drawn), [], "画了东西")
+    eq(look(page([text("看得清", [5, 5, 30, 12])]), drawn), [], "深底白字")
+    eq(look(page([text("看不清", [5, 5, 30, 12], "rgb(40, 40, 40)")]), drawn), [.lowContrast], "深底深字")
+    eq(look(page([text("一", [5, 5, 30, 12]), text("二", [10, 8, 30, 12])]), drawn), [.textOverlap], "压在一起")
+    eq(look(page([text("出去了", [80, 30, 30, 12])]), drawn), [.textClipped], "超出边缘")
+    eq(look(page([text("出去了", [80, 30, 30, 12])]), drawn, oversize: true), [], "超宽已经报过：不重复")
+    check(abs(AICanvasLook.contrast((1, 1, 1), (0, 0, 0)) - 21) < 0.01 && AICanvasLook.contrast((0.5, 0.5, 0.5), (0.5, 0.5, 0.5)) == 1, "对比度：黑白 21，同色 1")
+    check(CanvasText.parse("rgba(255, 0, 0, 0.4)").map { $0 == (1, 0, 0, 0.4) } == true && CanvasText.parse("color(srgb 1 0.5 0 / 0.4)").map { $0 == (1, 0.5, 0, 0.4) } == true
+          && CanvasText.parse("url(#g)") == nil, "颜色几种写法；渐变认不了")
+}
+
+section("卡片上的按钮此刻写什么、能不能按") {
+    typealias R = AICardViewRules
+    let id = UUID()
+    let send = AICardAction(title: "发送", kind: .agent, style: .primary, busy: "发送中…", done: "已发送")
+    let local = AICardAction(title: "先不发", kind: .local, style: .tertiary)
+    let open = AICardAction(title: "打开", kind: .open, url: "message://", done: "已打开")
+    let copy = AICardAction(title: "复制", kind: .copy, text: "x", done: "已复制")
+    let resume = AICardAction(title: "接着办", kind: .open, style: .primary, url: AICardProtocol.resumeLink(id))
+    let dismiss = AICardAction(title: "不用了", kind: .open, style: .tertiary, url: AICardProtocol.dismissLink(id))
+    let nav = AICardAction(title: "打开对话", kind: .open, style: .tertiary, url: AICardProtocol.conversationLink(id))
+    var c = AICard(id: "c", type: .list, title: "清单")
+    c.actions = [send, local, open, copy]
+    c.rows = [AICardRow(title: "一", actions: [resume, dismiss, nav]), AICardRow(title: "二", actions: [send])]
+    func st(_ f: (AICardState) -> Void = { _ in }) -> AICardState { let s = AICardState(); f(s); return s }
+    func face(_ key: String, _ s: AICardState, _ stage: R.Stage = .init()) -> AICardButtonFace { R.button(key, c.action(for: key)!, c, s, stage) }
+    func link(_ kind: AICardLinkMark.Kind, undo: String? = nil, undoFailed: String? = nil) -> AICardLinkMark {
+        AICardLinkMark(kind: kind, line: "结果", undo: undo, undoFailed: undoFailed)
+    }
+
+    eq(face("a0", st()), AICardButtonFace(look: .primary, shown: "发送", busy: false, enabled: true, dim: false), "没动过：主按钮、能按")
+    eq(face("a1", st()).look, .tertiary, "只有字的")
+    let busy = st { $0.busy = ["a0"] }
+    eq(face("a0", busy), AICardButtonFace(look: .primary, shown: "发送中…", busy: true, enabled: false, dim: false), "在办：转圈、写在办什么、不能再按")
+    check(!face("a1", busy).enabled && face("a2", busy).enabled && face("a3", busy).enabled, "卡片级的在办：别的按钮等着，打开 / 复制照样能按")
+    check(!face("r1:0", busy).enabled, "卡片级的在办：行里的也等着")
+    let rowBusy = st { $0.busy = ["r1:0"] }
+    check(face("r0:0", rowBusy).enabled && !face("r1:0", rowBusy).enabled && !face("a0", rowBusy).enabled, "行里的在办：不挡别的行，挡卡片级的")
+    let done = st { $0.done = ["a0", "a2", "a3"] }
+    eq(face("a0", done), AICardButtonFace(look: .done, shown: "已发送", busy: false, enabled: false, dim: false), "办完了：写办好了什么、不能再按")
+    check(face("a2", done).enabled && face("a3", done).enabled && face("a2", done).shown == "已打开", "打开 / 复制办完还能再按")
+    eq(face("a2", st { $0.missing = ["a2"] }), AICardButtonFace(look: .normal, shown: "找不到了", busy: false, enabled: false, dim: true), "文件不在了")
+    eq(face("a0", st(), .init(readOnly: true)), AICardButtonFace(look: .primary, shown: "发送", busy: false, enabled: false, dim: true), "只读：变灰、不能按")
+    eq(face("a0", st(), .init(sessionless: true)), AICardButtonFace(look: .primary, shown: "发送", busy: false, enabled: false, dim: true, toolTip: "到对话里继续"), "没接着会话：交回 Agent 的灰掉")
+    check(face("a0", st(), .init(sessionless: true, canHandOff: true)).enabled && face("a2", st(), .init(sessionless: true)).enabled, "有人接就能按；打开照常")
+
+    let failed = st { $0.failed = "没连上"; $0.busy = ["a0"]; $0.failedKey = "a0" }
+    eq(face("a0", failed), AICardButtonFace(look: .failed, shown: "重试", busy: false, enabled: true, dim: false), "没办成：重试、能按")
+    eq(R.failedKey(c, st { $0.failed = "x" }, lastFired: "a1"), "a1", "不知道是哪个：最近按的那个")
+    eq(R.failedKey(c, st { $0.failed = "x" }, lastFired: nil), "a0", "也没按过：底部的主按钮")
+    eq(R.failedKey(c, st(), lastFired: "a1"), nil, "没失败")
+
+    let linked = st { $0.links = ["r0:0": link(.done), "r0:1": link(.settled, undo: "tapkite://undo/1")] }
+    eq(face("r0:0", linked).look, .handed, "接着办交出去了：在办的样子")
+    eq(face("r0:1", linked), AICardButtonFace(look: .done, shown: "结果", busy: false, enabled: false, dim: false), "TapKite 自己办成的：写结果、不能再按")
+    check(face("r0:0", st { $0.links = ["r0:0": link(.failed)] }).enabled, "TapKite 自己没办成：照旧能按")
+
+    // 点了「不用了」
+    let gone = st { $0.links = ["r0:1": link(.settled, undo: "tapkite://undo/1", undoFailed: "撤销没成")] }
+    let row = R.row(0, c.rows[0], c, gone, .init())
+    check(row.settled && row.buttons.map(\.key) == ["r0:0", "r0:2"], "了结了：那个按钮从右边拿掉")
+    check(!row.buttons[0].face.enabled && row.buttons[0].face.dim && row.buttons[0].face.look == .tertiary, "取消了的行：接着办灰掉")
+    check(row.buttons[1].face.enabled && !row.buttons[1].face.dim, "取消了的行：打开对话照旧能点")
+    eq(row.notes.map(\.text), ["结果", "撤销没成"], "行里写结果和撤销没成的原因")
+    check(row.notes[0].undo?.key == "r0:1" && !row.notes[0].failed && row.notes[1].failed && row.notes[1].undo == nil, "结果后面跟撤销")
+    check(R.row(0, c.rows[0], c, gone, .init(readOnly: true)).notes[0].undo == nil, "只读：不给撤销")
+    let broken = R.row(0, c.rows[0], c, st { $0.links = ["r0:0": link(.failed)] }, .init())
+    check(broken.buttons.count == 3 && broken.notes == [.init(text: "结果", failed: true)] && !broken.settled, "没办成：按钮留着、行里写原因")
+    check(R.dismissed([("a0", dismiss)], st { $0.links = ["a0": link(.settled)] }) && !R.dismissed([("a0", send)], st { $0.links = ["a0": link(.settled)] }), "只有「不用了」算取消")
+    check(R.undo("a0", st { $0.links = ["a0": link(.done, undo: "u")] }, readOnly: false) != nil
+          && R.undo("a0", st { $0.links = ["a0": link(.done)] }, readOnly: false) == nil
+          && R.undo("a0", st { $0.links = ["a0": link(.done, undo: "u")]; $0.usedAt = Date() }, readOnly: false) == nil, "底部的撤销：能撤销、卡片没用完才给")
+}
+
+section("卡片标题旁的灰字、琥珀催不催、下面几行小字") {
+    typealias R = AICardViewRules
+    func st(_ f: (AICardState) -> Void = { _ in }) -> AICardState { let s = AICardState(); f(s); return s }
+    var draft = AICard(id: "d", type: .draft, title: "草稿", note: "刚刚")
+    draft.tones = [AICardTone(name: "正式", text: "a"), AICardTone(name: "", text: "b")]
+    eq(R.note(draft, st(), canvasNote: nil, previousRound: false), "语气：正式", "草稿写语气")
+    eq(R.note(draft, st { $0.tone = 1 }, canvasNote: nil, previousRound: false), "刚刚", "语气没名字：照旧")
+    eq(R.toneIndex(draft, st { $0.tone = 9 }), nil, "没有这种语气")
+    var pick = AICard(id: "c", type: .choice, title: "挑", note: "都空")
+    pick.options = [AICardOption(title: "一", actions: [AICardAction(title: "发", kind: .agent)]), AICardOption(title: "二", recommended: true)]
+    eq(R.note(pick, st { $0.picked = (0, 0) }, canvasNote: nil, previousRound: true), "上一轮 · 已执行", "拍过板、上一轮的")
+    eq(R.note(pick, st { $0.talked = true }, canvasNote: nil, previousRound: false), "已在对话里说了", "直接在对话里说了")
+    eq(R.note(AICard(id: "v", type: .view, title: "图"), st(), canvasNote: "在改", previousRound: false), "在改", "画布自检的进度")
+    eq(R.note(AICard(id: "e", type: .event, title: "x"), st(), canvasNote: nil, previousRound: true), "上一轮", "本来没字")
+    check(R.openOption(pick, st()) == 1 && R.openOption(pick, st { $0.selected = -1 }) == -1, "展开推荐的；都收起")
+    let stopped = st { $0.picked = (0, 0); $0.failed = "停下了"; $0.failedKey = "o0:0" }
+    eq(R.retryAfterPick(pick, stopped, .init())?.key, "o0:0", "拍过板没办成：补一个重试")
+    check(R.retryAfterPick(pick, stopped, .init(readOnly: true)) == nil && R.retryAfterPick(pick, st { $0.failed = "x" }, .init()) == nil, "只读、没拍过板：不补")
+
+    var ask = AICard(id: "q", type: .confirm, title: "发？")
+    ask.actions = [AICardAction(title: "发", kind: .agent)]
+    check(R.waits(ask, st(), .init()) && R.waits(ask, st(), .init(sessionless: true, canHandOff: true)), "等你拍板：琥珀")
+    check(!R.waits(ask, st { $0.done = ["a0"] }, .init()) && !R.waits(ask, st { $0.busy = ["a0"] }, .init()) && !R.waits(ask, st { $0.stale = true }, .init())
+          && !R.waits(ask, st { $0.talked = true }, .init()) && !R.waits(ask, st(), .init(readOnly: true)) && !R.waits(ask, st(), .init(sessionless: true))
+          && !R.waits(pick, st(), .init()), "拍过、在办、过时、说过了、只读、没人接、不是确认卡：不催")
+    check(R.canIgnore(st(), ignorable: true, readOnly: false) && !R.canIgnore(st(), ignorable: false, readOnly: false) && !R.canIgnore(st { $0.busy = ["a0"] }, ignorable: true, readOnly: false)
+          && !R.canIgnore(st { $0.deckPending = "a0" }, ignorable: true, readOnly: false), "忽略：能忽略、没在办、没拍过才画")
+    check(R.needsConversation(ask, st(), .init(sessionless: true)) && !R.needsConversation(ask, st(), .init(sessionless: true, canHandOff: true)) && !R.needsConversation(ask, st(), .init()), "没人接：到对话里继续")
+
+    check(R.pending(st()) == nil && R.pending(st { $0.pendingDrop = "取消了" })?.text == "这张撤回了：取消了", "顶上一条：撤回")
+    let two = R.pending(st { $0.pendingCard = ask; $0.pendingChanges = [("时间", "三", "周四"), ("地点", "a", "b")] })
+    check(two?.text == "有更新：周四 等 2 处" && two?.action == "换上", "顶上一条：新版")
+    eq(R.pending(st { $0.pendingCard = ask })?.text, "有更新：内容变了", "说不出哪变了")
+    eq(R.linkFailures(st { $0.links = ["a1": AICardLinkMark(kind: .failed, line: "二"), "a0": AICardLinkMark(kind: .done, line: "成了", undoFailed: "一"), "r0:0": AICardLinkMark(kind: .failed, line: "行里的")] }),
+       ["一", "二"], "没办成的原因：行里的不算，按先后")
+    eq(R.retryNote(st { $0.retryNote = "2 秒后重试" }, readOnly: false), "2 秒后重试", "等着自动重试")
+    check(R.retryNote(st { $0.retryNote = "x" }, readOnly: true) == nil && R.retryNote(st { $0.retryNote = "x"; $0.busy = ["a0"] }, readOnly: true) == "x"
+          && R.retryNote(st { $0.retryNote = "x"; $0.failed = "y" }, readOnly: false) == nil, "只读的只在还在办时写；失败了写失败的原因")
+    eq(R.failure(st { $0.failed = "没连上"; $0.retried = 3 }), "没连上 · 自动重试了 3 次", "失败的原因")
+    check(R.failure(st { $0.failed = ""; }) == nil && R.failure(st { $0.failed = "x"; $0.stale = true }) == nil, "没原因、过时了：不写")
+}
+
+section("「用过的」一行写什么") {
+    var c = AICard(id: "c", type: .choice, title: "挑")
+    c.options = [AICardOption(title: "一", actions: [AICardAction(title: "发", kind: .agent, done: "发了")])]
+    c.actions = [AICardAction(title: "记一笔", kind: .local)]
+    func line(_ f: (AICardState) -> Void) -> String? { let s = AICardState(); f(s); return AIUsedItem(card: c, state: s).line }
+    eq(line { $0.usedLine = "约了周四"; $0.picked = (0, 0) }, "约了周四", "写好的那句")
+    eq(line { $0.picked = (0, 0) }, "发了", "拍的那一个")
+    eq(line { $0.done = ["a0"] }, "记一笔", "按过的按钮")
+    eq(line { $0.done = ["a0"]; $0.stale = true }, "记一笔 · 后来有更正", "过时了")
+    eq(line { $0.stale = true; $0.staleNote = "取消了" }, "取消了", "过时的原因")
+    check(line { $0.ignored = true } == "忽略了" || line { $0.ignored = true } == "关掉了", "忽略 / 关掉")
+    eq(line { $0.usedLine = "约了"; $0.ended = true }, "已结束 · 约了", "结束了")
+    eq(line { _ in }, nil, "什么都没有")
 }
 
 print(failed == 0 ? "\n全部通过：\(passed) 项" : "\n失败 \(failed) 项（通过 \(passed) 项）")

@@ -549,7 +549,7 @@ struct DSIconBadge: View {
 // MARK: - AI 卡片（AppKit，深色玻璃底）的色板和字体
 //
 // 卡片永远画在深色玻璃上，所以只有一套值；色相和 DS.Color 的深色值一致。
-// AICardViews 的 AIC、AgentCardBlocks 的 AgentShellStyle 都从这里取，不再各写一份。
+// AICardViewStyle 的 AIC、AgentCardBlocks 的 AgentShellStyle 都从这里取，不再各写一份。
 enum DSCard {
     static func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,

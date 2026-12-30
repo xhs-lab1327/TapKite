@@ -4,7 +4,7 @@
 // 没人看着的会话不能动、给 Agent 的说明和工具清单
 // ⚠️ 不开 Agent 会话、不碰 ~/tapkite/tasks（清单、草稿都建在临时目录里）、不弹窗口，可以随时跑。探针用 /bin/sh 真跑；git 那几项要本机有 git
 //   mkdir -p build && swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift \
-//     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift \
+//     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift \
 //     Sources/History.swift Sources/TaskStore.swift Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift \
 //     Sources/TaskRecovery.swift Sources/TaskToolArgs.swift Sources/TaskToolText.swift Sources/TaskTrial.swift Sources/TaskTools.swift Tests/TaskToolTests/main.swift -o build/task-tool-tests && ./build/task-tool-tests
 import Foundation

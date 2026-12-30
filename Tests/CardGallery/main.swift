@@ -12,8 +12,8 @@
 // 再手画阴影，最后把隐藏了毛玻璃的卡片叠上去。真机上的材质以系统为准，这里只用来判断排版和颜色。
 //
 // mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -framework WebKit -framework MapKit \
-//   Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvasSandbox.swift Sources/AICardViews.swift \
-//   Sources/AICardProtocol.swift Sources/DesignSystem.swift Tests/CardGallery/main.swift -o build/card-gallery && CARD_GALLERY_DIR=/tmp/card-gallery ./build/card-gallery
+//   Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvas*.swift Sources/AICardView*.swift \
+//   Sources/AICardProtocol*.swift Sources/DesignSystem.swift Tests/CardGallery/main.swift -o build/card-gallery && CARD_GALLERY_DIR=/tmp/card-gallery ./build/card-gallery
 import Cocoa
 import CoreImage
 
