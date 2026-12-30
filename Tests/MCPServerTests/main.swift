@@ -7,7 +7,7 @@
 // instructions 加一句、tools/call 在主线程上调并挂着等它回）；revoke 之后 404；stop / 再 start 用回原端口。全部通过退出码 0。
 //
 // mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -framework WebKit -framework MapKit -framework SwiftUI \
-//   Sources/AICardModel.swift Sources/AICardProtocol*.swift Sources/AIViewSpec.swift Sources/AICardViews.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvasSandbox.swift \
+//   Sources/AICardModel.swift Sources/AICardProtocol*.swift Sources/AIViewSpec.swift Sources/AICardViews.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvas*.swift \
 //   Sources/DesignSystem.swift Sources/TapKiteMCPServer.swift Tests/MCPServerTests/main.swift -o build/mcp-server-tests && ./build/mcp-server-tests
 import Cocoa
 import Darwin

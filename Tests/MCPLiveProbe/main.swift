@@ -8,7 +8,7 @@
 //      allow = Claude 的 session/new 里带 allowedTools: ["mcp__tapkite__tapkite_canvas_preview"]（看能不能不弹权限请求）
 //
 // mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -framework WebKit -framework MapKit \
-//   Sources/AICardModel.swift Sources/AICardViews.swift Sources/AIViewSpec.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvasSandbox.swift \
+//   Sources/AICardModel.swift Sources/AICardViews.swift Sources/AIViewSpec.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvas*.swift \
 //   Sources/DesignSystem.swift Sources/TapKiteMCPServer.swift Tests/MCPLiveProbe/main.swift -o build/mcp-live-probe && ./build/mcp-live-probe
 import Cocoa
 

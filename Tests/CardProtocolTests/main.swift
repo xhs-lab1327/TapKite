@@ -1,7 +1,8 @@
 // CardProtocolTests — AI 卡片协议的纯逻辑测试：解析 tapkite 块（含视图卡、关系图）、关系图排版（纯函数，假量字）、流式提取、隐藏消息（含【画布自检】）、账本、给 Agent 的说明、
 // 清单里那一句（gist）、卡片夹三栏怎么分（AgentFolderSort）
-//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AIViewFlow.swift Sources/AICardProtocol*.swift Sources/AgentFolderModel.swift Tests/CardProtocolTests/main.swift -o build/card-protocol-tests && ./build/card-protocol-tests
+//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AIViewFlow.swift Sources/AICardProtocol*.swift Sources/AICanvasReport.swift Sources/AICanvasInbox.swift Sources/AICanvasLook.swift Sources/AgentFolderModel.swift Tests/CardProtocolTests/main.swift -o build/card-protocol-tests && ./build/card-protocol-tests
 // 卡片样例照审阅页 v3.5 的 EVT_SHARE / objReply / LIST_CARD / BUDGET_METRIC / DRAFT_REPLY / MEET_CHOICE / CONFIRM_MIA / DIFF_CARD
+import CoreGraphics
 import Foundation
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -1970,6 +1971,75 @@ section("合并更新：put / drop / status / resolve / close 各自落到卡片
     check(r7.states["i"]?.ended == true && r7.states["i"]?.usedLine == nil, "close：结束了；已经结束的不再改")
     let r8 = round([.plan([(id: "x", title: "看天气")]), .progress(id: "a", line: "在做"), .invalid(raw: "", reason: ""), .drop(id: "没有", why: nil), .status(id: "没有", ok: true, line: nil)])
     check(r8.order.isEmpty && r8.states.isEmpty, "plan / progress / 看不懂的 / 没有这张卡的：什么都不动")
+}
+
+section("画布的桥：页面发来的消息收不收、tapkite.act 放不放行") {
+    func act(_ id: String) -> [String: Any] { ["t": "act", "id": id] }
+    var box = AICanvasInbox()
+    eq(box.receive(act("go"), live: true, mainFrame: true, lastUserEvent: -1, now: 100), .rejectedAct("go"), "用户没点过：页面自己调的，拦下")
+    eq(box.receive(act("go"), live: true, mainFrame: true, lastUserEvent: 98.9, now: 100), .rejectedAct("go"), "点过已经超过 1 秒：拦下")
+    eq(box.receive(act("go"), live: true, mainFrame: true, lastUserEvent: 99, now: 100), .act("go"), "1 秒内点过：放行")
+    eq(box.receive(act("go"), live: true, mainFrame: true, lastUserEvent: 99, now: 100), .rejectedAct("go"), "一次点击只算一次")
+    eq(box.receive(act("go"), live: true, mainFrame: true, lastUserEvent: 99.5, now: 100), .act("go"), "又点了一次：再放行")
+    eq(box.receive(act("go"), live: true, mainFrame: false, lastUserEvent: 100, now: 100), nil, "子框架里调的不收")
+    eq(box.receive(act("go"), live: false, mainFrame: true, lastUserEvent: 100, now: 100), nil, "自检时不执行")
+    eq(box.acts.count, 6, "主框架里调过的都记着（自检报告用）")
+    eq(box.receive(["t": "nav", "what": "open"], live: true, mainFrame: true, lastUserEvent: 100, now: 100), .navigation, "开新窗口：记一次")
+    for bad: Any in ["act", ["t": "eval", "id": "x"], ["id": "x"], ["t": "act"], ["t": "act", "id": 3]] {
+        eq(box.receive(bad, live: true, mainFrame: true, lastUserEvent: 100, now: 100), nil, "别的消息都不认：\(bad)")
+    }
+    eq(box.acts.count, 6, "不认的不算调过")
+    for i in 0..<12 {
+        _ = box.receive(["t": i % 2 == 0 ? "err" : "console", "msg": "错 \(i)", "line": i], live: false, mainFrame: true, lastUserEvent: -1, now: 1)
+        _ = box.receive(["t": "csp", "uri": "https://a.com/\(i)"], live: false, mainFrame: true, lastUserEvent: -1, now: 1)
+    }
+    _ = box.receive(["t": "err", "msg": "错 0", "line": 9], live: false, mainFrame: true, lastUserEvent: -1, now: 1)
+    check(box.errors.count == 8 && box.errors[0] == ("错 0", 0) && box.errors[3].1 == 3, "报错去重、最多记 8 条")
+    eq(box.blocked.count, 8, "被拦的请求最多记 8 条")
+    var csp = AICanvasInbox()
+    _ = csp.receive(["t": "csp", "uri": "inline", "dir": "script-src"], live: true, mainFrame: true, lastUserEvent: -1, now: 1)
+    _ = csp.receive(["t": "csp", "uri": String(repeating: "u", count: 500)], live: true, mainFrame: true, lastUserEvent: -1, now: 1)
+    check(csp.blocked[0] == "内联代码（script-src）" && csp.blocked[1].count == 160, "内联代码写是哪条；地址截到 160 字")
+}
+
+section("画布自检：量到的和截图上有没有问题") {
+    let size = CGSize(width: 100, height: 50)
+    func text(_ s: String, _ r: [Double], _ color: String = "rgb(255, 255, 255)", fs: Double = 12) -> [String: Any] {
+        ["s": s, "r": [r.map { NSNumber(value: $0) }], "c": color, "o": 1, "fs": fs]
+    }
+    func page(_ texts: [[String: Any]] = [], sh: Double = 50, sw: Double = 100) -> AICanvasLook.Page {
+        AICanvasLook.Page(["W": 100, "H": 50, "sh": sh, "sw": sw, "texts": texts, "chars": texts.count], size: size)
+    }
+    let run = AICanvasLook.runProblems(errors: [("x is not defined", 3), ("无行号", 0)], blocked: ["https://a.com"], called: ["go", "go", "ok"], declared: ["ok"])
+    eq(run.map(\.detail), ["脚本报错：x is not defined（第 3 行）", "脚本报错：无行号", "请求被拦：https://a.com", "调了没声明的 tapkite.act('go')"], "跑的时候的问题：先后、去重")
+    eq(run.map(\.kind), [.scriptError, .scriptError, .blocked, .undeclaredAct], "种类")
+    eq(AICanvasLook.sizeProblems(page(sh: 58, sw: 102)), [], "超高 8pt、超宽 2pt 以内不算")
+    eq(AICanvasLook.sizeProblems(page(sh: 59, sw: 103)).map(\.detail), ["超高：内容高 59pt，画布只有 50pt", "超宽：内容宽 103pt，画布只有 100pt"], "再多就报")
+    let none = AICanvasLook.Page([:], size: size)
+    check(none.W == 100 && none.H == 50 && none.sh == 50 && none.sw == 100 && none.texts.isEmpty && none.chars == 0, "没量到：按画布大小算")
+
+    /// 画一张截图（左上角起的方块），合成在深色底上
+    func shot(_ rects: [CGRect]) -> AICanvasPixels? {
+        guard let ctx = CGContext(data: nil, width: 100, height: 50, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        for r in rects { ctx.fill(CGRect(x: r.minX, y: 50 - r.maxY, width: r.width, height: r.height)) }
+        return ctx.makeImage().flatMap { AICanvasPixels($0, background: CGColor(srgbRed: 0.1, green: 0.1, blue: 0.1, alpha: 1)) }
+    }
+    guard let blank = shot([]), let drawn = shot([CGRect(x: 60, y: 5, width: 20, height: 20)]) else { check(false, "截图造不出来"); return }
+    func look(_ p: AICanvasLook.Page, _ px: AICanvasPixels, oversize: Bool = false) -> [AICanvasProblem.Kind] {
+        AICanvasLook.lookProblems(p, px, scale: 1, oversize: oversize).map(\.kind)
+    }
+    eq(look(page(), blank), [.blank], "一片纯色：空白")
+    eq(look(page(), drawn), [], "画了东西")
+    eq(look(page([text("看得清", [5, 5, 30, 12])]), drawn), [], "深底白字")
+    eq(look(page([text("看不清", [5, 5, 30, 12], "rgb(40, 40, 40)")]), drawn), [.lowContrast], "深底深字")
+    eq(look(page([text("一", [5, 5, 30, 12]), text("二", [10, 8, 30, 12])]), drawn), [.textOverlap], "压在一起")
+    eq(look(page([text("出去了", [80, 30, 30, 12])]), drawn), [.textClipped], "超出边缘")
+    eq(look(page([text("出去了", [80, 30, 30, 12])]), drawn, oversize: true), [], "超宽已经报过：不重复")
+    check(abs(AICanvasLook.contrast((1, 1, 1), (0, 0, 0)) - 21) < 0.01 && AICanvasLook.contrast((0.5, 0.5, 0.5), (0.5, 0.5, 0.5)) == 1, "对比度：黑白 21，同色 1")
+    check(CanvasText.parse("rgba(255, 0, 0, 0.4)").map { $0 == (1, 0, 0, 0.4) } == true && CanvasText.parse("color(srgb 1 0.5 0 / 0.4)").map { $0 == (1, 0.5, 0, 0.4) } == true
+          && CanvasText.parse("url(#g)") == nil, "颜色几种写法；渐变认不了")
 }
 
 print(failed == 0 ? "\n全部通过：\(passed) 项" : "\n失败 \(failed) 项（通过 \(passed) 项）")

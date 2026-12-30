@@ -21,7 +21,7 @@
 //   普通截图用未入窗的 NSHostingView。另可设 DAILY_PAGE_INTERACTION_DIR，用透明非激活离屏 NSPanel 做本进程交互检查。
 //   mkdir -p build && swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -framework SwiftUI -framework WebKit -framework MapKit \
 //     Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
-//     Sources/AIViewSpec.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvasSandbox.swift \
+//     Sources/AIViewSpec.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvas*.swift \
 //     Sources/AICardViews.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift Sources/MemoryEvidence.swift Sources/History.swift \
 //     Sources/Matters.swift Sources/DreamGuard.swift Sources/DreamReport.swift Sources/MemoryDream.swift Sources/AgentSessions.swift Sources/DreamProjects.swift \
 //     Sources/RecordConversations.swift Sources/DesignSystem.swift Sources/MarkdownText.swift Sources/Daily*.swift \

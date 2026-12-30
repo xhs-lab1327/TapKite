@@ -79,7 +79,7 @@
 //
 // mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -framework WebKit -framework MapKit Sources/Core.swift Sources/AnswerPanel.swift \
 //   Sources/AgentRouter.swift Sources/ComposerModel.swift Sources/CarryModel.swift Sources/CarryPreview.swift \
-//   Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvasSandbox.swift \
+//   Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvas*.swift \
 //   Sources/AICardViews.swift Sources/AgentCardBlocks.swift Sources/AgentRail.swift Sources/AgentFolderModel.swift Sources/AgentFolder.swift Sources/AgentCardShell.swift Sources/AgentShelf.swift Sources/DesignSystem.swift \
 //   Sources/RecordConversations.swift Sources/RecordDriveRules.swift Sources/RecordDriver.swift \
 //   Tests/AnswerDemo/main.swift -o build/answer-demo && ./build/answer-demo
