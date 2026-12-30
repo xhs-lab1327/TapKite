@@ -741,7 +741,7 @@ final class ACPAgentConnection {
         let (params, instructionsFirst) = ACPMessages.agentSession(
             agent: agent, cwd: cwd.path, resume: resume, instructions: instructions, mcpEntry: mcpEntry,
             directories: unattended ? (privateDirectory?.paths ?? []) : [ACPRewriter.agentTempDir.path, ACPRewriter.agentTempDir.resolvingSymlinksInPath().path],
-            allowedTools: [AgentSession.canvasPreviewTool] + ACPRewriter.extraAllowedTools,
+            allowedTools: [ACPToolText.canvasPreviewTool] + ACPRewriter.extraAllowedTools,
             persist: Settings.shared.keepHistory, unattended: unattended, practice: practice, capabilities: caps)
         var preamble = instructionsFirst
         let t0 = Date()

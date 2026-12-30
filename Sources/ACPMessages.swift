@@ -146,6 +146,69 @@ enum ACPMessages {
         return reject?["optionId"]
     }
 
+    typealias PermissionOption = (id: String, name: String, kind: String)
+
+    static func permissionOptions(_ params: [String: Any]) -> [PermissionOption] {
+        (params["options"] as? [[String: Any]] ?? []).compactMap { o in
+            guard let oid = o["optionId"] else { return nil }
+            return (id: "\(oid)", name: o["name"] as? String ?? "\(oid)", kind: o["kind"] as? String ?? "")
+        }
+    }
+
+    /// 只允许这一次的那一项
+    static func allowOnce(_ params: [String: Any]) -> Any? {
+        (params["options"] as? [[String: Any]] ?? []).first(where: { $0["kind"] as? String == "allow_once" })?["optionId"]
+    }
+
+    /// 只读类：自动允许（只允许这一次，不写入任何「总是允许」规则）；nil = 要问用户
+    static func autoAllow(_ kind: AgentToolKind, _ options: [PermissionOption]) -> PermissionOption? {
+        let readOnly: Set<AgentToolKind> = [.search, .fetch, .read, .think]
+        guard readOnly.contains(kind) else { return nil }
+        return options.first(where: { $0.kind == "allow_once" }) ?? options.first(where: { $0.kind == "allow_always" })
+    }
+
+    enum PermissionReply: Equatable {
+        case chosen(id: String, name: String)
+        case rejected(id: String)
+        /// 没选、也没有能选的「拒绝」：答 cancelled
+        case cancelled
+    }
+
+    /// 用户选了 choice（nil = 拒绝 / 取消）时怎么答复
+    static func permissionReply(_ choice: String?, _ options: [PermissionOption]) -> PermissionReply {
+        if let c = choice, let picked = options.first(where: { $0.id == c }) { return .chosen(id: c, name: picked.name) }
+        if let rej = options.first(where: { $0.kind == "reject_once" }) ?? options.first(where: { $0.kind == "reject_always" }) { return .rejected(id: rej.id) }
+        return .cancelled
+    }
+
+    /// 无人值守：只认「允许这一次」，别的都当拒绝这一次；nil = 答 cancelled
+    static func unattendedReply(_ choice: String?, _ options: [PermissionOption]) -> String? {
+        (options.first { $0.id == choice && $0.kind == "allow_once" } ?? options.first { $0.kind == "reject_once" })?.id
+    }
+
+    // MARK: 一轮
+
+    /// 一条 prompt 的内容。preamble：这个后端没法追加系统提示时，放在第一句话前面发的说明
+    static func prompt(_ text: String, preamble: String?) -> [[String: Any]] {
+        var prompt: [[String: Any]] = []
+        if let p = preamble {
+            prompt.append(["type": "text", "text": "【TapKite 的工作说明】这段是你所在的应用给你的固定说明，不是用户说的话；整个对话里都照它做，不用回应它。\n\n" + p + "\n\n【说明结束，下面是用户的话】"])
+        }
+        prompt.append(["type": "text", "text": text])
+        return prompt
+    }
+
+    static func image(_ data: Data, path: String) -> [String: Any] {
+        let mime = path.lowercased().hasSuffix(".png") ? "image/png" : "image/jpeg"
+        return ["type": "image", "mimeType": mime, "data": data.base64EncodedString()]
+    }
+
+    /// 往正在跑的一轮里插一句（_session/steering）
+    static func steer(_ text: String, sessionId: String) -> [String: Any] {
+        ["sessionId": sessionId, "prompt": [["type": "text", "text": text]],
+         "_meta": ["steering": ["idleBehavior": "promptRequired"]]]
+    }
+
     // MARK: 握手
 
     static let initialize: [String: Any] = [
