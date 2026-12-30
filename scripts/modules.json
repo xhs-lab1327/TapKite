@@ -102,12 +102,20 @@
     },
     "Voice": {
       "files": [
+        "AppContext.swift",
+        "AppContextReader.swift",
         "AudioInputDevice.swift",
+        "ClipboardKeeper.swift",
         "ExternalVoice.swift",
+        "FocusTracker.swift",
+        "MicBubble.swift",
         "MicLevelMonitor.swift",
         "SpeechEngine.swift",
+        "TextInserter.swift",
+        "VoiceAX.swift",
         "VoiceRouter.swift",
-        "VoiceTyping.swift"
+        "VoiceTyping.swift",
+        "VoiceTypingRules.swift"
       ],
       "tests": [
         "VoiceTypingTests",
@@ -235,13 +243,15 @@
     "AIViewSpec.swift",
     "AgentFolderModel.swift",
     "AgentRouter.swift",
+    "AppContext.swift",
     "CarryModel.swift",
     "CommandParser.swift",
     "ComposerModel.swift",
     "PermissionGuideModel.swift",
     "PointerHit.swift",
     "RecordConversations.swift",
-    "RecordDriveRules.swift"
+    "RecordDriveRules.swift",
+    "VoiceTypingRules.swift"
   ],
   "maxLines": 1500,
   "legacyLines": {
@@ -264,8 +274,7 @@
     "MemoryPage.swift": 2325,
     "TaskTools.swift": 1513,
     "TasksPage.swift": 1778,
-    "TouchLayer.swift": 2835,
-    "VoiceTyping.swift": 2717
+    "TouchLayer.swift": 2835
   },
   "legacyCross": {
     "Composer -> Conversation": [

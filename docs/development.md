@@ -89,7 +89,10 @@ TAPKITE_UPDATES=1 ./build.sh fast     # 开发构建里也带上，用来试
 | `Sources/Core.swift` | 共享类型、设置、日志、坐标换算；`SpaceGuard`：「所有桌面都在」的面板被钉在一个桌面上时补回来（程序坞重启后统一补，拿到前面时发现不在当前桌面也补） |
 | `Sources/AppCatalog.swift`、`CommandParser.swift` | 应用目录（本地化名、别名、拼音同音匹配）与中文指令解析 |
 | `Sources/CommandExecutor.swift`、`WindowManager.swift`、`SystemActions.swift` | 指令执行、窗口布局（AX）、系统动作与快捷键发送 |
-| `Sources/VoiceTyping.swift` | 输入框探测、焦点跟踪、麦克风按钮、文字插入（AX / 键入 / 粘贴） |
+| `Sources/VoiceTyping.swift`、`FocusTracker.swift`、`MicBubble.swift`、`VoiceAX.swift` | 输入框探测、焦点跟踪、麦克风按钮，和它们共用的 AX 小工具 |
+| `Sources/TextInserter.swift`、`ClipboardKeeper.swift` | 文字插入（AX / 键入 / 粘贴），粘贴时临时占用剪贴板、稍后放回 |
+| `Sources/AppContextReader.swift`、`AppContext.swift` | AI 手势时读长按处的场景（应用、窗口、网页、选中的字、手指按住的内容、截图、终端画面），怎么写给模型看 |
+| `Sources/VoiceTypingRules.swift` | 语音输入的纯规则：哪些元素算输入框、文字怎么整理切段、插入前后有没有变、麦克风按钮摆在哪 |
 | `Sources/ExternalVoice.swift` | 外部听写引擎预设、快捷键模拟、输入源切换、快捷键录制；按语音键前等多久（`keyDelay`）、松手后语音键晚多久松（`releaseTail`） |
 | `Sources/VoiceRouter.swift` | 统一管道：暂存输入框、意图判断、本地编辑、终端光标行替换、改写 |
 | `Sources/ACPClient.swift` | ACP 客户端：常驻 Codex / Claude Code 适配器进程，改写与 AI 回答（意图由模型判断，顺便判断接着哪个对话问）；后台判断（条件任务的筛选，排在用户的调用后面） |
