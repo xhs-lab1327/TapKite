@@ -424,5 +424,42 @@ do {
         == ["看一下这个", "看一下这里", "看一下这几个附件", "看一下这几样"], "只带了东西：替你说一句")
 }
 
+section("AgentShelfStatusRules：胶囊下面那行字")
+do {
+    func at(_ f: AgentShelfStatusFacts) -> String { let s = AgentShelfStatusRules.status(f); return "\(s.line)|\(s.ind)|\(s.tone)" }
+    var f = AgentShelfStatusFacts()
+    check(at(f) == "已完成|✓|green", "看过了：绿的")
+    f.unseen = true
+    check(at(f) == "已完成|✓|blue", "还有没看过的卡：蓝的")
+    f.seen = false
+    check(at(f) == "完成了 · 点开看|●|amber", "做完了还没看")
+    f.failedRound = true
+    check(at(f) == "出错了 · 点开看|!|amber", "出错了")
+    f.busyCards = true
+    check(at(f) == "后台在处理 1 件|…|plain", "卡上点的在办")
+    f.queued = 2
+    check(at(f) == "马上交出去 2 件|…|plain", "一摞里待发的")
+    f.undecided = 3; f.inBackground = 1
+    check(at(f) == "还有 3 件要你拍板 · 后台在做 1 件|3|plain", "点开看过的板：不再琥珀")
+    f.newUndecided = 1
+    check(at(f) == "还有 3 件要你拍板 · 后台在做 1 件|3|amber", "有新的板")
+    f.failed = 1; f.newFailed = 1
+    check(at(f) == "1 件没成功 · 点开看|!|amber", "没成功的排在前面")
+    f.background = "后台还在跑 1 件：上传"
+    check(at(f) == "后台还在跑 1 件：上传 · 跑完会接着做|…|plain", "后台还在跑")
+    f.stopped = true
+    check(at(f) == "已停止||plain", "停下了")
+    f.running = true
+    check(at(f) == "正在思考…||plain", "在跑，还没有步骤")
+    f.step = "查天气…"; f.plan = (3, 1)
+    check(at(f) == "查天气…|1/3|plain", "在跑：这一步、计划做到哪")
+    f.permission = "执行命令"
+    check(at(f) == "等你确认：执行命令|!|amber", "等你确认")
+    f.trialRunning = true
+    check(at(f) == "执行命令|…|plain", "试跑中的那张")
+    f.handingOff = "发送中…"
+    check(at(f) == "发送中…|…|plain", "卡上点的交回 Agent 在办")
+}
+
 print(failed == 0 ? "全部通过：\(passed) 项" : "失败 \(failed) 项（通过 \(passed) 项）")
 exit(failed == 0 ? 0 : 1)

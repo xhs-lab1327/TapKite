@@ -6,6 +6,10 @@
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
+        "AgentAttention.swift",
+        "AgentShelfStatusRules.swift",
+        "AgentRoundText.swift",
+        "AgentProcessContent.swift",
         "AgentRailContent.swift",
         "AgentFolderController.swift",
         "AgentCapsuleController.swift",
@@ -257,6 +261,7 @@
     }
   },
   "domain": [
+    "AgentShelfStatusRules.swift",
     "AgentCapsuleRules.swift",
     "AgentDeckRules.swift",
     "AgentRoundCarry.swift",

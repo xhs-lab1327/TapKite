@@ -213,6 +213,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var attention = AgentAttention(self)
+    private(set) lazy var roundText = AgentRoundText(self)
+    private(set) lazy var processContent = AgentProcessContent(self)
     private(set) lazy var railContent = AgentRailContent(self)
     private(set) lazy var folder = AgentFolderController(self)
     private(set) lazy var composer = AgentCapsuleController(self)
@@ -452,7 +455,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
         process.onToggle = { [weak self] in
             guard let self else { return }
-            self.current.processOpen = !self.processShown(self.current)
+            self.current.processOpen = !self.processContent.processShown(self.current)
             self.flush(animated: true)
         }
         // 过程块里自己开合了一截（一段的每一步、一段长的话、插话的回复）：重排，高度带着玻璃一起动
@@ -900,14 +903,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             it.reply = note
             it.replyDone = true
         }
-    }
-
-    /// 过程块运行中的灰字：Agent 动手前说的最后一句（插话的回复已经写在插话那行的不重复）
-    private func progressLine(_ r: AgentShellRound) -> String? {
-        guard let s = AgentReplyText.lastSentence(r.progress), !s.isEmpty else { return nil }
-        if let reply = r.interjections.last?.reply, case .interjection = r.segments.last?.kind,
-           reply == s || AgentReplyText.replyText(r.progress) == reply { return nil }
-        return s
     }
 
     func setThought(_ text: String) {
@@ -2255,61 +2250,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         notifyStateChanged()
         flush(animated: true)
     }
-    /// 「后台还在跑 2 件：上传数据集 等」
-    private var backgroundLine: String? {
-        guard let first = backgroundTasks.first else { return nil }
-        let name = first.count > 24 ? String(first.prefix(24)) + "…" : first
-        return "后台还在跑 \(backgroundTasks.count) 件：\(name)" + (backgroundTasks.count > 1 ? " 等" : "")
-    }
-
-    /// 还没拍板的决策卡的状态（这一轮的 + 带过来的；一摞里的也算；权限确认卡另算）
-    private var undecidedStates: [AICardState] {
-        let r = current
-        return r.allIDs.compactMap { id in
-            guard let c = r.cards[id], let st = r.states[id], c.isDecision else { return nil }
-            let open = st.usedAt == nil && !st.isDecided && st.busy.isEmpty && st.dropped == nil && !st.stale && st.deckPending == nil && st.failed == nil
-                && !st.talked
-            return open ? st : nil
-        }
-    }
-
-    /// 还没拍的板
-    var undecidedCount: Int { undecidedStates.count }
-
-    /// 交回 Agent 的、自动重试也没成功的
-    var failedCount: Int { handoff.failed.count }
-
-    /// 你点开这段对话以后才有的（没拍的板、没成功的交回）：收着时只有这些让右上角闪琥珀；点开看过的还在、只是不再催
-    private var newUndecidedCount: Int { undecidedStates.filter { !$0.acknowledged }.count }
-    private var newFailedCount: Int { handoff.failed.filter { !$0.acknowledged }.count }
-
-    /// 点开了这段对话：眼前没拍的板、没成功的交回都算你看过了，收起来以后不再为它们闪琥珀（换了新版 / 又没成功会重新算）。
-    /// 等你确认的权限不算：Agent 卡在那儿等你，照样一直催
-    func acknowledgeOutstanding() {
-        var n = 0
-        for st in undecidedStates where !st.acknowledged { st.ackVersion = st.version; n += 1 }
-        let failed = handoff.failed.filter { !$0.acknowledged }.map(\.target)
-        handoff.send(.acknowledged(targets: failed))
-        n += failed.count
-        guard n > 0 else { return }
-        Log.info("AI 卡片：点开看过了，\(n) 件没拍板 / 没成功的收起来以后不再闪琥珀")
-        notifyStateChanged()
-        scheduleFlush()     // 对话记录里也记上（重新打开、重启放回后不再闪）
-    }
-
-    /// 要你动手（右上角闪琥珀、收着时自己展开）：等你确认的权限，你点开以后才有的没拍的板、没成功的交回
-    var needsYou: Bool { !permissions.pending.isEmpty || newUndecidedCount > 0 || newFailedCount > 0 }
-
-    /// 还有没办完的（点别处 / 开新对话时不关，收到右上角；不归档）：看过没拍的板、没成功的交回也算
-    var hasOutstanding: Bool {
-        isWorking || !permissions.pending.isEmpty || undecidedCount > 0 || failedCount > 0 || current.deckRows.contains { $0.phase == .pending }
-    }
-
-    /// 要找你：要你动手的，或者做完了你还没看
-    var wantsAttention: Bool { needsYou || (!isWorking && !seen) }
-
-    /// 有你没看过的（不变淡、不归档）：做完了还没看，或者边做边报里有没看过的卡
-    var hasUnseen: Bool { !seen || current.cardStates.contains { $0.1.isUnseen } }
 
     /// 有东西（开新对话时手边那张收到右上角，而不是关掉）
     var hasContent: Bool {
@@ -2330,37 +2270,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     /// 刚出现（点别处的 0.3 秒宽限从这时算）
     func markShown() { shownAt = CACurrentMediaTime() }
-
-    /// 胶囊下面那行字（实时的这一步）和右边的小记号（照稿里 capStatus / capInd）
-    func shelfStatus() -> AgentShelfStatus {
-        let r = current
-        if let h = handoff.busy(in: r), !running { return .init(line: h.action.busy ?? (h.action.title + "…"), ind: "…") }
-        if let pid = r.permIDs.first(where: { permissions.pending[$0] != nil }) {
-            if permissions.pending[pid]?.trial == true, let c = r.cards[pid], !c.actions.contains(where: { $0.kind == .allow }) {
-                return .init(line: c.title, ind: "…")
-            }
-            return .init(line: "等你确认：" + (r.cards[pid]?.title ?? ""), ind: "!", tone: .amber)
-        }
-        if running {
-            var ind = ""
-            if !r.cardPlan.isEmpty { let (n, k, _, _) = planCounts(r); ind = "\(k)/\(n)" }
-            let t = process.currentTitle
-            return .init(line: t.isEmpty ? "正在思考…" : t, ind: ind)
-        }
-        if r.stopped { return .init(line: "已停止", ind: "") }
-        if let b = backgroundLine { return .init(line: b + " · 跑完会接着做", ind: "…") }
-        // 点开看过的照样写出来，只是不再琥珀
-        let f = failedCount
-        if f > 0 { return .init(line: "\(f) 件没成功 · 点开看", ind: "!", tone: newFailedCount > 0 ? .amber : .plain) }
-        let bg = r.deckRows.filter { $0.phase == .sending || $0.phase == .retrying }.count
-        let u = undecidedCount
-        if u > 0 { return .init(line: "还有 \(u) 件要你拍板" + (bg > 0 ? " · 后台在做 \(bg) 件" : ""), ind: "\(u)", tone: newUndecidedCount > 0 ? .amber : .plain) }
-        if let b = deck.batch { return .init(line: "马上交出去 \(b.rows.count) 件", ind: "…") }
-        if bg > 0 || r.hasBusyCards { return .init(line: "后台在处理 \(max(bg, 1)) 件", ind: "…") }
-        if !r.errors.isEmpty { return .init(line: "出错了 · 点开看", ind: "!", tone: seen ? .plain : .amber) }
-        let blue = r.cardStates.contains { $0.1.isUnseen }
-        return seen ? .init(line: "已完成", ind: "✓", tone: blue ? .blue : .green) : .init(line: "完成了 · 点开看", ind: "●", tone: .amber)
-    }
 
     /// 放到右上角展开（贴着这块屏幕的右上角，卡片栏放左边）；hideBlocks：各块先藏着，等飞过来的胶囊落地再出来
     func showDocked(on screen: NSScreen, hideBlocks: Bool) {
@@ -2643,14 +2552,14 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let key = earlier.map { $0.question }.joined(separator: "\u{1}") + "|\(historyOpen)|\(historyExpanded ?? -1)|\(history.canEdit)|" + cardSig
         if key != historyKey {
             historyKey = key
-            history.update(items: earlier.map(historyItem), open: historyOpen, expanded: historyExpanded)
+            history.update(items: earlier.map(roundText.historyItem), open: historyOpen, expanded: historyExpanded)
         }
 
-        process.update(processModel(r))
+        process.update(processContent.processModel(r))
         let done = !running
         var footer = done ? (r.stopped ? "已停止" : r.live ? "用时 " + AgentShellStyle.duration((r.ended ?? Date()).timeIntervalSince(r.started)) : nil) : nil
         // 停下来了但后台还有东西在跑：写在回答下面，免得以为都做完了
-        if done, let b = backgroundLine { footer = "⏳ " + b + " · 跑完会接着做" }
+        if done, let b = attention.backgroundLine { footer = "⏳ " + b + " · 跑完会接着做" }
         // 自己展开的卡（compact）：以前结论只露前几行、卡片只开一张，要「碰一下看完整内容」。现在回答和卡片都直接整个摆出来；
         // 输入胶囊也在，只是不抢键盘（你可能正在别处打字），碰一下才接键盘
         // 卡片上拍了板、交回 Agent 在办的这一段：上一条回答先折起来（只露几行），不然满屏还是旧回答，像是没开始做；办完了再放开
@@ -2660,7 +2569,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let ckey = "\(ObjectIdentifier(r).hashValue)|\(r.conclusion)|\(r.errors.joined(separator: "\u{1}"))|\(running)|\(r.stopped)|\(footer ?? "-")|\(r.order.count)|\(r.permIDs.count)|\(r.segments.count)|\(peek ?? "-")"
         if ckey != conclusionKey {
             conclusionKey = ckey
-            let text = conclusionText(r)
+            let text = roundText.conclusionText(r)
             conclusion.update(text: text, footer: compact ? nil : footer, showCopy: done && !r.conclusion.isEmpty && !compact)
             conclusion.setPeek(peek)
             conclusion.isHidden = text.length == 0 && peek == nil
@@ -2679,278 +2588,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private var showsNextRow: Bool { nextWaiting != nil && dock == .expanded && !compact }
 
     var isDocked: Bool { if case .docked = placement { return true } else { return false } }
-
-    /// 往前的每一轮：内容没变就用上次做好的（结论要渲染 Markdown；几十轮的对话每开一轮、每次卡片状态变都全部重做一遍就卡）
-    private func historyItem(_ r: AgentShellRound) -> AgentHistoryItem {
-        let sig = r.order.map { id in r.states[id].map { "\($0.busy.count)\($0.usedLine ?? "")\($0.ended)\($0.ignored)\($0.stale)\($0.dropped != nil)\($0.picked.map { "\($0.option):\($0.action)" } ?? "")\($0.usedAt != nil)" } ?? "" }.joined(separator: ",")
-        let key = r.question + "\u{1}" + r.conclusion + "\u{1}" + r.interjections.map { $0.text + ($0.reply ?? "") }.joined(separator: "\u{2}") + "\u{1}" + sig
-            + "\u{1}\(r.order.count)|\(r.steps.count)|\(r.started.timeIntervalSince1970)"
-        if let c = r.historyCache, c.key == key { return c.item }
-        let item = makeHistoryItem(r)
-        r.historyCache = (key, item)
-        return item
-    }
-
-    private func makeHistoryItem(_ r: AgentShellRound) -> AgentHistoryItem {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        let c = r.conclusion
-        let one = AgentReplyText.firstSentence(c, complete: false) ?? r.order.first.flatMap { r.cards[$0]?.title } ?? ""
-        // 插过的话写在前面（「⤷ 你插话：…—— 回复」），再是结论
-        let md = NSMutableAttributedString()
-        for it in r.interjections {
-            // 「↳」小字号下画得怪：换成 SF Symbol
-            md.append(AgentShellStyle.symbolText("arrow.turn.down.right", 10.5, AgentShellStyle.t3, wrap: true, lineHeight: 1.6))
-            md.append(AgentShellStyle.text((AICardReplay.notSaidByUser(it.text) ? " " : " 你插话：") + it.text + (it.reply.map { " —— " + $0 } ?? "") + "\n", AgentShellStyle.font(12.5), AgentShellStyle.t2, wrap: true, lineHeight: 1.6))
-        }
-        md.append(c.isEmpty ? NSAttributedString(string: "（没有文字回答）", attributes: [.font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: AgentShellStyle.t3])
-                            : AnswerMarkdown.render(c).text)
-        let lines = r.order.compactMap { id -> String? in
-            guard let card = r.cards[id] else { return nil }
-            // 视图卡写 alt（图里的内容）；别的写小字
-            let extra = card.type == .view ? (card.plainText == card.title ? nil : card.plainText) : card.note
-            // 这张卡后来怎么样了也写上（拍了什么板、结束了、撤回了）：往前翻的时候这一轮的卡片就是一份存档
-            var state: String?
-            if let st = r.states[id] {
-                if st.dropped != nil { state = "撤回了" }
-                else if st.stale { state = "已过时" }
-                else if st.ended { state = "已结束" + (st.usedLine.map { " · " + $0 } ?? "") }
-                else if st.ignored { state = card.isDecision ? "忽略了" : "关掉了" }
-                // 点了按钮、Agent 还在办：只写选了什么 + 「在办」，不写按钮的 done 那行字（「已做好」之类，还没做好）
-                else if !st.busy.isEmpty {
-                    let picked = st.picked.flatMap { p in card.options.indices.contains(p.option) ? "选了「\(card.options[p.option].title)」 · " : nil } ?? ""
-                    state = picked + "在办"
-                }
-                else if let p = st.picked, card.options.indices.contains(p.option) { state = "选了「\(card.options[p.option].title)」" + (st.usedLine.map { " · " + $0 } ?? "") }
-                else if st.usedAt != nil { state = st.usedLine ?? "办了" }
-            }
-            return "· " + card.title + (extra.map { "：" + $0 } ?? "") + (state.map { "（\($0)）" } ?? "")
-        }
-        // 没用工具的一轮：不写「做了什么」那行
-        return AgentHistoryItem(question: r.question, oneLine: one, time: f.string(from: r.started), processTitle: doneTitle(r)?.title ?? "",
-                                conclusion: md, cardLines: lines)
-    }
-
-    private func conclusionText(_ r: AgentShellRound) -> NSAttributedString {
-        let prose = r.conclusion.trimmingCharacters(in: .whitespacesAndNewlines)
-        let out = NSMutableAttributedString()
-        if !prose.isEmpty {
-            // 一句话的结论：照稿里 .hl（14.5 半粗）；长的、带格式的照常用 Markdown 渲染
-            let simple = !prose.contains("\n") && prose.count <= 80 && !prose.contains("`") && !prose.hasPrefix("#") && !prose.hasPrefix("- ")
-            if simple {
-                let plain = prose.replacingOccurrences(of: "**", with: "")
-                out.append(AgentShellStyle.text(plain, AgentShellStyle.font(14.5, .semibold), AgentShellStyle.t1, wrap: true, lineHeight: 1.5))
-            } else {
-                out.append(AnswerMarkdown.render(prose).text)
-            }
-        }
-        for e in r.errors { out.append(AnswerMarkdown.errorParagraph(e, leadingBreak: out.length > 0)) }
-        if out.length == 0, !running, !r.stopped, r.live, r.order.isEmpty, r.permIDs.isEmpty, r.segments.count == 1 {
-            out.append(AnswerMarkdown.note("（没有返回内容）"))
-        }
-        return out
-    }
-
-    private static func kindSymbol(_ k: AgentToolKind) -> String { AgentToolRow.symbol(for: k) }
-    private static func kindName(_ k: AgentToolKind) -> String {
-        switch k {
-        case .search: return "搜索"
-        case .fetch: return "网页"
-        case .read: return "读文件"
-        case .edit: return "改文件"
-        case .execute: return "命令"
-        case .think: return "思考"
-        default: return "工具"
-        }
-    }
-
-    /// 做完了的标题和灰字；没用到工具、也没别的可写（直接回答）= nil：不要过程块
-    private func doneTitle(_ r: AgentShellRound) -> (title: String, sub: String)? {
-        if r.stopped {
-            let last = r.toolOrder.last.flatMap { r.toolInfo[$0]?.title }
-            return ("已停止", last.map { "做到第 \(r.toolOrder.count) 步：\($0)" } ?? "还没开始做")
-        }
-        if let e = r.errors.last { return ("出错了", e) }
-        if case .cardAction(idle: true) = r.segments.last?.kind {
-            return (r.actionDone ?? "办好了", r.actionReply ?? "你在卡片上点的，Agent 做完了")
-        }
-        if !r.cardPlan.isEmpty {
-            let (n, k, w, f) = planCounts(r)
-            if w > 0 { return ("\(k) 件办好，\(w) 件等你拍板" + (f > 0 ? "，\(f) 件没成功" : ""), "拍了板就交给 Agent 去办") }
-            if f > 0 { return ("\(k) 件办好，\(f) 件没成功", "看卡片上的「重试」") }
-            return (k == n ? "\(n) 件都办好了" : "\(n) 件里做完 \(k) 件", toolSummary(r))
-        }
-        let n = r.toolOrder.count
-        if n > 0 { return ("用了 \(n) 个工具", toolSummary(r)) }
-        return nil
-    }
-
-    /// 这一轮没什么过程可说：没用工具、没计划、不在跑 / 等你确认 / 交回在办 / 一摞在发、没出错 / 停下、没插话 —— 不要过程块
-    /// （接进来的一轮只留「接着问 · 带上了 …」+「改成新对话」那一行，见 AgentProcessModel.headless）
-    private func processQuiet(_ r: AgentShellRound) -> Bool {
-        guard !running, !r.hasBusyCards, doneTitle(r) == nil, r.plan == nil, r.interjections.isEmpty, r.steps.isEmpty,
-              r.deckRows.isEmpty, deck.batch == nil, handoff.busy(in: r) == nil else { return false }
-        if r.permIDs.contains(where: { permissions.pending[$0] != nil }) { return false }
-        if handoffs.values.contains(where: { $0.phase == .failed && r.states[$0.cardId] != nil }) { return false }
-        return true
-    }
-
-    /// 中间一列要不要过程块
-    private var showsProcess: Bool { !processQuiet(current) || current.via != nil }
-
-    private func toolSummary(_ r: AgentShellRound) -> String {
-        var seen: [String] = []
-        for id in r.toolOrder { if let k = r.toolInfo[id]?.kind { let n = Self.kindName(k); if !seen.contains(n) { seen.append(n) } } }
-        return seen.isEmpty ? "直接回答" : seen.joined(separator: " · ")
-    }
-
-    /// 计划里：一共几件、来了卡片的几件、来了但等你拍板的几件、没办成的几件（没办成的不算等你拍板）
-    private func planCounts(_ r: AgentShellRound) -> (Int, Int, Int, Int) {
-        var k = 0, w = 0, f = 0
-        for t in r.cardPlan {
-            let id = r.resolve(t.id)
-            guard let c = r.cards[id], let st = r.states[id], st.dropped == nil else { continue }
-            if st.failed != nil && st.busy.isEmpty { f += 1 }
-            else if c.isDecision && st.usedAt == nil && !st.isDecided && st.busy.isEmpty && st.deckPending == nil { w += 1 }
-            else { k += 1 }
-        }
-        return (r.cardPlan.count, k, w, f)
-    }
-
-    /// 在跑的是这一轮的问题 / 插话（不是卡片上点的交回 Agent、不是画布自检交回去改）
-    private func questionRunning(_ r: AgentShellRound) -> Bool {
-        guard running, r === current else { return false }
-        if case .cardAction = r.segments.last?.kind { return false }
-        return r.segments.last?.kind.isCanvasFix != true
-    }
-
-    /// 过程块开着没有：点过的照你点的；没点过的在跑问题 / 插话时开着（Agent 过程中说的话看得见、随时跟得上，工具调用一段段折着），跑完收起
-    private func processShown(_ r: AgentShellRound) -> Bool {
-        r.processOpen ?? questionRunning(r)
-    }
-
-    /// 测试用：这一刻过程块的样子（不排窗口也拿得到）
-    var processLook: AgentProcessModel { processModel(current) }
-
-    private func processModel(_ r: AgentShellRound) -> AgentProcessModel {
-        var m = AgentProcessModel()
-        var icons: [String] = []
-        for id in r.toolOrder.reversed() {
-            guard let k = r.toolInfo[id]?.kind else { continue }
-            let s = Self.kindSymbol(k)
-            if !icons.contains(s) { icons.append(s) }
-        }
-        m.icons = Array(icons.prefix(3).reversed())
-        let waitingPerm = r.permIDs.first { permissions.pending[$0] != nil }
-        // 这一轮在跑的是问题 / 插话（不是卡片上点的交回 Agent）
-        let questionRun = questionRunning(r)
-        // 一摞：待发的、后台在做的（含等着自动重试的）、重试用完了的；单张卡上点的、重试用完了的
-        let pendingRows = r.deckRows.filter { $0.phase == .pending }.count
-        let bgRows = r.deckRows.filter { $0.phase == .sending || $0.phase == .retrying }.count
-        let failedHand = handoffs.values.filter { h in
-            h.phase == .failed && (h.inDeck ? r.deckRows.contains { $0.id == h.cardId && $0.key == h.key } : r.states[h.cardId] != nil)
-        }
-        let failedRows = r.deckRows.filter { $0.phase == .failed }.count
-        let failedN = failedRows + failedHand.filter { !$0.inDeck }.count
-        if let pid = waitingPerm, let c = r.cards[pid] {
-            if permissions.pending[pid]?.trial == true, !c.actions.contains(where: { $0.kind == .allow }) {
-                m.title = c.title
-                m.sub = "按 Esc 或点「取消」停止"
-                m.spinning = true
-            } else {
-                m.title = "等你确认：" + c.title
-                m.sub = "确认后继续"
-                m.waiting = true
-            }
-        } else if !questionRun, let h = handoff.busy(in: r) {
-            m.title = h.action.busy ?? (h.action.title + "…")
-            m.sub = r.states[h.cardId]?.retryNote ?? "你在卡片上点的，交回 Agent 在做"
-            m.spinning = true
-        } else if !questionRun, pendingRows > 0 {
-            m.title = "\(pendingRows) 件拍好了，马上一起交出去"
-            m.sub = "交出去之前都能撤销；再拍别的会并进同一批"
-        } else if !questionRun, bgRows > 0 {
-            m.title = "后台在做 \(bgRows) 件"
-            m.sub = "你拍板的交给 Agent 在后台执行，不用等"
-            m.spinning = true
-        } else if !questionRun, failedN > 0 {
-            let tries = failedHand.map(\.tries).max() ?? 0
-            m.title = "有 \(failedN) 件没成功"
-            m.sub = tries > 0 ? "自动重试了 \(tries) 次，看下面那行" : "看下面那行"
-        } else if running, r.segments.last?.kind.isCanvasFix == true {
-            m.title = "在改画布…"
-            m.sub = "TapKite 先跑了一遍画布，有问题交回去改"
-            m.spinning = true
-        } else if running, case .cardAction = r.segments.last?.kind {
-            m.title = "在办你点的…"
-            m.sub = "你在卡片上点的，交回 Agent 在做"
-            m.spinning = true
-        } else if running, let it = r.interjections.last, it.cut, it.reply == nil, r.segments.last?.prose.isEmpty ?? true {
-            m.title = "打断了，带上你说的重新发…"
-            m.sub = "先停下，带上你的话接着做，做完的不重做"
-            m.spinning = true
-        } else if running {
-            let said = progressLine(r)
-            if !r.cardPlan.isEmpty {
-                let (n, k, w, f) = planCounts(r)
-                m.title = "\(n) 件里做完 \(k) 件" + (w > 0 ? " · \(w) 件等你拍板" : "") + (f > 0 ? " · \(f) 件没成功" : "")
-                m.sub = said ?? "做完一件报一件，不用等全部做完"
-            } else {
-                let runningTool = r.toolOrder.last { AgentToolRow.isRunningStatus(r.toolInfo[$0]?.status ?? "") }
-                let step = (runningTool ?? r.toolOrder.last).flatMap { r.toolInfo[$0]?.title }
-                    ?? r.thought?.text.split(whereSeparator: \.isNewline).last.map(String.init)
-                m.title = step.map { AgentReplyText.clip($0) + (runningTool != nil || r.toolOrder.isEmpty ? "…" : "") } ?? "正在思考…"
-                m.sub = said ?? (r.toolOrder.isEmpty ? (r.thought == nil ? "刚开始" : "在想怎么做") : "第 \(r.toolOrder.count) 步")
-                // 点开着：眼前这一步写在最下面那行（live），标题不再重复
-                m.openTitle = "进行中"
-            }
-            m.spinning = true
-        } else if r.hasBusyCards {
-            m.title = "在办你点的…"
-            m.sub = "你在卡片上点的，交回 Agent 在做"
-            m.spinning = true
-        } else if let d = doneTitle(r) {
-            m.title = d.title
-            m.sub = d.sub
-        }
-        // 直接回答的一轮：接进来的只留「接着问 · 带上了 …」那一行（不写标题，薄薄一条）；没接进来的整块不要（showsProcess）
-        m.headless = processQuiet(r)
-        m.expanded = processShown(r) && !m.headless
-        // 在跑问题 / 插话：点开时最下面一行写此刻在做什么（在跑的那一步；没有就看是在写字还是在想）
-        if questionRun {
-            let runningTool = r.toolOrder.last { AgentToolRow.isRunningStatus(r.toolInfo[$0]?.status ?? "") }
-            if let t = runningTool.flatMap({ r.toolInfo[$0]?.title }) {
-                m.live = t.isEmpty ? "工具" : t
-            } else if !(r.segments.last?.after.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
-                m.live = "正在写…"
-            } else {
-                m.live = r.toolOrder.isEmpty ? (r.thought == nil ? "正在思考…" : "在想怎么做…") : "在想下一步…"
-            }
-        }
-        // 计划里每件：它那张卡（拍过板后更正了的看更正卡）到哪一步了；没看过的带蓝点
-        m.chips = r.cardPlan.map { t in
-            let id = r.resolve(t.id)
-            guard let c = r.cards[id], let st = r.states[id] else { return .init(title: t.title, state: .todo) }
-            if st.dropped != nil { return .init(title: t.title, state: .done) }
-            let state: AgentProcessModel.ChipState
-            if !st.busy.isEmpty || st.deckPending != nil { state = .running }
-            else if st.failed != nil { state = .failed }
-            else if c.isDecision && st.usedAt == nil && !st.isDecided { state = .wait }
-            else { state = .done }
-            return .init(title: t.title, state: state, unseen: st.isUnseen)
-        }
-        m.interjections = r.interjections.map { .init(text: $0.text, reply: $0.reply, cut: $0.cut) }
-        m.interjectionSplit = (r.interjections.last?.splittable ?? false) && onSplitInterjection != nil
-        m.interjectionsOpen = r.interjectionsOpen
-        var steps: [AgentItemView] = []
-        if let t = r.thought { steps.append(t) }
-        if let p = r.plan { steps.append(p) }
-        m.steps = steps + r.steps
-        m.subSteps = r.subSteps
-        m.via = r.via
-        if r.live, !running, let end = r.ended { m.elapsed = AgentShellStyle.duration(end.timeIntervalSince(r.started)) }
-        return m
-    }
 
     // MARK: 布局
 
@@ -2989,7 +2626,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         var mids: [AIGlassBlock] = []
         if detailOpen { mids.append(detail) }
         if rounds.count > 1 { mids.append(history) }
-        if showsProcess { mids.append(process) }
+        if processContent.showsProcess { mids.append(process) }
         if !conclusion.isHidden { mids.append(conclusion) }
         let heights = mids.map { ceil($0.fittingHeight(forWidth: W)) }
         let midContent = heights.reduce(0, +) + CGFloat(max(0, mids.count - 1)) * M.gap
@@ -3224,7 +2861,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             func scrolledPast(_ b: NSView) -> Bool {
                 b.frame.minY + Self.stickyHeaderHeight < top && b.frame.maxY > top + AgentStickyCollapseBar.height + 12
             }
-            if processShown(current), midBlocks.contains(where: { $0 === process }), scrolledPast(process) {
+            if processContent.processShown(current), midBlocks.contains(where: { $0 === process }), scrolledPast(process) {
                 pick = (.process, process, process.currentTitle.isEmpty ? "过程" : process.currentTitle)
             } else if historyOpen, midBlocks.contains(where: { $0 === history }), scrolledPast(history) {
                 pick = (.history, history, "往前 \(rounds.count - 1) 轮")
@@ -3379,4 +3016,14 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func folderDismissAll() { folder.folderDismissAll() }
     func railModel() -> AgentRailModel { railContent.railModel() }
     func railMode(_ r: AgentShellRound, results n: Int) -> AgentRailModel.Mode { railContent.railMode(r, results: n) }
+    /// 测试用：这一刻过程块的样子（不排窗口也拿得到）
+    var processLook: AgentProcessModel { processContent.processLook }
+    var undecidedCount: Int { attention.undecidedCount }
+    var failedCount: Int { attention.failedCount }
+    var needsYou: Bool { attention.needsYou }
+    var hasOutstanding: Bool { attention.hasOutstanding }
+    var wantsAttention: Bool { attention.wantsAttention }
+    var hasUnseen: Bool { attention.hasUnseen }
+    func acknowledgeOutstanding() { attention.acknowledgeOutstanding() }
+    func shelfStatus() -> AgentShelfStatus { attention.shelfStatus() }
 }
