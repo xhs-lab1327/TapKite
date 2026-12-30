@@ -11,7 +11,7 @@
 //
 // 固定下来的：时间（Date() 换成 2026-12-08 10:00）、时区、语言、24 小时制、浅色、减弱动态效果、滚动条样式、屏幕大小和倍率、
 // 装了哪些应用、权限状态、主目录（空的临时目录）。系统版本固定不了：基准记着在哪个系统上录的（Baseline/系统.txt），
-// 换了系统，文字、角色、层级、能不能点照样要一样，位置和大小容许差几个点（looseTolerance），图标的名字不比。
+// 换了系统，文字、角色、层级、能不能点照样要一样，位置（原处或跟着上一行）和大小容许差几个点（looseTolerance），图标的名字不比。
 //
 // 环境变量：TAPKITE_UI_UPDATE=1 更新基准；TAPKITE_UI_OUT=目录 只导出到那里、不比；TAPKITE_UI_ONLY=名字 只搭名字里带它的界面；
 // TAPKITE_UI_LOOSE=1 在录基准的系统上也按换了系统那样比。
@@ -375,6 +375,8 @@ func differences(_ lines: [String], _ now: [Item]) -> [String] {
         }
         moved = []
     }
+    /// 换了系统时：在原处附近，或者跟着上一行一起挪的，都算没动
+    func near(_ d: CGFloat, _ shift: CGFloat) -> Bool { min(abs(d), abs(d - shift)) <= looseTolerance }
     var i = 0, j = 0
     while i < old.count || j < now.count {
         if gone.contains(i) || new.contains(j) {
@@ -396,7 +398,7 @@ func differences(_ lines: [String], _ now: [Item]) -> [String] {
         let a = old[i].frame, b = now[j].frame
         let d = CGPoint(x: b.minX - a.minX, y: b.minY - a.minY)
         let same = loose
-            ? abs(d.x - shift.x) <= looseTolerance && abs(d.y - shift.y) <= looseTolerance && abs(a.width - b.width) <= looseTolerance && abs(a.height - b.height) <= looseTolerance
+            ? near(d.x, shift.x) && near(d.y, shift.y) && abs(a.width - b.width) <= looseTolerance && abs(a.height - b.height) <= looseTolerance
             : a == b
         if !same { moved.append((i, a, b)) }
         shift = d
