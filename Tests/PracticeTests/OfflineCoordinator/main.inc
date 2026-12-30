@@ -56,12 +56,58 @@ extension ExternalVoice {
     }
 }
 
+// The checks below read and set state by its short name; it now lives in the type that owns it.
+extension AgentConversations {
+    var openCards: [ObjectIdentifier: AgentThread] { get { agentCards } set { agentCards = newValue } }
+}
 extension Coordinator {
-    // Existing routing tests start after the focus result and also cover a nil click point.
-    private func bindAI(typing: Bool) {
+    private var agentCards: [ObjectIdentifier: AgentThread] {
+        get { conversations.openCards }
+        set { conversations.openCards = newValue }
+    }
+    private func handleKey(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? { escapeKey.handleKey(type, event) }
+    private var state: VoiceSession.State { voice.state }
+    private var sessionID: Int { voice.sessionID }
+    private var holdMode: Bool { voice.holdMode }
+    private var transcript: String { get { voice.transcript } set { voice.setTranscript(newValue) } }
+    private var triggerTime: TimeInterval { get { voice.startedAt } set { voice.startedAt = newValue } }
+    private var followUpCard: AgentCard? { voice.followUpCard as? AgentCard }
+    private var speech: SpeechEngine { .shared }
+    private var aiScene: AppContext? { get { ai.aiScene } set { ai.setScene(newValue) } }
+    private var aiScenePending: Bool { get { ai.aiScenePending } set { ai.setScenePending(newValue) } }
+
+    private func beginDictation(target: TextFocus?, holdMode: Bool, at: CGPoint?, ai: Bool) { voice.beginDictation(target: target, holdMode: holdMode, at: at, ai: ai) }
+    private func finishListening() { voice.finishListening() }
+    private func endExternalDictation() { voice.endExternalDictation() }
+    private func cancelSession() { voice.cancelSession() }
+    private func followUpListening(_ card: AgentCard) -> Bool { voice.listens(to: card) }
+    private func beginFollowUpVoice(_ card: AgentCard, hold: Bool) { voice.beginFollowUp(card, hold: hold) }
+    private func endFollowUpVoice() { voice.endFollowUp() }
+    private func cancelFollowUpVoice(_ card: AgentCard) { voice.cancelFollowUp(card) }
+    private func submitComposer(_ draft: Composer.Draft) -> Bool { note.submitComposer(draft) }
+}
+extension VoiceSession {
+    var startedAt: TimeInterval { get { triggerTime } set { triggerTime = newValue } }
+    func setTranscript(_ text: String) { transcript = text }
+    func listens(to card: AgentCard) -> Bool { followUpListening(card) }
+    func beginFollowUp(_ card: AgentCard, hold: Bool) { beginFollowUpVoice(card, hold: hold) }
+    func endFollowUp() { endFollowUpVoice() }
+    func cancelFollowUp(_ card: AgentCard) { cancelFollowUpVoice(card) }
+}
+extension AIGestureSession {
+    func setScene(_ scene: AppContext?) { aiScene = scene }
+    func setScenePending(_ pending: Bool) { aiScenePending = pending }
+    func bind(typing: Bool) {
         aiSceneToken += 1
         aiGesture = AIGesture(token: aiSceneToken, agent: AIAgentSelector.effective, revision: aiServiceRevision,
                               typing: typing, stage: typing ? .active : .waitingForMicrophone)
+    }
+}
+
+extension Coordinator {
+    // Existing routing tests start after the focus result and also cover a nil click point.
+    private func bindAI(typing: Bool) {
+        ai.bind(typing: typing)
     }
 
     private func listen(_ target: TextFocus = TextFocus(), at: CGPoint? = nil, ai: Bool = false) {

@@ -20,11 +20,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AppCatalog.shared.reload { Log.info("应用目录：\(AppCatalog.shared.entries.count) 个") }
         AppWiring.connect(applyEnabled: { AppController.shared.applyEnabled() })
         Coordinator.shared.setup()
-        ComposerHotkeyMonitor.shared.onFire = { Coordinator.shared.summonComposer() }
-        ComposerHotkeyMonitor.shared.onTap = { Coordinator.shared.composerHotkeyTapped() }
+        ComposerHotkeyMonitor.shared.onFire = { Coordinator.shared.note.summonComposer() }
+        ComposerHotkeyMonitor.shared.onTap = { Coordinator.shared.note.composerHotkeyTapped() }
         HUDController.shared.prewarm()
         MicBubble.shared.prewarm()
-        MicBubble.shared.onTap = { Coordinator.shared.toggleDictationFromBubble() }
+        MicBubble.shared.onTap = { Coordinator.shared.voice.toggleDictationFromBubble() }
         // 改写后端：通过 ACP 调用 Codex / Claude Code（订阅登录），启动时预热常驻进程
         VoiceRouter.shared.rewriteHandler = { text, instruction, completion in
             let agent = AIAgentSelector.effective
@@ -63,13 +63,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .removeDuplicates().dropFirst().sink { Coordinator.shared.aiServiceChanged(to: $0) }
         // 后台整理记忆：每天空闲时跑一轮（见 MemoryDream）。日报那份对话记录：用户回来时走「最近对话」那条路打开——
         // 没开着就照记录重新打开、弹到屏幕下方手边、钉住（不会 1 分钟后自己收走），开着就拿到手边
-        MemoryDream.shared.isBusy = { Coordinator.shared.hasRunningAgent }
+        MemoryDream.shared.isBusy = { Coordinator.shared.conversations.hasRunningAgent }
         MemoryDream.shared.openReport = { Coordinator.shared.openConversation($0) }
         // 那一天一直没做成、手动整理没做成、日报存不成对话记录时说的一句：在胶囊架下面多停一会儿
         MemoryDream.shared.notify = { AnswerPanel.shared.shelf.notice($0, display: nil, duration: 8) }
         // 错过钟点后回来补跑、跑完你正在用电脑：那份汇报照自动任务的结果那样放回右上角（刚做完没看，圆点琥珀），不弹到手边；
         // 你点开看过（seen）或者已经关掉了（不在胶囊架上了）就不再弹
-        MemoryDream.shared.presentOnShelf = { Coordinator.shared.presentBackgroundResult($0) }
+        MemoryDream.shared.presentOnShelf = { Coordinator.shared.conversations.presentBackgroundResult($0) }
         MemoryDream.shared.existingTasks = {
             let cal = TaskStore.shared.clock.calendar
             return TaskStore.shared.tasks.filter { $0.def.enabled }.map { ($0.def.summary ?? $0.def.utterance) + "（" + $0.def.trigger.summary(calendar: cal) + "）" }
@@ -101,7 +101,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // （手动「现在跑一次」本来就不等）。后台整理反过来也等任务跑完（两个都是无人值守的会话、共用那条后台连接，不同时跑）
         TaskScheduler.shared.isBusy = { MemoryDream.shared.running }
         UnattendedRun.shared.notify = { AnswerPanel.shared.shelf.notice($0, display: nil, duration: 8) }
-        UnattendedRun.shared.present = { Coordinator.shared.presentBackgroundResult($0, bundleID: Bundle.main.bundleIdentifier) }
+        UnattendedRun.shared.present = { Coordinator.shared.conversations.presentBackgroundResult($0, bundleID: Bundle.main.bundleIdentifier) }
         UnattendedRun.shared.holdConversation = { Coordinator.shared.holdForTaskRound($0) }
         // 去向是「发回建它的那份对话」的任务：查到的东西交给那份对话（开着的在它上面发，没开着的照记录重开）
         UnattendedRun.shared.deliver = { record, e in
@@ -114,7 +114,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         // 只凭对话记录显示的地方（设置里的日报 / 周报）让那份对话在后台接着办：以圆点待在右上角（见 RecordDriver）
-        RecordConversations.driver = RecordDriver.start(host: Coordinator.shared)
+        RecordConversations.driver = RecordDriver.start(host: Coordinator.shared.conversations.records)
         let dreamBusy = MemoryDream.shared.isBusy
         MemoryDream.shared.isBusy = { dreamBusy() || TaskScheduler.shared.isRunning }
         MemoryDream.skipApps.insert(UnattendedRun.appName)
@@ -230,7 +230,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let a = RewriteAgent(rawValue: backend) { ACPRewriter.shared.forgetSession(agent: a, sessionId: sid) }
         }
         // 重启 / 重新安装前开着的对话放回胶囊架：等启动时那几下主线程上的预热（后端检测、语音引擎）过去再放
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Coordinator.shared.restoreOpenConversations() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Coordinator.shared.conversations.restoreOpenConversations() }
         // 自带命令行的那几个后端：可选的模型在后台提前问好（半天内问过的不再问），设置里切过去就能直接选
         if !managedSetup {
             DispatchQueue.main.asyncAfter(deadline: .now() + 12) { ACPRewriter.shared.learnDirectOptions(maxAge: 12 * 3600) }
@@ -413,7 +413,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     Log.info("DEBUG 滚动实验(\(mode))：\(target.localizedName ?? "") 窗口#\(wid) 滚动条 \(before.map { String(format: "%.4f", $0) } ?? "读不到") → \(mid.map { String(format: "%.4f", $0) } ?? "-") → \(after.map { String(format: "%.4f", $0) } ?? "-")")
                 }
             case "ask":
-                Coordinator.shared.debugAsk(info["text"] ?? "")
+                Coordinator.shared.askAgent(info["text"] ?? "")
             case "settingsshot":
                 // 打开设置窗口、滚到 y（0…1）处，把窗口内容渲染成 PNG（不需要录屏权限）
                 SettingsWindowController.shared.show()
@@ -532,7 +532,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applyEnabled() {
         syncGlobalGestures()
         if !Settings.shared.enabled {
-            Coordinator.shared.cancelSession()
+            Coordinator.shared.voice.cancelSession()
             MicBubble.shared.hide()
         }
         statusItem?.button?.appearsDisabled = !Settings.shared.enabled

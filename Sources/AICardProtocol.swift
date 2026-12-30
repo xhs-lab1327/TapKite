@@ -1365,7 +1365,7 @@ extension AICardProtocol {
 
 // MARK: - 照卡片外壳的规矩重放一份对话记录：最终生效的那组卡、各自的状态、属于第几轮
 
-/// 卡片外壳从记录重新打开一份对话（Coordinator.continueConversation）时一轮一轮回放：每句用户的话开一轮、带上上一轮还在栏里的卡；
+/// 卡片外壳从记录重新打开一份对话（AgentConversations.continueConversation）时一轮一轮回放：每句用户的话开一轮、带上上一轮还在栏里的卡；
 /// 每段回答的 tapkite 块按 id 落到卡上（拍过板的又被更新 → 旧的过时、追加更正卡 id-fix，之后这一轮再报旧 id 就是更正卡）；
 /// 进下一轮之前把记录里的卡片状态放回去（拍没拍过板决定下一轮同 id 的更新要不要出更正卡、哪些卡带过去）。
 /// 一轮进行中你点了按钮、Agent 回报又更新了那张卡的：点的按钮这时还没放回去，照记录里记的「被哪张更正卡顶掉、第几次 put 之后」照样出更正卡
@@ -1498,7 +1498,7 @@ enum AICardReplay {
     }
 
     /// 记录里这句「用户的话」其实不是用户开口说的：卡片上点按钮另开的一轮（actionLabel）、Agent 自己开的一轮
-    /// （后台的东西跑完了，Coordinator.autonomousQuestion）、自动任务接进同一份对话的一轮（UnattendedRun.roundQuestion）、
+    /// （后台的东西跑完了，AskPrompt.autonomousQuestion）、自动任务接进同一份对话的一轮（UnattendedRun.roundQuestion）、
     /// 自动任务发回建它的那份对话的一轮 / 插话（UnattendedRun.originEvent）。外壳当时开这一轮不算「你直接说了话」—— 眼前看过没拍的决策卡不因此变成不再催
     /// （markTalked）—— 重放时照样不算，不然重新打开 / 设置页里那几张会少算等你拍板的
     static func notSaidByUser(_ text: String) -> Bool {

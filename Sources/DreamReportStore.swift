@@ -149,7 +149,7 @@ final class ReportStore {
 }
 
 enum DreamCards {
-    /// 对话记录 → 重放用的几句，和 Coordinator.continueConversation 喂给卡片外壳的一样：回答有原文（结论 + tapkite 块）用原文，
+    /// 对话记录 → 重放用的几句，和 AgentConversations.continueConversation 喂给卡片外壳的一样：回答有原文（结论 + tapkite 块）用原文，
     /// 旧记录只有正文；出错的那句写「（出错：…）」
     static func turns(_ rec: ConversationRecord) -> [AICardReplay.Turn] {
         let interjected = rec.interjectionFlags(notSaid: AICardReplay.notSaidByUser)

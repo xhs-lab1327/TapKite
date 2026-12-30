@@ -31,7 +31,7 @@
 //   锁另一个就换过去，提示一句），关掉就解除。解除（取消钉住也是）时「多久没碰」从这一刻重新算，锁过很久的不会一换下来就归档。
 // - 接着问（4b）：长按的这句接进了收着 / 展开着 / 归档的对话 → 拿到手边（bringToHand：从胶囊飞到长按处附近）；「最近」按记录 id 认对话。
 // - 开新对话时手边那张：有内容（或没办完）的收到右上角，什么都没有的关掉（AnswerPanel.closeDismissable → makeWay）。
-// - 按记录直接放回胶囊架（placeRestored → finishRestore(as:)；Coordinator.reopenOnShelf）：不经过手边、不飞、不抢焦点，放好之前不找你；
+// - 按记录直接放回胶囊架（placeRestored → finishRestore(as:)；AgentConversations.reopenOnShelf）：不经过手边、不飞、不抢焦点，放好之前不找你；
 //   接上会话后照 AgentShelfArrival 定样子 —— 重启放回（看过的安静、没看的琥珀不展开）、自动任务的结果（刚做完没看：照规矩展开精简卡或闪琥珀）、
 //   设置页在后台接着办（在跑：转着的圆点，之后全照收着的规矩）。设置页发起的从页面上点的那块飞过来（landingSpot 是终点，圆点先藏着、arrived 落地露出来）；
 //   归档着的又办起事来放回胶囊架、不展开（returnToShelf）。每次刷新完圆点调 onRefresh（RecordDriver 据此发「情况变了」）。
@@ -237,7 +237,7 @@ final class AgentShelf: AnswerPanelCard {
     /// 上次记下的（没变就不写）；启动后放回之前不记，免得把上次的单子盖掉
     private var savedOpen: [AgentOpenConversation]?
     private var openListLoaded = false
-    /// 启动后正一个一个放回（Coordinator.restoreOpenConversations）：放完之前不记，免得中途结束时只剩放回了的那几个
+    /// 启动后正一个一个放回（AgentConversations.restoreOpenConversations）：放完之前不记，免得中途结束时只剩放回了的那几个
     var restoringOpenList = false
     /// 原窗口亮过的边框、出过的提示（按先后，测试用）
     private(set) var pingLog: [CGRect] = []

@@ -19,21 +19,30 @@
         "ACPToolText.swift",
         "ACPTypes.swift",
         "AIAgentSelector.swift",
+        "AgentAsks.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
+        "AgentConversations.swift",
         "AgentFolder.swift",
         "AgentFolderModel.swift",
+        "AgentInserter.swift",
         "AgentRail.swift",
         "AgentRouter.swift",
         "AgentShelf.swift",
+        "AgentThread.swift",
         "AnswerPanel.swift",
+        "AskDispatch.swift",
+        "AskPrompt.swift",
         "CarryModel.swift",
         "CarryPreview.swift",
         "ConversationAPI.swift",
+        "ConversationLog.swift",
+        "ConversationOpenRequests.swift",
         "History.swift",
         "RecordConversations.swift",
         "RecordDriveRules.swift",
         "RecordDriver.swift",
+        "RecordHost.swift",
         "TapKiteMCPServer.swift"
       ],
       "tests": [
@@ -172,15 +181,22 @@
         "AudioInputDevice.swift",
         "ClipboardKeeper.swift",
         "ExternalVoice.swift",
+        "FieldInsertion.swift",
         "FocusTracker.swift",
         "MicBubble.swift",
         "MicLevelMonitor.swift",
         "SpeechEngine.swift",
         "TextInserter.swift",
+        "VoiceAPI.swift",
         "VoiceAX.swift",
+        "VoiceBar.swift",
         "VoiceRouter.swift",
+        "VoiceRules.swift",
+        "VoiceSession.swift",
+        "VoiceSessionHost.swift",
         "VoiceTyping.swift",
-        "VoiceTypingRules.swift"
+        "VoiceTypingRules.swift",
+        "VoiceWarmup.swift"
       ],
       "tests": [
         "VoiceTypingTests",
@@ -204,7 +220,9 @@
         "ComposerSnapshots.swift",
         "ComposerStyle.swift",
         "ComposerViews.swift",
-        "ComposerWindow.swift"
+        "ComposerWindow.swift",
+        "CarryCapture.swift",
+        "ComposerSession.swift"
       ],
       "tests": [
         "ComposerTests",
@@ -215,10 +233,13 @@
     },
     "Gestures": {
       "files": [
+        "AIGestureSession.swift",
         "ContentDrag.swift",
         "CursorHider.swift",
+        "EscKeyWatch.swift",
         "HIDTouchMonitor.swift",
         "HeaderWindows.swift",
+        "PointedWindow.swift",
         "PointerGate.swift",
         "PointerHit.swift",
         "PointerPressMonitor.swift",
@@ -242,6 +263,7 @@
       "files": [
         "AppCatalog.swift",
         "CommandExecutor.swift",
+        "CommandHighlight.swift",
         "CommandParser.swift",
         "SystemActions.swift",
         "WindowManager.swift"
@@ -345,7 +367,9 @@
     "AgentSessionModel.swift",
     "AgentSessionRounds.swift",
     "AppContext.swift",
+    "AskPrompt.swift",
     "CarryModel.swift",
+    "CommandHighlight.swift",
     "CommandParser.swift",
     "ComposerCarry.swift",
     "ComposerLayout.swift",
@@ -379,6 +403,7 @@
     "TaskToolText.swift",
     "TasksDisplay.swift",
     "TouchGestureRules.swift",
+    "VoiceRules.swift",
     "VoiceTypingRules.swift"
   ],
   "maxLines": 1500,
@@ -391,7 +416,6 @@
     "AgentRail.swift": 2532,
     "AgentShelf.swift": 3021,
     "AnswerPanel.swift": 2677,
-    "Coordinator.swift": 3076,
     "HUD.swift": 1631
   },
   "legacyCross": {
@@ -647,7 +671,7 @@
     "PermissionGuide": 1,
     "RecordDriver": 1,
     "ReportStore": 3,
-    "Settings": 208,
+    "Settings": 206,
     "SettingsWindowController": 19,
     "SpeechEngine": 13,
     "StagingInput": 8,
@@ -658,10 +682,10 @@
     "TaskTools": 2,
     "TasksPageNavigator": 2,
     "TouchHub": 4,
-    "TouchLayer": 48,
+    "TouchLayer": 45,
     "TrackpadContacts": 5,
     "UnattendedRun": 6,
-    "VoiceRouter": 7,
+    "VoiceRouter": 6,
     "WindowManager": 4
   },
   "legacyImpure": {

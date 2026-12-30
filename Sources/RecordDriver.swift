@@ -254,7 +254,7 @@ final class RecordDriver: RecordConversationDriving {
         case .expanded: place = .expanded
         case .archived: place = .archived
         }
-        // 接上会话的才有这两个回调（Coordinator.bind 设的）：和对话卡片里「还没连上 Agent，稍后再点」用的是同一个判断
+        // 接上会话的才有这两个回调（AgentConversations.bind 设的）：和对话卡片里「还没连上 Agent，稍后再点」用的是同一个判断
         return RecordOpenCard(place: place, connected: s.onFollowUp != nil && s.onCardAction != nil && s.sessionReady?() != false,
                               running: s.running)
     }

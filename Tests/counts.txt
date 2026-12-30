@@ -6,7 +6,7 @@ ComposerTests 236
 DailyPageTests 627
 DreamProtocol 263
 DreamTests 2289
-ExecutorTests 272
+ExecutorTests 284
 LogPrivacy 3
 MCPDiscovery 21
 MemoryPageTests 495
@@ -21,7 +21,7 @@ PointerHitTests 70
 PointerPressTests 151
 RecordDriverTests 96
 RouterTests 49
-RouteTests 237
+RouteTests 253
 TasksPageTests 301
 TaskTests 990
 TaskToolTests 616
@@ -30,5 +30,5 @@ UpdaterTests 19
 VoiceTypingTests 181
 AnswerLogic 277
 DemosCompile 13
-WiringTests 19
+WiringTests 27
 UIBaseline 50
