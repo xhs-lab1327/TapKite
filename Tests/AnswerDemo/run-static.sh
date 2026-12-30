@@ -5,8 +5,8 @@ cd "$(dirname "$0")/../.."
 t="$(mktemp -d /private/tmp/TapKiteAnswer.XXXXXXXX)"
 trap 'rm -rf "$t"' EXIT
 mkdir "$t/home" "$t/tmp"
-sources=(Sources/Answer*.swift Sources/AgentPart*.swift); for f in Core AgentRouter ComposerModel CarryModel CarryPreview AICardModel AIViewSpec AICardProtocol AIViewCard AIViewFlow AIViewFlowView \
-  AICanvasSandbox AICardViews AgentCardBlocks AgentRail AgentFolderModel AgentFolder AgentCardShell AgentShelf DesignSystem \
+sources=(Sources/Answer*.swift Sources/AgentPart*.swift Sources/AgentShelf*.swift); for f in Core AgentRouter ComposerModel CarryModel CarryPreview AICardModel AIViewSpec AICardProtocol AIViewCard AIViewFlow AIViewFlowView \
+  AICanvasSandbox AICardViews AgentCardBlocks AgentRail AgentFolderModel AgentFolder AgentCardShell DesignSystem \
   RecordConversations RecordDriveRules RecordDriver; do sources+=("Sources/$f.swift"); done
 swiftc -Onone -wmo -num-threads 4 -suppress-warnings -swift-version 5 -target arm64-apple-macos14.0 -framework WebKit -framework MapKit \
   "${sources[@]}" Tests/AnswerDemo/main.swift -o "$t/checks"

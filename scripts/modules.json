@@ -35,6 +35,21 @@
         "AgentRail.swift",
         "AgentRouter.swift",
         "AgentShelf.swift",
+        "AgentShelfDrag.swift",
+        "AgentShelfDragViews.swift",
+        "AgentShelfFlight.swift",
+        "AgentShelfItem.swift",
+        "AgentShelfModel.swift",
+        "AgentShelfNextRow.swift",
+        "AgentShelfNotices.swift",
+        "AgentShelfOpenList.swift",
+        "AgentShelfPanel.swift",
+        "AgentShelfPanelHost.swift",
+        "AgentShelfRack.swift",
+        "AgentShelfRing.swift",
+        "AgentShelfRules.swift",
+        "AgentShelfStrip.swift",
+        "AgentShelfToast.swift",
         "AgentThread.swift",
         "AnswerCardBase.swift",
         "AnswerCardView.swift",
@@ -61,6 +76,7 @@
       ],
       "tests": [
         "AnswerLogic",
+        "ShelfTests",
         "RouteTests",
         "RecordDriverTests",
         "ACPTests",
@@ -388,6 +404,8 @@
     "AgentRouter.swift",
     "AgentSessionModel.swift",
     "AgentSessionRounds.swift",
+    "AgentShelfModel.swift",
+    "AgentShelfRules.swift",
     "AppContext.swift",
     "AskPrompt.swift",
     "CarryModel.swift",
@@ -435,8 +453,7 @@
     "AICardViews.swift": 4413,
     "AgentCardBlocks.swift": 3553,
     "AgentCardShell.swift": 6503,
-    "AgentRail.swift": 2532,
-    "AgentShelf.swift": 3021
+    "AgentRail.swift": 2532
   },
   "legacyCross": {
     "Composer -> Conversation": [

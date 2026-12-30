@@ -24,7 +24,7 @@ esac
 # 链接上面那个库的测试：Tests/<名字>/main.swift
 LINKED="WiringTests RouterTests ParserTests ExecutorTests VoiceTypingTests PointerHitTests PointerPressTests ComposerTests PermissionGuideTests
   RecordDriverTests CardProtocolTests RouteTests DreamTests MemoryPageTests TaskTests TaskToolTests TaskWatchTests
-  AgentSessionsTests DailyPageTests TasksPageTests MenuChoiceTests UpdaterTests ACPTests UIBaseline DemosCompile"
+  AgentSessionsTests DailyPageTests TasksPageTests MenuChoiceTests UpdaterTests ACPTests ShelfTests UIBaseline DemosCompile"
 # 自己带脚本的测试：要取源码片段和替身一起编，或者用 node 跑
 SCRIPTED="AnswerLogic DreamProtocol MCPDiscovery LogPrivacy OfflineCoordinator OfflineSpeech OfflineACP PiBridge"
 # 查的是零点几秒里该发生什么。和别的测试抢 CPU 时计时会被拖晚、误报失败，所以等别的都跑完再一项一项跑
