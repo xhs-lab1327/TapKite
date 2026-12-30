@@ -121,70 +121,9 @@ final class MemoryDream: ObservableObject {
     private var waiting: RunAccess?
     private var active: Active?
 
-    // MARK: 整理状态（~/tapkite/.tapkite/dream-state.json：不在任何 git 仓库里，Agent 也写不到）
-
-    struct State: Codable {
-        /// 上一次正常结束（或者没东西可整理）的时间
-        var lastRun: Date?
-        /// 这个时间以后更新过的对话下次要整理
-        var watermark: Date?
-        /// 整理完了、等用户回来再打开的汇报（新的一份会取代还没看的旧的）
-        var pendingReport: UUID?
-        /// 没办完的事的记账（按对话 id）：列上过日报的、模型判断过的、用户点了「不用了」的
-        var carry: [String: DreamCarryMark]?
-        /// 在「办完的」里列过的事项（id → 哪天列的）：一件事只在它办完的那一份日报里出现一次
-        var doneMatters: [String: Date]?
-        /// 这一天没做成的几次
-        var attempts: DreamAttempts?
-        /// 出过的最后一份周报（2026-W49）
-        var lastWeekly: String?
-        /// 哪天补跑过（错过钟点后回来就整理、不等空闲的那一次，开始了会话才算；每天最多一次）
-        var catchUp: String?
-        /// 待看的汇报是补跑出来、你正用着电脑时先放在右上角的：等你离开过一次再回来才弹
-        var pendingAfterAway: Bool?
-        /// 其它项目的会话看到了哪一刻（下一轮从这里看起；没做成的那一轮不挪）
-        var externalSince: Date?
-        /// 「找过你的」看到了哪一刻（下一轮从这里看起）：只有这一轮真查了才挪。以前这一步靠模型自己想起来、看哪几天也由它定，
-        /// 中间一轮没做成，那一天半的消息就再没人看过
-        var inboxSince: Date?
-        /// 日报里问过「留不留」的候选（只出现过一次、放了很久的）：一条只问一次
-        var askedCandidates: [String]?
-        /// 日报里建议过的自动任务（最近 TaskIdeaMark.keep 条）：建议过的不再提，用户没建就是不要
-        var suggestedTasks: [TaskIdeaMark]?
-    }
-
-    /// 建议过的一条自动任务
-    struct TaskIdeaMark: Codable, Equatable {
-        static let keep = 100
-        var key: String
-        var what: String
-        var at: Date
-    }
-
-    /// 以前放在记忆目录里（.dream-state.json）：那里是 Agent 能写、能跑 git 的地方，整轮撤销、git 操作都可能把它带回旧的样子。
-    /// 挪到 ~/tapkite/.tapkite/ 下面（权限只放行记忆、事项、日报、草稿、临时目录，Agent 写不到这里）；第一次读时搬过来
-    static var stateURL: URL { AgentMemory.metadata(in: AgentMemory.root).appendingPathComponent("dream-state.json") }
-    static var legacyStateURL: URL { AgentMemory.memoryDir.appendingPathComponent(".dream-state.json") }
-    static let stateDecoder = JSONDecoder()
-    static let stateEncoder = JSONEncoder()
-
-    static func readState() -> State {
-        if let d = try? Data(contentsOf: stateURL), let s = try? stateDecoder.decode(State.self, from: d) { return s }
-        if let d = try? Data(contentsOf: legacyStateURL), let s = try? stateDecoder.decode(State.self, from: d) {
-            writeState(s)
-            return s
-        }
-        return State()
-    }
-
-    static func writeState(_ s: State) {
-        try? FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let d = try? stateEncoder.encode(s) { try? d.write(to: stateURL, options: .atomic) }
-    }
-
-    private var state: State {
-        get { Self.readState() }
-        set { Self.writeState(newValue) }
+    private var state: DreamState {
+        get { DreamStateStore.readState() }
+        set { DreamStateStore.writeState(newValue) }
     }
 
     func start() {
@@ -861,7 +800,7 @@ final class MemoryDream: ObservableObject {
         /// 存下的对话记录（没开「保存语音与对话记录」为 nil）
         var record: UUID?
         /// 记好账的整理状态（pendingReport 已经换成这一份）
-        var state: State
+        var state: DreamState
         var name: String
         var markdown: String
         /// 存进对话记录的原文（开头的关键几行 + 卡片）
@@ -877,7 +816,7 @@ final class MemoryDream: ObservableObject {
     /// beforeSave 在发布前复核。抛错即放弃发布，返回 false 时只留报告，不建对话。
     static func deliver(plan: DreamPlan, output: String?, before: [String: Matter], after: [String: Matter], stats: DreamStats,
                         memoryFiles: [(status: String, path: String)], drafts: [String: String], undo: String?, session: String?,
-                        agent: RewriteAgent?, state: State, history: History, store: ReportStore, budget: DreamBudget,
+                        agent: RewriteAgent?, state: DreamState, history: History, store: ReportStore, budget: DreamBudget,
                         withoutAgent: Bool, now: Date, repairs: [String] = [], remarks: [String] = [],
                         beforeSave: () throws -> Bool) rethrows -> DreamDelivery {
         var st = state
@@ -954,8 +893,8 @@ final class MemoryDream: ObservableObject {
         if !plan.sweep.stale.isEmpty { st.askedCandidates = Array(((st.askedCandidates ?? []) + plan.sweep.stale).suffix(200)) }
         // 建议过的自动任务：记下来，之后不再提（建没建都算提过）
         if !result.report.taskIdeas.isEmpty {
-            let marks = result.report.taskIdeas.map { TaskIdeaMark(key: $0.key, what: $0.what, at: plan.now) }
-            st.suggestedTasks = Array(((st.suggestedTasks ?? []) + marks).suffix(TaskIdeaMark.keep))
+            let marks = result.report.taskIdeas.map { DreamTaskIdeaMark(key: $0.key, what: $0.what, at: plan.now) }
+            st.suggestedTasks = Array(((st.suggestedTasks ?? []) + marks).suffix(DreamTaskIdeaMark.keep))
         }
         if let record { st.pendingReport = record }
         return DreamDelivery(record: record, state: st, name: name, markdown: markdown, raw: raw, weekly: plan.weekly?.name,
@@ -1084,7 +1023,7 @@ final class MemoryDream: ObservableObject {
         /// 现在启用着的自动任务，一条一行（做什么 + 什么时候）：写进 ideas.md，已经有的不再建议
         var tasks: [String] = []
         /// 之前在日报里建议过的自动任务：写进 ideas.md，不再提
-        var pastIdeas: [TaskIdeaMark] = []
+        var pastIdeas: [DreamTaskIdeaMark] = []
         /// 摘录里标了「可以查证」的项目有几个（只读核实的预算按它另加）
         var verifiable: Int { external?.projects.filter(\.verify).count ?? 0 }
 
@@ -1092,7 +1031,7 @@ final class MemoryDream: ObservableObject {
         var keyed: [(key: String, item: DreamCarryItem)] { reviewed.enumerated().map { (key($0.offset), $0.element) } }
     }
 
-    static func plan(all: [ConversationRecord], state st: State, matters: [Matter], now: Date, budget: DreamBudget,
+    static func plan(all: [ConversationRecord], state st: DreamState, matters: [Matter], now: Date, budget: DreamBudget,
                      reports: ReportStore?, external: AgentActivity? = nil, inbox: Bool = true) -> DreamPlan {
         let since = st.watermark ?? now.addingTimeInterval(-7 * 86400)
         let fresh = Array(all.filter { c in
@@ -1260,7 +1199,7 @@ final class MemoryDream: ObservableObject {
 
     /// 做完以后这一份怎么样了
     struct TidyResult: Equatable {
-        enum State: Equatable {
+        enum DreamState: Equatable {
             /// 收短了（到上限以内，或者至少短了 DreamBudget.tidyShrink）；文件删掉了也算
             case done
             /// 没收短，但说了为什么留着
@@ -1271,7 +1210,7 @@ final class MemoryDream: ObservableObject {
         var target: TidyTarget
         /// 现在多少字（文件没了是 0）
         var chars: Int
-        var state: State
+        var state: DreamState
     }
 
     struct CandidateSweep: Equatable {
@@ -1306,7 +1245,7 @@ final class MemoryDream: ObservableObject {
 
     /// 模型交回的建议过一道：没写全的（做什么、什么时候、为什么缺一样）不要；之前建议过的（同一个短名，或者做什么一字不差）不要；
     /// 已经有一条一样的任务不要；同一轮重复的只留一条；最多 budget.taskIdeas 条。不要的每条在运行明细里记一行为什么
-    static func taskIdeas(_ raw: [DreamTaskIdea], past: [TaskIdeaMark], existing: [String], budget: DreamBudget, notes: inout [String]) -> [DreamTaskIdea] {
+    static func taskIdeas(_ raw: [DreamTaskIdea], past: [DreamTaskIdeaMark], existing: [String], budget: DreamBudget, notes: inout [String]) -> [DreamTaskIdea] {
         func norm(_ s: String) -> String { s.filter { !$0.isWhitespace && !$0.isPunctuation }.lowercased() }
         let pastKeys = Set(past.map(\.key)), pastWhat = Set(past.map { norm($0.what) })
         let have = existing.map(norm)

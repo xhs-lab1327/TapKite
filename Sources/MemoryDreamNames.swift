@@ -30,4 +30,13 @@ extension MemoryDream {
     }
     static func undismissing(_ marks: [String: CarryMark], _ id: UUID) -> [String: CarryMark] { DreamCarryRules.undismissing(marks, id) }
     static func carryLabel(shown: Date, now: Date) -> String { DreamCarryRules.carryLabel(shown: shown, now: now) }
+
+    typealias State = DreamState
+    typealias TaskIdeaMark = DreamTaskIdeaMark
+    static var stateURL: URL { DreamStateStore.stateURL }
+    static var legacyStateURL: URL { DreamStateStore.legacyStateURL }
+    static var stateDecoder: JSONDecoder { DreamStateStore.stateDecoder }
+    static var stateEncoder: JSONEncoder { DreamStateStore.stateEncoder }
+    static func readState() -> State { DreamStateStore.readState() }
+    static func writeState(_ s: State) { DreamStateStore.writeState(s) }
 }

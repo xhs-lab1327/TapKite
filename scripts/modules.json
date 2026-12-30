@@ -70,6 +70,7 @@
         "DreamGuard.swift",
         "DreamProjects.swift",
         "DreamReport.swift",
+        "DreamState.swift",
         "DreamText.swift",
         "Matters.swift",
         "MemoryDream.swift",
