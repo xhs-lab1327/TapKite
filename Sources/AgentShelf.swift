@@ -483,7 +483,7 @@ final class AgentShelf: AnswerPanelCard {
                 // 在用工具、几秒没出新的回答：是长任务，不等 1 分钟（时间短，不出倒计时线）
                 if c.executingQuietly {
                     c.countdown = nil
-                    if now - max(c.idleSince, c.replyAt) >= timing.quickReply {
+                    if now - max(c.idleSince, c.output.replyAt) >= timing.quickReply {
                         toShelve.append(c)
                         longTasks.insert(ObjectIdentifier(c))
                     }

@@ -120,7 +120,7 @@ final class AgentCanvasController {
     /// 画布自检交回 Agent（【画布自检】）：和卡片按钮同一条路（运行中插进去、空闲时发一条），不算用户的一句话、不等回报、不自动重试
     func sendCanvasFix(_ msg: String) {
         guard let out = shell.onCardAction else { Log.info("AI 卡片：还没连上 Agent，画布自检的报告发不出去"); return }
-        shell.startSegment(.canvasFix(idle: !shell.running))
+        shell.flow.startSegment(.canvasFix(idle: !shell.output.running))
         shell.sentLog.append(msg)
         out(msg)
         shell.scheduleFlush()

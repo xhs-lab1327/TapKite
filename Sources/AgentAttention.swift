@@ -64,8 +64,8 @@ final class AgentAttention {
     /// 胶囊下面那行字（实时的这一步）和右边的小记号（照稿里 capStatus / capInd）
     func shelfStatus() -> AgentShelfStatus {
         let r = shell.current
-        var f = AgentShelfStatusFacts(running: shell.running, stopped: r.stopped, background: backgroundLine, seen: shell.seen)
-        if !shell.running, let h = shell.handoff.busy(in: r) { f.handingOff = h.action.busy ?? (h.action.title + "…") }
+        var f = AgentShelfStatusFacts(running: shell.output.running, stopped: r.stopped, background: backgroundLine, seen: shell.seen)
+        if !shell.output.running, let h = shell.handoff.busy(in: r) { f.handingOff = h.action.busy ?? (h.action.title + "…") }
         if let pid = r.permIDs.first(where: { shell.permissions.pending[$0] != nil }) {
             f.permission = r.cards[pid]?.title ?? ""
             if shell.permissions.pending[pid]?.trial == true, let c = r.cards[pid] { f.trialRunning = !c.actions.contains(where: { $0.kind == .allow }) }

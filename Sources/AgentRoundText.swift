@@ -70,7 +70,7 @@ final class AgentRoundText {
             }
         }
         for e in r.errors { out.append(AnswerMarkdown.errorParagraph(e, leadingBreak: out.length > 0)) }
-        if out.length == 0, !shell.running, !r.stopped, r.live, r.order.isEmpty, r.permIDs.isEmpty, r.segments.count == 1 {
+        if out.length == 0, !shell.output.running, !r.stopped, r.live, r.order.isEmpty, r.permIDs.isEmpty, r.segments.count == 1 {
             out.append(AnswerMarkdown.note("（没有返回内容）"))
         }
         return out

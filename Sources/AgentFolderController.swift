@@ -61,7 +61,7 @@ final class AgentFolderController {
         return r.cardPlan.compactMap { t in
             guard r.cards[r.resolve(t.id)] == nil else { return nil }
             defer { first = false }
-            return AgentFolderSort.Task(id: t.id, title: t.title, phase: shell.running ? (first ? .doing("") : .queued) : .missed)
+            return AgentFolderSort.Task(id: t.id, title: t.title, phase: shell.output.running ? (first ? .doing("") : .queued) : .missed)
         }
     }
 
@@ -140,7 +140,7 @@ final class AgentFolderController {
     /// 在阅读区里读这一张：留在前面几轮、还活着的先拿回眼前这一轮（按钮才按得动）；算看过
     func openInFolder(_ id: String) {
         guard shell.folderMode, let found = folderLookup(id) else { return }
-        if !found.current, AICardReplay.isLive(found.state) { shell.bringBack([id]) }
+        if !found.current, AICardReplay.isLive(found.state) { shell.flow.bringBack([id]) }
         folderReading = id
         folderWasWaiting = false
         folderDismissed.remove(id)

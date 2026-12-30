@@ -29,7 +29,7 @@ final class AgentDeckController {
 
     /// 这一轮第一次有 2 张以上要你拍板、又不在边做边报（没在跑）时叠成一摞；叠过以后这一轮一直按一摞办
     func updateDeckOn(_ r: AgentShellRound) {
-        guard shell.deckEnabled, !shell.folderMode, !r.deckOn, !shell.running, r === shell.current else { return }
+        guard shell.deckEnabled, !shell.folderMode, !r.deckOn, !shell.output.running, r === shell.current else { return }
         let elig = r.allIDs.filter { deckEligible($0, in: r) }
         guard elig.count >= 2 else { return }
         r.deckOn = true

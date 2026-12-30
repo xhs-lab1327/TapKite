@@ -126,7 +126,7 @@ final class AgentInsertController {
 
     /// 结论行的「插入到 <App>」：这一轮做完了、有字、这一轮没有草稿卡、问的是写作类要求、发起时在输入框上（精简卡不给）
     private func canInsertAnswer(_ r: AgentShellRound) -> Bool {
-        guard shell.insertTarget != nil, !shell.running, !shell.compact, r === shell.current,
+        guard shell.insertTarget != nil, !shell.output.running, !shell.compact, r === shell.current,
               !r.conclusion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, AgentInsertPhrases.isWritingRequest(r.question) else { return false }
         return !r.order.contains { r.cards[$0]?.type == .draft }
     }

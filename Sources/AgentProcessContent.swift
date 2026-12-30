@@ -51,7 +51,7 @@ final class AgentProcessContent {
     /// 这一轮没什么过程可说：没用工具、没计划、不在跑 / 等你确认 / 交回在办 / 一摞在发、没出错 / 停下、没插话 —— 不要过程块
     /// （接进来的一轮只留「接着问 · 带上了 …」+「改成新对话」那一行，见 AgentProcessModel.headless）
     private func processQuiet(_ r: AgentShellRound) -> Bool {
-        guard !shell.running, !r.hasBusyCards, doneTitle(r) == nil, r.plan == nil, r.interjections.isEmpty, r.steps.isEmpty,
+        guard !shell.output.running, !r.hasBusyCards, doneTitle(r) == nil, r.plan == nil, r.interjections.isEmpty, r.steps.isEmpty,
               r.deckRows.isEmpty, shell.deck.batch == nil, shell.handoff.busy(in: r) == nil else { return false }
         if r.permIDs.contains(where: { shell.permissions.pending[$0] != nil }) { return false }
         if shell.handoffs.values.contains(where: { $0.phase == .failed && r.states[$0.cardId] != nil }) { return false }
@@ -82,7 +82,7 @@ final class AgentProcessContent {
 
     /// 在跑的是这一轮的问题 / 插话（不是卡片上点的交回 Agent、不是画布自检交回去改）
     private func questionRunning(_ r: AgentShellRound) -> Bool {
-        guard shell.running, r === shell.current else { return false }
+        guard shell.output.running, r === shell.current else { return false }
         if case .cardAction = r.segments.last?.kind { return false }
         return r.segments.last?.kind.isCanvasFix != true
     }
@@ -140,19 +140,19 @@ final class AgentProcessContent {
             let tries = failedHand.map(\.tries).max() ?? 0
             m.title = "有 \(failedN) 件没成功"
             m.sub = tries > 0 ? "自动重试了 \(tries) 次，看下面那行" : "看下面那行"
-        } else if shell.running, r.segments.last?.kind.isCanvasFix == true {
+        } else if shell.output.running, r.segments.last?.kind.isCanvasFix == true {
             m.title = "在改画布…"
             m.sub = "TapKite 先跑了一遍画布，有问题交回去改"
             m.spinning = true
-        } else if shell.running, case .cardAction = r.segments.last?.kind {
+        } else if shell.output.running, case .cardAction = r.segments.last?.kind {
             m.title = "在办你点的…"
             m.sub = "你在卡片上点的，交回 Agent 在做"
             m.spinning = true
-        } else if shell.running, let it = r.interjections.last, it.cut, it.reply == nil, r.segments.last?.prose.isEmpty ?? true {
+        } else if shell.output.running, let it = r.interjections.last, it.cut, it.reply == nil, r.segments.last?.prose.isEmpty ?? true {
             m.title = "打断了，带上你说的重新发…"
             m.sub = "先停下，带上你的话接着做，做完的不重做"
             m.spinning = true
-        } else if shell.running {
+        } else if shell.output.running {
             let said = progressLine(r)
             if !r.cardPlan.isEmpty {
                 let (n, k, w, f) = planCounts(r)
@@ -203,7 +203,7 @@ final class AgentProcessContent {
             return .init(title: t.title, state: state, unseen: st.isUnseen)
         }
         m.interjections = r.interjections.map { .init(text: $0.text, reply: $0.reply, cut: $0.cut) }
-        m.interjectionSplit = (r.interjections.last?.splittable ?? false) && shell.onSplitInterjection != nil
+        m.interjectionSplit = (r.interjections.last?.splittable ?? false) && shell.flow.onSplitInterjection != nil
         m.interjectionsOpen = r.interjectionsOpen
         var steps: [AgentItemView] = []
         if let t = r.thought { steps.append(t) }
@@ -211,7 +211,7 @@ final class AgentProcessContent {
         m.steps = steps + r.steps
         m.subSteps = r.subSteps
         m.via = r.via
-        if r.live, !shell.running, let end = r.ended { m.elapsed = AgentShellStyle.duration(end.timeIntervalSince(r.started)) }
+        if r.live, !shell.output.running, let end = r.ended { m.elapsed = AgentShellStyle.duration(end.timeIntervalSince(r.started)) }
         return m
     }
 }

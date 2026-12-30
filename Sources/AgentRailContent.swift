@@ -74,7 +74,7 @@ final class AgentRailContent {
             m.layout = .two      // 右上角展开时不分两列
         }
         // 你打字开的这一轮没带过来的几张：写明还有几张、哪几张，点了拿回来（不让卡片数悄悄变少）
-        let left = shell.leftBehindIDs
+        let left = shell.flow.leftBehindIDs
         if !left.isEmpty {
             m.leftBehind = AgentRailModel.LeftBehind(count: left.count, titles: left.compactMap { id in shell.rounds.last(where: { $0.cards[id] != nil })?.cards[id]?.title })
         }

@@ -68,7 +68,7 @@ final class AgentLiveUpdates {
     /// 摞起时结果卡放到最上面（决策卡不摞）。蓝点：这一轮跑着时到的
     func liveArrived(_ id: String, in r: AgentShellRound) {
         guard let st = r.states[id], let c = r.cards[id] else { return }
-        st.arrivedLive = shell.running
+        st.arrivedLive = shell.output.running
         let now = CACurrentMediaTime()
         if now - lastArrival >= 1.5 { burstRevealed = false; burstTopSet = false }
         lastArrival = now
@@ -118,7 +118,7 @@ final class AgentLiveUpdates {
         }
         let state = liveState(id, in: r)
         // 从记录重新打开、一轮一轮放回时：你在卡上点的按钮要到进下一轮之前才放回去，这一版到的时候当时是不是已经拍过板、出了更正卡，问记录
-        let recorded = state == .acted ? nil : shell.replayFix?(id, st, r)
+        let recorded = state == .acted ? nil : shell.records.replayFix?(id, st, r)
         if state == .acted || recorded != nil {
             // 拍过板：不改历史 —— 旧的标「已过时」，后面追加一张更正卡（Agent 忘了写 replaces 也这样）
             st.stale = true

@@ -142,7 +142,7 @@ final class AgentCardPresses {
             shell.live.revealCard(n.id)
         case .bringBack:
             // 拿回来的排在这一轮的卡后面：带你去看第一张（摞起时翻到它）
-            if let first = shell.bringBack(shell.leftBehindIDs).first { shell.live.revealCard(first) }
+            if let first = shell.flow.bringBack(shell.flow.leftBehindIDs).first { shell.live.revealCard(first) }
         case .canvas(let id, let ev):
             shell.canvas.canvasEvent(id, ev)
         }

@@ -42,9 +42,9 @@ final class AgentCard {
     init(_ impl: AgentCardShell) { self.impl = impl }
 
     /// 接着问：这一轮掉进「往前 N 轮」，开新的一轮（运行中调用 = 插话）
-    func appendUser(_ text: String) { impl.appendUser(text) }
+    func appendUser(_ text: String) { impl.flow.appendUser(text) }
     /// Agent 自己开的一轮（后台任务跑完接着做）：开新一轮，但不当成用户说的话
-    func beginAgentRound(_ text: String) { impl.beginAgentRound(text) }
+    func beginAgentRound(_ text: String) { impl.flow.beginAgentRound(text) }
     /// 输入胶囊里带着的东西（指的几处取到的场景、贴进来 / 截下来的图片和文件的路径）：发这句话之前取走
     func takeCarried() -> (scenes: [Any], files: [String]) { impl.bag.takeCarried() }
     /// 点了输入胶囊上的「指一处」/「＋」里的「截一块屏幕」（或按了 ⌘⇧P / ⌘⇧S）。正在指时再来一次指一处（或按 Esc）= 不指了
@@ -69,49 +69,49 @@ final class AgentCard {
     /// 卡片下面写了的标注：「标注「标题」：…」几行（调用方接在这句后面一起发），取过就清掉；没有是 nil。隐藏前缀的 id 由 hiddenContext 带上
     func takeNoteLines() -> String? { impl.noteBook.takeNoteLines() }
     /// 运行中又说了一句：不开新一轮，过程块里记一行。steering = 会话能插话（不能插话时会先打断这一轮再带上这句重发）
-    func interject(_ text: String, steering: Bool, splittable: Bool = false) { impl.interject(text, steering: steering, splittable: splittable) }
+    func interject(_ text: String, steering: Bool, splittable: Bool = false) { impl.flow.interject(text, steering: steering, splittable: splittable) }
     /// 点了插话那行的「改成新对话」/ 把那一行从这个对话里拿掉
-    var onSplitInterjection: (() -> Void)? { get { impl.onSplitInterjection } set { impl.onSplitInterjection = newValue } }
-    func removeLastInterjection() { impl.removeLastInterjection() }
+    var onSplitInterjection: (() -> Void)? { get { impl.flow.onSplitInterjection } set { impl.flow.onSplitInterjection = newValue } }
+    func removeLastInterjection() { impl.flow.removeLastInterjection() }
     /// 当前这一段回答（累计全文，流式频繁调用）：tapkite 块变成卡片，其余是结论
-    func setMessage(_ markdown: String) { impl.setMessage(markdown) }
+    func setMessage(_ markdown: String) { impl.output.setMessage(markdown) }
     /// 记进对话记录的回答：结论正文（去掉卡片块）+ 这一段报过的卡片标题
-    var recordedReply: String { impl.recordedReply }
+    var recordedReply: String { impl.output.recordedReply }
     /// 记进对话记录的原文（结论 + 这一轮的 tapkite 块）：从记录重新打开时喂回 setMessage，卡片照样出来
-    var restorableReply: String { impl.restorableReply }
+    var restorableReply: String { impl.output.restorableReply }
     /// 卡片上做过的事（键「第几轮/卡片 id」）/ 从记录重新打开时放回去（都记成看过）
-    func cardStateRecords() -> [String: AICardStateRecord] { impl.cardStateRecords() }
-    func restoreCardStates(_ records: [String: AICardStateRecord]) { impl.restoreCardStates(records) }
+    func cardStateRecords() -> [String: AICardStateRecord] { impl.records.cardStateRecords() }
+    func restoreCardStates(_ records: [String: AICardStateRecord]) { impl.records.restoreCardStates(records) }
     /// 从记录重新打开：一轮一轮放回去 —— 每句用户的话开一轮（首问打开卡片时已放好），进下一轮之前先放回卡片上做过的事（带到下一轮的卡按当时的样子挑），
     /// 每段回答的原文喂回 setMessage（卡片「更新于」按那一轮的时间）；一轮里你点了按钮之后 Agent 又更新的卡照记录出更正卡。最后把做过的事全放回去、
     /// 记成看过。放的这段时间不排版，放完一次排好。Coordinator.continueConversation 和演示都走这里
-    func replay(_ turns: [AgentReplayTurn], states: [String: AICardStateRecord]) { impl.replay(turns, states: states) }
+    func replay(_ turns: [AgentReplayTurn], states: [String: AICardStateRecord]) { impl.records.replay(turns, states: states) }
     /// 每次排完一遍：调用方把卡片状态记进对话记录
     var onFlushed: (() -> Void)? { get { impl.onFlushed } set { impl.onFlushed = newValue } }
     /// 当前轮思考 / 进度摘要（过程块的标题、展开后的步骤里用）
-    func setThought(_ text: String) { impl.setThought(text) }
+    func setThought(_ text: String) { impl.output.setThought(text) }
     /// 工具行（同 id 更新）。parent：子 Agent 里的调用 = 发起它的那次调用的 id（挂在那一步下面，不算主 Agent 的一步）。
     /// 返回这一行是不是主 Agent 的一步（子 Agent 里的、挂到了发起它的那一步下面的 = false）
     @discardableResult
     func upsertTool(id: String, title: String, kind: AgentToolKind, status: String, detail: String?, images: [AgentToolImage] = [], parent: String? = nil) -> Bool {
-        impl.upsertTool(id: id, title: title, kind: kind, status: status, detail: detail, images: images, parent: parent)
+        impl.output.upsertTool(id: id, title: title, kind: kind, status: status, detail: detail, images: images, parent: parent)
     }
     /// 作废的工具调用（插话时还没写完、没执行）：拿掉那一行，不算一步
-    func dropTool(id: String) { impl.dropTool(id: id) }
+    func dropTool(id: String) { impl.output.dropTool(id: id) }
     /// 待办列表（completed ✓ / in_progress ● / pending ○）
-    func setPlan(_ items: [(content: String, status: String)]) { impl.setPlan(items) }
+    func setPlan(_ items: [(content: String, status: String)]) { impl.output.setPlan(items) }
     /// 运行中：输入胶囊右端是 ■，发出的话是插话
-    func setRunning(_ on: Bool) { impl.setRunning(on) }
+    func setRunning(_ on: Bool) { impl.output.setRunning(on) }
     /// 这一轮结束以后还在后台跑的东西（名字；空 = 没有）：回答下面一行、右上角的胶囊 / 圆点上都看得出「还没完」
     func setBackgroundTasks(_ names: [String]) { impl.setBackgroundTasks(names) }
     /// 这次结束的是一次卡片操作、而且升成了正式的一轮：返回那一轮的问题（「在卡片「…」上点了「…」」），取一次就清掉
-    func takePromotedAction() -> String? { impl.takePromotedAction() }
+    func takePromotedAction() -> String? { impl.output.takePromotedAction() }
     /// 刚因为点卡片按钮开了新的一轮：返回那一轮的问题（取一次就清掉），调用方记进对话记录
-    func takeActionRoundQuestion() -> String? { impl.takeActionRoundQuestion() }
-    var isRunning: Bool { impl.running }
+    func takeActionRoundQuestion() -> String? { impl.output.takeActionRoundQuestion() }
+    var isRunning: Bool { impl.output.running }
     /// 还在等确认的权限请求一律拒绝（插话时：用户说了新的要求，就是「不要这样做，听我的」）
     func declinePermissions() { impl.permissions.declinePermissions() }
-    func showError(_ message: String) { impl.showError(message) }
+    func showError(_ message: String) { impl.output.showError(message) }
     /// 权限确认：卡片栏顶上一张确认卡（琥珀），按 options 顺序出按钮（allow_* 主按钮 / 普通、reject_* 只有字），
     /// 点了回调 optionId；卡片关闭时回调 nil
     /// outlivesRound：这张确认卡不跟着这一轮结束而取消。后端来的权限请求一轮结束时会话那边就作废了，卡要跟着收；
@@ -151,9 +151,9 @@ final class AgentCard {
     /// 修改中：用这段文字（语音结果）发出
     func submitEdit(_ text: String) { impl.editor.submitEdit(text) }
     /// 第 index 句用户说的话
-    func userText(at index: Int) -> String? { impl.userText(at: index) }
+    func userText(at index: Int) -> String? { impl.flow.userText(at: index) }
     /// 去掉第 index 句及之后的所有轮次，换成新的一句
-    func rewind(to index: Int, with text: String) { impl.rewind(to: index, with: text) }
+    func rewind(to index: Int, with text: String) { impl.flow.rewind(to: index, with: text) }
     /// 中间一列的位置（CG）
     var frame: CGRect { impl.columnFrameCG }
     /// 追问语音进行中：输入胶囊右端变成 ↑（再点一下结束）。重说时语音结束却没有 submitEdit，自动退出重说
@@ -192,9 +192,9 @@ final class AgentCard {
     /// 有几轮（首问那轮也算）：接着问之前记下（接进来的就是第 roundCount 轮，从 0 数），「改成新对话」时 dropRounds(from:) 回到这里
     var roundCount: Int { impl.rounds.count }
     /// 去掉第 index 轮和之后的（不换上新的一句）：回到第 index - 1 轮做完时的样子（「改成新对话」）
-    func dropRounds(from index: Int) { impl.dropRounds(from: index) }
+    func dropRounds(from index: Int) { impl.flow.dropRounds(from: index) }
     /// 这一轮是在别的窗口长按接进来的：过程块第一行「接着问 · 带上了 Numbers「Q4 预算」的内容」+「改成新对话」（appendUser 之后调）
-    func markContinued(_ via: AgentRoundVia) { impl.markContinued(via) }
+    func markContinued(_ via: AgentRoundVia) { impl.flow.markContinued(via) }
     /// 点了「改成新对话」：调用方停掉这一轮、回滚、在原处另开
     var onSplit: (() -> Void)? { get { impl.onSplit } set { impl.onSplit = newValue } }
     /// 接着问：收着 / 右上角展开着 / 归档的拿到手边（near 附近，像刚问完一样）；已经在手边的不挪

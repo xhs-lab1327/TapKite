@@ -85,12 +85,12 @@ final class AgentCapsuleController {
         shell.bag.syncTokens()
         let noted = shell.noteBook.filledNotes
         let facts = AgentCapsuleFacts(
-            listening: shell.listening, running: shell.running, hasText: shell.capsule.hasText, carrying: !shell.bag.carried.isEmpty,
+            listening: shell.listening, running: shell.output.running, hasText: shell.capsule.hasText, carrying: !shell.bag.carried.isEmpty,
             picking: shell.bag.picking, noted: noted.map(\.title), editing: shell.editor.editingIndex, revoicing: shell.editor.revoicing,
             holdRevoice: shell.editor.holdRevoice, rounds: shell.rounds.count, waitingPermission: !shell.permissions.pending.isEmpty,
             pendingReplacement: shell.pendingReplacement)
         shell.capsule.allowsEmptySubmit = facts.carrying || !noted.isEmpty
-        shell.capsule.setMode(AgentCapsuleRules.mode(facts), running: shell.running, stopping: shell.stopping, canSubmit: canSubmit)
+        shell.capsule.setMode(AgentCapsuleRules.mode(facts), running: shell.output.running, stopping: shell.output.stopping, canSubmit: canSubmit)
         shell.capsule.setTools(shown: shell.bag.canCarry, full: shell.bag.carryFull, picking: shell.bag.picking, busy: shell.listening || shell.onCarryTool == nil, fullHelp: AgentCarryBag.carryFullHelp)
         shell.capsule.setPlaceholder(AgentCapsuleRules.placeholder(facts))
         shell.capsule.setChips(AgentCapsuleRules.chips(facts))

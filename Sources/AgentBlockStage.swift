@@ -236,7 +236,7 @@ final class AgentBlockStage {
             shell.conclusionKey = ""
         }
         guard !bad.isEmpty else { return }
-        Log.info("AI 卡片：块看不见（\(why)；第 \(shell.rounds.count) 轮，\(shell.running ? "在跑" : "停着")，\(shell.compact ? "精简卡" : "完整卡")，\(shell.isDocked ? "右上角" : "手边")）→ \(bad.joined(separator: "；")) → 已露出来")
+        Log.info("AI 卡片：块看不见（\(why)；第 \(shell.rounds.count) 轮，\(shell.output.running ? "在跑" : "停着")，\(shell.compact ? "精简卡" : "完整卡")，\(shell.isDocked ? "右上角" : "手边")）→ \(bad.joined(separator: "；")) → 已露出来")
         shell.flush(animated: false)
     }
 

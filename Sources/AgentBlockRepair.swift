@@ -62,7 +62,7 @@ final class AgentBlockRepair {
         guard !shell.isClosing, !shell.current.stopped, shell.onCardAction != nil else { return }
         Log.info("AI 卡片：\(items.count) 个看不懂的 tapkite 块交回 Agent 重写")
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.shell.isClosing, !self.shell.running else { return }
+            guard let self, !self.shell.isClosing, !self.shell.output.running else { return }
             let shell = self.shell
             shell.canvas.sendCanvasFix(AICardProtocol.repairMessage(items))
         }
