@@ -58,6 +58,10 @@ final class Desk {
     }
     /// 点了交回 Agent 的按钮以后，Agent 接着跑这一轮
     func answer(_ s: String) { shell.setRunning(true); text = s; shell.setMessage(s) }
+    static func card(_ json: String) -> AICard {
+        guard case .put(let c)? = AICardProtocol.parseBlock(json).first else { fatalError("没解析出卡片") }
+        return c
+    }
     func st(_ id: String) -> AICardState { shell.rounds.last { $0.states[id] != nil }!.states[id]! }
     func hand(_ target: String) -> AgentHandoff? { shell.handoffs[target] }
     /// 自动重试问了几次「做了吗」
@@ -497,6 +501,37 @@ do {
     check(back.droppedUnseen && back.dropped == "改线上了", "重新打开对话：还记得没看过")
     d.round(tap(timeCard))
     check(d.st("time").dropped == nil && !d.st("time").droppedUnseen, "又报上来：当新到的，不再算撤回")
+}
+
+section("在日报这类页面上点按钮、对话还在接回：不算等你确认")
+do {
+    /// 没有开着的卡：按记录重开一张（收着、还没接上），接上的回调留着不调
+    final class Host: RecordDriverHost {
+        let desk = Desk(connected: false)
+        var then: ((AgentCardShell) -> Void)?
+        func lookup(_ record: UUID) -> RecordLookup {
+            RecordLookup(exists: true, keepHistory: true, backendReady: true,
+                         turns: [.init(user: true, text: "约个时间"), .init(user: false, text: tap("[\(timeCard),\(roomCard)]"))])
+        }
+        func reopenOnShelf(_ record: UUID, hidden: Bool, draft: RecordDraft?, then: @escaping (AgentCardShell) -> Void) -> AgentCardShell? {
+            desk.round(tap("[\(timeCard),\(roomCard)]"))
+            desk.shell.conversationKey = record.uuidString
+            self.then = then
+            return desk.shell
+        }
+        func sendRecordText(_ text: String, to record: UUID, on shell: AgentCardShell) -> Bool { true }
+        func recordSteers(_ record: UUID, on shell: AgentCardShell) -> Bool { false }
+        func sendRecordEvent(_ event: RecordEvent, to record: UUID, on shell: AgentCardShell, interject: Bool) -> Bool { true }
+        func reveal(_ record: UUID) {}
+    }
+    let host = Host(), driver = RecordDriver(host: host), id = UUID()
+    let c = Desk.card(timeCard)
+    let r = driver.send(.action(AICardAgentRequest(conversation: id.uuidString, card: c, key: "o0:0", action: c.action(for: "o0:0")!)), to: id, from: nil)
+    check(r == .accepted && host.then != nil && host.desk.sent.isEmpty, "接了，会话还没接上、什么都没发（\(r)）")
+    check(host.desk.shell.undecidedCount == 2 && !RecordDriver.activity(host.desk.shell).needsUser, "两张都还没拍板，但你就在页面上看着：不写「等你确认」")
+    let quiet = Host(), auto = RecordDriver(host: quiet)
+    check(auto.event(RecordEvent(question: "自动任务有新情况：盯着评审区", prompt: "看一下", interject: false), to: id) == .reopened, "自动任务重开的")
+    check(RecordDriver.activity(quiet.desk.shell).needsUser, "你没在看：照旧催你拍板")
 }
 
 section("AgentColumnRules：多宽、多高、点在哪条边上")
