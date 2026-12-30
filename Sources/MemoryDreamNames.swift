@@ -4,7 +4,6 @@ import Foundation
 extension MemoryDream {
     typealias Facts = DreamFacts
     typealias CarryMark = DreamCarryMark
-    typealias CarryBrief = DreamCarryBrief
     typealias CarryItem = DreamCarryItem
     typealias CarryVerdict = DreamCarryVerdict
     static let quoteLimit = DreamText.quoteLimit
@@ -40,7 +39,6 @@ extension MemoryDream {
     static func readState() -> State { DreamStateStore.readState() }
     static func writeState(_ s: State) { DreamStateStore.writeState(s) }
 
-    typealias DismissedRef = DreamDismissedRef
     typealias DreamPlan = DreamRoundPlan
     typealias TidyTarget = DreamTidyTarget
     typealias TidyResult = DreamTidyResult

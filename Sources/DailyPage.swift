@@ -1475,15 +1475,15 @@ enum DreamResume {
         guard let driver else { return .failed("暂时无法在后台继续，请打开原对话。") }
         if driver.activity(of: id)?.running == true { return .failed("原对话正在处理其他请求，请稍后再试。") }
         // 日报写好以后情况可能变了（你已经回去接着办过、又出了要拍板的卡）：照现在的记录定，说不了就照实说该点哪个
-        let facts = MemoryDream.facts(rec)
-        switch MemoryDream.nextAction(facts) {
+        let facts = DreamFactRules.facts(rec)
+        switch DreamFactRules.nextAction(facts) {
         case .decide: return .failed("请打开原对话确认操作。")
         case .chat:
             // 只剩「回头再说」「助手最后在问」的：在等你发话；什么都不剩的：之后已经接着办完了
             return .failed(facts.hasHints ? "请打开原对话补充信息。" : "这项工作已有进展，请打开原对话查看。")
         case .resume: break
         }
-        let text = MemoryDream.resumeMessage(title: line?.title ?? MatterChat.plain(rec.title), facts: facts, line: line)
+        let text = DreamFactRules.resumeMessage(title: line?.title ?? MatterChat.plain(rec.title), facts: facts, line: line)
         switch driver.send(.text(text), to: id, from: origin) {
         case .accepted:
             Log.info("接着办（\(id.uuidString.prefix(8))）：交给 Agent 了")
