@@ -1,7 +1,7 @@
 # 每项自动测试至少查多少条，scripts/test.sh 核对。加了测试就把数改大；要改小，在提交说明里写「行为变更：…」
 ACPTests 154
 AgentSessionsTests 251
-CardProtocolTests 848
+CardProtocolTests 906
 ComposerTests 191
 DailyPageTests 627
 DreamProtocol 263

@@ -12,7 +12,7 @@
 // 画布那块用 WKWebView.takeSnapshot 的图贴上去。
 //
 // mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -framework WebKit -framework MapKit \
-//   Sources/AICardModel.swift Sources/AICardProtocol*.swift Sources/AIViewSpec.swift Sources/AICardViews.swift Sources/AIViewCard.swift Sources/AICanvas*.swift \
+//   Sources/AICardModel.swift Sources/AICardProtocol*.swift Sources/AIViewSpec.swift Sources/AICardView*.swift Sources/AIViewCard.swift Sources/AICanvas*.swift \
 //   Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/DesignSystem.swift Tests/ViewCardGallery/main.swift -o build/view-card-gallery && VIEW_GALLERY_DIR=/tmp/view-gallery ./build/view-card-gallery
 import Cocoa
 import CoreImage

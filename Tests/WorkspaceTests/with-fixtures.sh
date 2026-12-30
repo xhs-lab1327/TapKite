@@ -76,7 +76,7 @@ export_sample() {
 }
 export_sample DailyPageTests DAILY_PAGE_EXPORT_SAMPLE_DIR="$scratch/reports" "${reports[@]}" \
     -framework WebKit -framework MapKit Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift \
-    Sources/AICanvas*.swift Sources/AICardViews.swift Sources/RecordConversations.swift Sources/Daily*.swift
+    Sources/AICanvas*.swift Sources/AICardView*.swift Sources/RecordConversations.swift Sources/Daily*.swift
 export_sample MemoryPageTests TAPKITE_LIBRARY_FIXTURE_DIR="$scratch/library" "${reports[@]}" \
     Sources/MemorySources.swift Sources/MemoryPage.swift
 export_sample TasksPageTests TAPKITE_LIBRARY_FIXTURE_DIR="$scratch/library" \
