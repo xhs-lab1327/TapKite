@@ -8,7 +8,7 @@ swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -f
   Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
   Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Sources/History.swift Sources/TaskStore.swift \
   Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift Sources/TaskRecovery.swift Sources/DesignSystem.swift \
-  Sources/TasksPage.swift Tests/TasksPageTests/main.swift -o build/tasks-page-tests &&
+  Sources/TasksDisplay.swift Sources/TasksPageRecords.swift Sources/TaskDetailView.swift Sources/TasksPage.swift Tests/TasksPageTests/main.swift -o build/tasks-page-tests &&
   build/tasks-page-tests
 ```
 

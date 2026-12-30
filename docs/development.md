@@ -135,7 +135,7 @@ TAPKITE_UPDATES=1 ./build.sh fast     # 开发构建里也带上，用来试
 | `Sources/DailyPage.swift`、`DailyAgenda.swift`、`DailyArchive.swift`、`DailyMatter.swift`、`DailyReader.swift`、`DailySections.swift`、`DailyProjectsPage.swift` | 分栏选择事项、日报和周报。保留报告原文和卡片。工作摘要可展开至决策和原对话，项目进展按项目展开。事项支持查看时间线、来源与返回。可输入或听写追问草稿 |
 | `Sources/RecordConversations.swift` | 只凭一份对话记录显示的地方（日报页）让那份对话在后台接着办事的约定：`send` / `activity(of:)` / `reveal`、`activityChanged` 通知；实现的一方启动时设 `driver` |
 | `Sources/MarkdownText.swift` | 主窗口里显示 Markdown 的地方共用（对话记录、记忆页、日报页；缩进的子项缩进一格） |
-| `Sources/TasksPage.swift` | 自动任务的创建、启停、运行和上次结果（结果接在一份对话里的，取这一次运行追加的那一轮）。详情里能改「结果放在哪」。可查看探针、策略、失败和修复过程。任务移到废纸篓后保留原对话 |
+| `Sources/TasksPage.swift`、`TaskDetailView.swift`、`TasksDisplay.swift`、`TasksPageRecords.swift` | 列表页、点开一条的右栏、要显示什么（纯函数）、从清单读出来的记录。自动任务的创建、启停、运行和上次结果（结果接在一份对话里的，取这一次运行追加的那一轮）。详情里能改「结果放在哪」。可查看探针、策略、失败和修复过程。任务移到废纸篓后保留原对话 |
 | `Sources/TrackpadContacts.swift` | 触控板上此刻有哪些手指（按住说话时分辨按键弹起和真的抬手） |
 | `Sources/Permissions.swift` | AI 助手用到的系统权限（屏幕录制、文件夹、控制其它应用）的查询与申请 |
 | `Sources/PermissionGuide.swift`、`PermissionGuideModel.swift` | 权限引导条：`AIPermissions.openPane` 打开隐私面板后，在「系统设置」窗口底部贴一条（窗口位置用 CGWindowList 查，不要辅助功能权限）。辅助功能、屏幕录制两项条上有一行本应用，能直接拖进列表；其余几项只说该拨哪个开关。只在「系统设置」在最前面时露面，开好了（查得到的那几项）自己收起、回到本应用。`PermissionGuideModel` 是纯逻辑（每项要做什么、贴在哪、什么时候露面） |

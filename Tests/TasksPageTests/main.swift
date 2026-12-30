@@ -8,7 +8,7 @@
 //     Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
 //     Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Sources/History.swift Sources/TaskStore.swift \
 //     Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift Sources/TaskRecovery.swift Sources/DesignSystem.swift \
-//     Sources/TasksPage.swift Tests/TasksPageTests/main.swift -o build/tasks-page-tests && TASKS_PAGE_SNAPSHOT_DIR=/tmp/tapkite-settings ./build/tasks-page-tests
+//     Sources/TasksDisplay.swift Sources/TasksPageRecords.swift Sources/TaskDetailView.swift Sources/TasksPage.swift Tests/TasksPageTests/main.swift -o build/tasks-page-tests && TASKS_PAGE_SNAPSHOT_DIR=/tmp/tapkite-settings ./build/tasks-page-tests
 import Foundation
 import AppKit
 import SwiftUI
@@ -740,6 +740,62 @@ func reviewTaskScene(_ name: String, paused: Bool = false, retain: Bool = true, 
     if paused { scene.store.setEnabled(id, false, by: .user) }
     scene.selection = id
     return (scene, record)
+}
+
+section("页面上的几个判断：次序、能不能删、AI 服务提示、标题旁的状态、眼下连着几次出错") {
+    let timed = task("定时", .daily(hour: 9, minute: 0)) { $0.nextRun = date("2026-12-04 09:00") }
+    let sooner = task("更早", .daily(hour: 18, minute: 0)) { $0.nextRun = date("2026-12-03 18:00") }
+    let watch = task("条件", .condition(probe5)), off = task("停用", .daily(hour: 9, minute: 0), enabled: false)
+    eq(TasksDisplay.order([off, watch, timed, sooner]), [sooner.id, timed.id, watch.id, off.id], "定时（快到的在前）、条件、停用")
+    eq(TasksDisplay.order([]), [], "没有任务")
+
+    check(TasksDisplay.canRemove(timed, running: false), "没在跑：能删")
+    check(!TasksDisplay.canRemove(timed, running: true), "正在跑：不能删")
+    check(!TasksDisplay.canRemove(task("没收尾", .daily(hour: 9, minute: 0)) { $0.runningSince = now }, running: false), "记着在跑、还没收尾：不能删")
+
+    let blocked = task("起不来", .daily(hour: 9, minute: 0)) {
+        $0.attention = TaskAttention(since: now, why: "没登录", conversation: nil, needsService: true)
+    }
+    let needs = task("要处理", .daily(hour: 9, minute: 0)) { $0.attention = TaskAttention(since: now, why: "没修好", conversation: nil) }
+    check(TasksDisplay.serviceNotice(unsupported: nil, tasks: [timed, needs]) == nil, "不是 AI 起不来：不提示")
+    eq(TasksDisplay.serviceNotice(unsupported: nil, tasks: [timed, blocked])?.button, "检查 AI 服务", "有一条没能启动 AI")
+    eq(TasksDisplay.serviceNotice(unsupported: "Kimi", tasks: [blocked]),
+       TasksDisplay.ServiceNotice(text: "Kimi 不支持后台 AI 任务与自动整理。条件检查仍按原设置运行。", button: "切换 AI 服务"), "服务本身不支持的先说")
+
+    let retrying = task("等重试", .daily(hour: 9, minute: 0)) { $0.recovery = TaskRecovery(step: .retry, failures: [failA]) }
+    check(TasksDisplay.headerShowsStatus(needs, health: .danger, running: true), "在跑：总写")
+    check(!TasksDisplay.headerShowsStatus(needs, health: .danger, running: false), "提示块已经说了要处理：标题旁不重复")
+    check(TasksDisplay.headerShowsStatus(timed, health: .danger, running: false), "探针连着出错、没有提示块：写")
+    check(!TasksDisplay.headerShowsStatus(retrying, health: .warn, running: false), "提示块已经说了在补救：不重复")
+    check(TasksDisplay.headerShowsStatus(timed, health: .warn, running: false), "上次没成、没有提示块：写")
+    check(!TasksDisplay.headerShowsStatus(timed, health: .ok, running: false) && !TasksDisplay.headerShowsStatus(off, health: .off, running: false), "正常、停用：不写")
+
+    for n in 0...4 {
+        var s = TaskState(); s.probeErrors = n
+        eq(TasksDisplay.currentErrors(s), TasksDisplay.probeStreak(s) == nil ? 0 : n, "连着出错 \(n) 次")
+    }
+}
+
+section("页面上的记录：点开哪条读哪条；统计只在要看时算") {
+    let scene = makeScene("records", include: ["repo", "docs", "pdf"]), store = scene.store
+    defer { withExtendedLifetime(scene.clock) {} }
+    store.waitForRecords()
+    func find(_ prefix: String) -> UUID { store.tasks.first { $0.def.utterance.hasPrefix(prefix) }!.id }
+    let repo = find("每天早上九点"), pdf = find("下载文件夹")
+    var r = TasksPageRecords()
+    r.reload(store, selection: nil, withStats: false)
+    eq(r.latest.count, 3, "每条都有最近一次")
+    eq(r.latest[repo]?.started, date("2026-12-03 09:00"), "是最近的那次")
+    check(r.runs.isEmpty && r.checks.isEmpty, "没点开：不读详情")
+    eq(r.stats, TaskRunStats(), "没开任务设置：不算统计")
+    r.reload(store, selection: pdf, withStats: true)
+    eq(r.stats, store.runStats(days: 7), "开着任务设置：算近 7 天")
+    check(r.runs.count == 3 && r.runs.allSatisfy { $0.taskID == pdf }, "点开的那条的运行")
+    check(!r.checks.isEmpty && r.checks.allSatisfy { $0.taskID == pdf }, "条件任务带上检查")
+    r.reloadDetail(store, selection: repo)
+    check(r.runs.count == 7 && r.checks.isEmpty, "换成定时任务：没有检查")
+    r.reloadDetail(store, selection: UUID())
+    check(r.runs.isEmpty && r.checks.isEmpty, "任务已经不在：清空")
 }
 
 section("结果放在哪：「发回建它的那份对话」只有记着是哪份对话建的才出现在菜单里") {

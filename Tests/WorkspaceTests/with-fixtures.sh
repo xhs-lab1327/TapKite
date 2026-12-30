@@ -81,7 +81,7 @@ export_sample MemoryPageTests TAPKITE_LIBRARY_FIXTURE_DIR="$scratch/library" "${
     Sources/MemorySources.swift Sources/MemoryPage.swift
 export_sample TasksPageTests TAPKITE_LIBRARY_FIXTURE_DIR="$scratch/library" \
     Sources/TaskStore.swift Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift \
-    Sources/TaskRecovery.swift Sources/TasksPage.swift
+    Sources/TaskRecovery.swift Sources/TasksDisplay.swift Sources/TasksPageRecords.swift Sources/TaskDetailView.swift Sources/TasksPage.swift
 
 # 两轮各自由 run.sh 创建新的临时应用、HOME 和样例副本。仅复用本轮生成的可执行文件。
 workspace=("${clean[@]}" TAPKITE_WORKSPACE_BUILD="$scratch/workspace"

@@ -84,13 +84,16 @@
     },
     "Tasks": {
       "files": [
+        "TaskDetailView.swift",
         "TaskProbe.swift",
         "TaskRecovery.swift",
         "TaskScheduler.swift",
         "TaskStore.swift",
         "TaskTools.swift",
         "TaskWatcher.swift",
+        "TasksDisplay.swift",
         "TasksPage.swift",
+        "TasksPageRecords.swift",
         "UnattendedRun.swift"
       ],
       "tests": [
@@ -243,7 +246,8 @@
     "PermissionGuideModel.swift",
     "PointerHit.swift",
     "RecordConversations.swift",
-    "RecordDriveRules.swift"
+    "RecordDriveRules.swift",
+    "TasksDisplay.swift"
   ],
   "maxLines": 1500,
   "legacyLines": {
@@ -265,7 +269,6 @@
     "MemoryDream.swift": 3282,
     "MemoryPage.swift": 2325,
     "TaskTools.swift": 1513,
-    "TasksPage.swift": 1778,
     "TouchLayer.swift": 2835,
     "VoiceTyping.swift": 2717
   },

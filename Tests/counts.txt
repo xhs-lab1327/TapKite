@@ -22,7 +22,7 @@ PointerPressTests 151
 RecordDriverTests 96
 RouterTests 49
 RouteTests 237
-TasksPageTests 273
+TasksPageTests 301
 TaskTests 990
 TaskToolTests 588
 TaskWatchTests 237
