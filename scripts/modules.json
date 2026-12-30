@@ -4,6 +4,7 @@
       "files": [
         "ACPAgentTypes.swift",
         "ACPClient.swift",
+        "ACPEnvironment.swift",
         "ACPModelOptions.swift",
         "ACPOptionCatalog.swift",
         "ACPTypes.swift",
