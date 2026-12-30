@@ -31,3 +31,4 @@ VoiceTypingTests 167
 AnswerLogic 277
 DemosCompile 13
 WiringTests 11
+AgentShellTests 66

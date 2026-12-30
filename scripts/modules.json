@@ -23,6 +23,7 @@
       ],
       "tests": [
         "AnswerLogic",
+        "AgentShellTests",
         "RouteTests",
         "RecordDriverTests",
         "ACPTests",

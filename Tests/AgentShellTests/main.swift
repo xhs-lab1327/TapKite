@@ -1,0 +1,267 @@
+// AgentShellTests — Agent 对话卡片外壳（AgentCardShell 和从它拆出来的几块）的行为：不开窗口（卡片一直收在右上角的样子，不排位置）
+import Cocoa
+
+var passed = 0, failed = 0
+func check(_ ok: Bool, _ name: String, line: Int = #line) {
+    if ok { passed += 1 } else { failed += 1; print("✗ \(name)（第 \(line) 行）") }
+}
+func section(_ s: String) { print("— \(s)") }
+setvbuf(stdout, nil, _IONBF, 0)
+Log.toFile = false
+NSApplication.shared.setActivationPolicy(.prohibited)
+UserDefaults.standard.setVolatileDomain(["aiCardPileThreshold": 3, "aiCardRailSide": "auto", "aiCardColumnWidth": 0], forName: UserDefaults.argumentDomain)
+
+/// 让主线程转一会儿（定时器、asyncAfter 才会到）；cond 成立就提前回来
+@discardableResult
+func wait(_ limit: TimeInterval = 5, until cond: () -> Bool = { false }) -> Bool {
+    let end = Date().addingTimeInterval(limit)
+    while !cond() {
+        if Date() >= end { return cond() }
+        RunLoop.main.run(mode: .default, before: min(end, Date().addingTimeInterval(0.01)))
+    }
+    return true
+}
+
+func tap(_ s: String) -> String { "\n```tapkite\n" + s + "\n```\n" }
+let timeCard = #"{"id":"time","type":"choice","title":"挑一个时间","options":[{"title":"周三","actions":[{"title":"发邀请","do":"agent","style":"primary","say":"发周三的","done":"发了周三"}]},{"title":"周四","actions":[{"title":"发邀请","do":"agent","style":"primary","say":"发周四的","done":"发了周四"}]}]}"#
+let guestCard = #"{"id":"guests","type":"list","title":"嘉宾名单","rows":[{"title":"林夏","actions":[{"title":"催","do":"agent","say":"催林夏"}]},{"title":"唐一苇","actions":[{"title":"催","do":"agent","say":"催唐一苇"}]}]}"#
+let roomCard = #"{"id":"room","type":"confirm","title":"订会议室","body":"云栖厅，两小时","actions":[{"title":"订","do":"agent","style":"primary","say":"订云栖厅","busy":"在订…"},{"title":"不订","do":"deny"}]}"#
+
+/// 一张收着的卡：不排窗口，别的照常。sent 是交回 Agent 的隐藏消息
+final class Desk {
+    let shell: AgentCardShell
+    var sent: [String] = []
+    var flushes = 0
+    var text = ""
+    init(folder: Bool = true, retries: [TimeInterval] = [0.05, 0.05, 0.05], connected: Bool = true) {
+        let was = AgentCardShell.usesFolder
+        AgentCardShell.usesFolder = folder
+        shell = AgentCardShell(appBundleID: nil)
+        AgentCardShell.usesFolder = was
+        shell.dock = .shelf
+        shell.current.question = "约个时间"
+        shell.timing = AgentShellTiming(undo: 0.05, undoMax: 0.1, flip: 0.01, retries: retries)
+        if connected { shell.onCardAction = { [unowned self] in self.sent.append($0) } }
+        shell.onFlushed = { [unowned self] in self.flushes += 1 }
+    }
+    /// 一轮：说一段话（带卡片）、结束
+    func say(_ s: String) {
+        if !shell.running { text = ""; shell.setRunning(true) }
+        text += s
+        shell.setMessage(text)
+    }
+    func end() { shell.setRunning(false) }
+    func round(_ s: String) { say(s); end() }
+    func press(_ id: String, _ key: String) {
+        guard let a = shell.current.cards[id]?.action(for: key) else { check(false, "找不到按钮 \(id) \(key)"); return }
+        shell.cardAction(id, key: key, action: a)
+    }
+    /// 点了交回 Agent 的按钮以后，Agent 接着跑这一轮
+    func answer(_ s: String) { shell.setRunning(true); text = s; shell.setMessage(s) }
+    func st(_ id: String) -> AICardState { shell.rounds.last { $0.states[id] != nil }!.states[id]! }
+    func hand(_ target: String) -> AgentHandoff? { shell.handoffs[target] }
+    /// 自动重试问了几次「做了吗」
+    var asks: Int { sent.filter { $0.contains("做了吗") }.count }
+}
+
+// ================= 交回 Agent：等回报、自动重试 3 次 =================
+
+section("交回去、按时回报")
+do {
+    let d = Desk()
+    d.round("两个时间都行。" + tap("[\(timeCard),\(guestCard)]"))
+    d.press("time", "o0:0")
+    check(d.sent.count == 1 && d.sent[0].contains("status 报告 time"), "点了按钮：一条隐藏消息，说清按哪个 id 回报（\(d.sent)）")
+    check(d.hand("time")?.phase == .waiting && d.hand("time")?.key == "o0:0" && d.hand("time")?.tries == 0, "记下来等回报")
+    check(d.st("time").busy == ["o0:0"] && d.shell.isWorking && d.shell.isActive, "按钮在转圈，算在干活")
+    d.press("guests", "r1:0")
+    check(d.hand("guests#r1:0")?.cardId == "guests" && d.shell.handoffs.count == 2, "行内按钮按「卡片#行」各等各的")
+    check(d.shell.processLook.title == "催…" && d.shell.processLook.spinning, "过程块写最近按的那件（\(d.shell.processLook.title)）")
+    d.answer("好的。" + tap(#"{"op":"status","id":"guests#r1:0","ok":true,"line":"催过了"}"#))
+    check(d.hand("guests#r1:0") == nil && d.st("guests").done == ["r1:0"] && d.st("guests").busy.isEmpty, "只办好了一件：那一件收掉")
+    check(d.hand("time") != nil, "另一件还等着")
+    d.answer(tap(#"{"op":"status","id":"time","ok":true,"line":"邀请发出去了"}"#))
+    check(d.shell.handoffs.isEmpty && d.st("time").usedLine == "邀请发出去了" && d.st("time").done.contains("o0:0"), "回报办好了：不再等，用过的那行写结果")
+    d.end()
+    wait(0.2)
+    check(d.asks == 0 && d.shell.failedCount == 0, "没有自动重试")
+}
+
+section("没回报：自动问 3 次，还不行标琥珀")
+do {
+    let d = Desk(retries: [0.05, 0.06, 2])
+    d.round("挑一个。" + tap(timeCard))
+    d.press("time", "o1:0")
+    wait(1) { d.st("time").usedAt != nil }
+    d.answer("好。")
+    d.end()
+    var h = d.hand("time")
+    check(h?.phase == .retry && h?.tries == 0 && h?.reason == "没回报", "这一轮结束了没回报：等着重试（\(String(describing: h?.phase))）")
+    check(d.st("time").retryNote == "没回报 · 0.1 秒后自动重试", "卡上写多久后重试（\(d.st("time").retryNote ?? "nil")）")
+    check(d.st("time").busy == ["o1:0"] && d.st("time").failed == nil && d.shell.isWorking, "按钮照样转圈，不算没成功")
+    check(d.st("time").usedAt == nil && d.st("time").usedLine == nil && d.st("time").picked == nil && d.st("time").selected == 1, "已经收进「用过的」的拿回来，开着选的那个")
+    check(wait(until: { d.asks == 1 }), "到点自动问一次")
+    check(d.sent.last?.hasPrefix("【卡片操作】「挑一个时间」（id: time，点的是「发邀请」）做了吗？") == true, "问的是哪张卡、哪个按钮（\(d.sent.last ?? "")）")
+    h = d.hand("time")
+    check(h?.phase == .waiting && h?.tries == 1 && d.st("time").retryNote == "自动重试第 1 次…", "第 1 次（\(d.st("time").retryNote ?? "nil")）")
+    check(d.shell.rounds.count == 2, "自动问的不另开一轮")
+    d.answer("嗯。"); d.end()
+    check(wait(until: { d.asks == 2 }) && d.st("time").retryNote == "自动重试第 2 次…", "第 2 次")
+    d.answer(tap(#"{"op":"status","id":"time","ok":false,"line":"满房了"}"#))
+    check(d.hand("time")?.phase == .retry && d.st("time").retryNote == "满房了 · 2 秒后自动重试", "报了没成功：不等这一轮结束，马上排下一次（\(d.st("time").retryNote ?? "nil")）")
+    d.answer(tap(#"{"op":"status","id":"time","ok":false,"line":"真满了"}"#))
+    check(d.hand("time")?.phase == .retry && d.hand("time")?.reason == "真满了" && d.st("time").retryNote == "满房了 · 2 秒后自动重试", "等着重试时又报没成功：只换原因，次数不变")
+    d.end()
+    check(d.hand("time")?.phase == .retry, "这一轮结束：已经在等重试的不动")
+    check(wait(until: { d.asks == 3 }), "第 3 次")
+    d.answer("还是不行。"); d.end()
+    check(d.hand("time")?.phase == .failed && d.hand("time")?.tries == 3, "3 次用完：没成功")
+    let st = d.st("time")
+    check(st.failed == "没回报" && st.failedKey == "o1:0" && st.retried == 3 && st.retryNote == nil && st.busy.isEmpty, "标琥珀，写自动重试了几次")
+    check(d.shell.failedCount == 1 && d.shell.needsYou && !d.shell.isWorking && !d.shell.isActive, "要找你了，不算在干活")
+    check(d.shell.shelfStatus().line == "1 件没成功 · 点开看" && d.shell.shelfStatus().tone == .amber, "胶囊上写没成功（\(d.shell.shelfStatus().line)）")
+    d.shell.acknowledgeOutstanding()
+    check(d.shell.failedCount == 1 && !d.shell.needsYou && d.shell.shelfStatus().tone == .plain, "点开看过：还写着，不再琥珀")
+    d.answer(tap(#"{"op":"status","id":"time","ok":false,"line":"对方没空"}"#)); d.end()
+    check(d.st("time").failed == "对方没空" && d.hand("time")?.phase == .failed, "标了以后又报没成功：换掉写着的原因")
+    wait(0.2)
+    check(d.asks == 3, "不再自动问")
+    // 点「重试」
+    d.press("time", "o1:0")
+    check(d.asks == 4 && d.hand("time")?.phase == .waiting && d.hand("time")?.tries == 0, "点「重试」：先问做了没有，重新数 3 次")
+    check(d.st("time").busy == ["o1:0"] && d.st("time").failed == nil && d.st("time").failedKey == nil && d.st("time").retried == 0, "琥珀去掉、又在转圈")
+    d.answer("好。"); d.end()
+    check(d.hand("time")?.phase == .retry && d.hand("time")?.tries == 0, "还没回报：从第 1 次重新来")
+    d.answer(tap(#"{"op":"status","id":"time","ok":true,"line":"这回发出去了"}"#)); d.end()
+    check(d.shell.handoffs.isEmpty && d.st("time").usedAt != nil && d.st("time").usedLine == "这回发出去了" && d.st("time").picked?.option == 1, "晚到的「办好了」照样认，飞进「用过的」")
+    let n = d.sent.count
+    wait(0.3)
+    check(d.sent.count == n, "办好了：排着的那次重试不再问")
+}
+
+section("你停下的：不重试")
+do {
+    let d = Desk()
+    d.round(tap("[\(timeCard),\(guestCard)]"))
+    d.press("guests", "r0:0")
+    d.shell.setRunning(true)
+    d.shell.requestStop()
+    d.end()
+    check(d.shell.handoffs.isEmpty && d.st("guests").busy.isEmpty && d.st("guests").failed == nil, "点了 ■：按钮复原，不等了")
+    wait(0.2)
+    check(d.asks == 0, "不自动问")
+}
+
+section("后台还在跑：不算没回报")
+do {
+    let d = Desk()
+    d.round(tap(guestCard))
+    d.press("guests", "r0:0")
+    d.shell.setRunning(true)
+    d.shell.setBackgroundTasks(["催人"])
+    d.end()
+    check(d.hand("guests#r0:0")?.phase == .waiting && d.st("guests").retryNote == nil, "后台还有东西在跑：接着等")
+    d.answer(tap(#"{"op":"status","id":"guests#r0:0","ok":false,"line":"没接"}"#))
+    check(d.hand("guests#r0:0")?.phase == .retry, "报了没成功：照样排重试")
+    d.end()
+    wait(0.25)
+    check(d.asks == 0 && d.hand("guests#r0:0")?.phase == .retry && d.hand("guests#r0:0")?.tries == 0, "到点时后台还在跑：先不问，往后推")
+    check((d.hand("guests#r0:0")?.retryAt ?? 0) > CACurrentMediaTime() + 4, "推 5 秒")
+}
+
+section("Agent 说还在做")
+do {
+    let d = Desk(retries: [])
+    d.round(tap(guestCard))
+    d.press("guests", "r0:0")
+    d.answer("好。"); d.end()
+    check(d.hand("guests#r0:0")?.phase == .failed && d.st("guests").failed == "没回报" && d.st("guests").retried == 0, "不许自动重试时：第一次没回报就标琥珀")
+    d.answer(tap(#"{"op":"progress","id":"guests#r0:0","line":"打第二遍电话"}"#))
+    let h = d.hand("guests#r0:0")
+    check(h?.phase == .waiting && h?.progressAt != nil && d.st("guests").failed == nil && d.st("guests").busy == ["r0:0"], "说还在做：拉回「在办」")
+    check(d.st("guests").retryNote == "打第二遍电话", "卡上写进展")
+    d.end()
+    check(d.hand("guests#r0:0")?.phase == .waiting, "这一轮结束也不算没回报")
+    d.answer(tap(#"{"op":"progress","id":"guests"}"#))
+    check(d.st("guests").retryNote == "还在做…", "没带是哪一行：算到这张卡最近交出去的那件")
+}
+
+section("卡片撤回了、被更正了、没连上")
+do {
+    var d = Desk(retries: [0.05])
+    d.round(tap(guestCard))
+    d.press("guests", "r0:0")
+    d.answer(tap(#"{"op":"drop","id":"guests","why":"不办了"}"#))
+    check(d.shell.handoffs.isEmpty && d.st("guests").busy.isEmpty, "撤回了：不再等")
+    d.end(); wait(0.15)
+    check(d.asks == 0, "也不再问")
+
+    d = Desk(retries: [0.05, 0.05])
+    d.round(tap(guestCard))
+    d.press("guests", "r0:0")
+    d.answer("嗯。"); d.end()
+    d.shell.onCardAction = nil
+    check(wait(until: { d.hand("guests#r0:0")?.phase == .failed }), "到点时没连上 Agent：接着往下数，数完标琥珀")
+    check(d.st("guests").failed == "还没连上 Agent" && d.hand("guests#r0:0")?.tries == 2, "写没连上（\(d.st("guests").failed ?? "nil")）")
+    d.press("guests", "r0:0")
+    check(d.hand("guests#r0:0")?.phase == .failed, "没连上时点「重试」：不动")
+
+    d = Desk(connected: false)
+    d.round(tap(guestCard))
+    d.press("guests", "r0:0")
+    check(d.shell.handoffs.isEmpty && d.st("guests").failed == "还没连上 Agent，稍后再点", "没连上时点按钮：不交，写没连上")
+
+    d = Desk(retries: [0.05])
+    d.round(tap(guestCard))
+    d.press("guests", "r0:0")
+    d.answer("嗯。"); d.end()
+    d.shell.close(animated: false)
+    wait(0.15)
+    check(d.asks == 0, "关掉了：排着的重试不再问")
+}
+
+section("几件同时到点：合成一条问")
+do {
+    let d = Desk(retries: [0.05])
+    d.round(tap(guestCard))
+    d.press("guests", "r0:0")
+    d.press("guests", "r1:0")
+    d.answer("嗯。"); d.end()
+    check(wait(until: { d.asks > 0 }) && d.asks == 1 && d.sent.last?.contains("1. 「嘉宾名单」（id: guests#r0:0") == true && d.sent.last?.contains("2. 「嘉宾名单」（id: guests#r1:0") == true,
+          "一条里按交出去的先后写两件（\(d.sent.last ?? "")）")
+}
+
+section("一摞里一起交出去的")
+do {
+    let d = Desk(folder: false, retries: [0.05])
+    d.round(tap("[\(timeCard),\(roomCard)]"))
+    _ = d.shell.railModel()
+    check(d.shell.current.deckOn, "要拍板的 2 张：叠成一摞")
+    d.press("room", "a0")
+    d.press("time", "o0:0")
+    check(d.shell.handoffs.isEmpty && d.shell.batchTimes?.count == 2, "先放着，能撤销")
+    check(wait(until: { d.sent.count == 1 }) && d.shell.handoffs.count == 2, "到点一条交出去，各等各的（\(d.shell.handoffs.count)）")
+    func row(_ id: String) -> AgentDeckRow? { d.shell.current.deckRows.first { $0.id == id } }
+    check(row("room")?.phase == .sending && row("time")?.phase == .sending, "两行都在办")
+    d.answer(tap(#"{"op":"status","id":"room","ok":false,"line":"满了"}"#))
+    check(row("room")?.phase == .retrying && row("room")?.note == "满了 · 0.1 秒后自动重试", "没成功的那行写多久后重试（\(row("room")?.note ?? "nil")）")
+    check(d.st("room").retryNote == nil && d.st("room").picked == nil, "小字写在那一行上，不写在卡上")
+    d.answer(tap(#"{"op":"progress","id":"time","line":"在写邀请"}"#))
+    check(row("time")?.phase == .sending && row("time")?.note == "在写邀请" && d.st("time").retryNote == "在写邀请", "还在做：行上和卡上都写")
+    d.end()
+    check(wait(until: { d.asks == 1 }) && row("room")?.note == "自动重试第 1 次…" && row("room")?.phase == .sending, "到点问了，那一行写第几次")
+    d.answer("不行。"); d.end()
+    check(row("room")?.phase == .failed && row("room")?.note == nil && d.st("room").failed == "没回报" && d.st("room").retried == 1, "用完了：那一行琥珀")
+    check(d.shell.railModel().processed?.rows.first { $0.id == "room" }?.line == "没回报 · 自动重试了 1 次", "写自动重试了几次")
+    d.shell.rail.onEvent?(.deckRetry(id: "room"))
+    check(d.asks == 2 && row("room")?.phase == .sending && d.hand("room")?.phase == .waiting, "那一行点「重试」：再问")
+    d.shell.setRunning(true)
+    d.shell.requestStop()
+    d.end()
+    check(row("room")?.phase == .failed && d.st("room").failed == "停下了" && d.hand("room")?.phase == .failed, "停下了：那一行琥珀写「停下了」，还能重试")
+    d.answer(tap(#"{"op":"drop","id":"room","why":"改线上了"}"#)); d.end()
+    check(d.hand("room") == nil && row("room")?.phase == .done && row("room")?.note == "改线上了", "撤回了：那一行当办完了，写原因")
+}
+
+print(failed == 0 ? "全部通过：\(passed) 项" : "失败 \(failed) 项（通过 \(passed) 项）")
+exit(failed == 0 ? 0 : 1)
