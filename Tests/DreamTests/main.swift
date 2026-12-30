@@ -10,8 +10,8 @@
 // 再用造的 Claude Code / Codex 会话和 git 仓库跑一遍全流程，产物也写到独立临时目录
 //   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift \
 //     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift \
-//     Sources/MemoryEvidence.swift Sources/History.swift Sources/Matters.swift Sources/DreamGuard.swift Sources/DreamReport.swift \
-//     Sources/MemoryDream.swift Sources/AgentSessions.swift Sources/DreamProjects.swift Tests/DreamTests/main.swift -o build/dream-tests && ./build/dream-tests
+//     Sources/MemoryEvidence.swift Sources/History.swift Sources/Matters.swift Sources/Dream*.swift \
+//     Sources/MemoryDream*.swift Sources/AgentSession*.swift Tests/DreamTests/main.swift -o build/dream-tests && ./build/dream-tests
 // 不开 Agent 会话、不调模型、不读写 ~/tapkite 和真的对话记录：记忆、事项、日报、对话记录都建在临时目录里（AgentMemory.root 换成临时目录，
 // History 用临时目录里的那份，MemoryDream 的对话记录和后端都换成假的）
 import Foundation

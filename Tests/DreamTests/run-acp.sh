@@ -11,8 +11,8 @@ cat Sources/ACPClient.swift Tests/DreamTests/Protocol/main.swift > "$t/main.swif
 swiftc -j 4 -swift-version 5 -target arm64-apple-macos14.0 -Onone \
     Sources/Core.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
     Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Sources/MemoryEvidence.swift \
-    Sources/History.swift Sources/Matters.swift Sources/DreamGuard.swift Sources/DreamReport.swift Sources/MemoryDream.swift \
-    Sources/AgentSessions.swift Sources/DreamProjects.swift "$t/main.swift" -o "$t/checks"
+    Sources/History.swift Sources/Matters.swift Sources/Dream*.swift Sources/MemoryDream*.swift \
+    Sources/AgentSession*.swift "$t/main.swift" -o "$t/checks"
 # isExecutableFile 也会检查 process-exec。只额外允许临时目录里无任何执行内容的空文件通过检查。
 env -i HOME="$t/home" CFFIXED_USER_HOME="$t/home" TMPDIR="$t/tmp/" LANG=en_US.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin \
     /usr/bin/sandbox-exec -p "(version 1)(allow default)(deny network*)(deny device-microphone)(deny process-exec)(allow process-exec (literal \"$t/checks\")(literal \"$t/home/.local/bin/node\"))" "$t/checks"
