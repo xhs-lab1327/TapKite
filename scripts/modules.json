@@ -32,7 +32,8 @@
         "DreamProtocol",
         "MCPDiscovery",
         "DemosCompile",
-        "WiringTests"
+        "WiringTests",
+        "UIBaseline"
       ]
     },
     "Cards": {
@@ -51,7 +52,8 @@
         "AnswerLogic",
         "DailyPageTests",
         "MCPDiscovery",
-        "DemosCompile"
+        "DemosCompile",
+        "UIBaseline"
       ]
     },
     "Memory": {
@@ -79,7 +81,8 @@
         "MemoryPageTests",
         "AgentSessionsTests",
         "DailyPageTests",
-        "DreamProtocol"
+        "DreamProtocol",
+        "UIBaseline"
       ]
     },
     "Tasks": {
@@ -97,7 +100,8 @@
         "TaskTests",
         "TaskToolTests",
         "TaskWatchTests",
-        "TasksPageTests"
+        "TasksPageTests",
+        "UIBaseline"
       ]
     },
     "Voice": {
@@ -125,7 +129,8 @@
       "tests": [
         "ComposerTests",
         "OfflineCoordinator",
-        "DemosCompile"
+        "DemosCompile",
+        "UIBaseline"
       ]
     },
     "Gestures": {
@@ -175,7 +180,8 @@
         "MemoryPageTests",
         "TasksPageTests",
         "DemosCompile",
-        "WiringTests"
+        "WiringTests",
+        "UIBaseline"
       ]
     },
     "Onboarding": {
@@ -196,7 +202,8 @@
       "tests": [
         "PermissionGuideTests",
         "OfflineACP",
-        "DemosCompile"
+        "DemosCompile",
+        "UIBaseline"
       ]
     },
     "App": {
@@ -208,7 +215,8 @@
       "tests": [
         "WiringTests",
         "OfflineCoordinator",
-        "OfflineACP"
+        "OfflineACP",
+        "UIBaseline"
       ]
     },
     "Shared": {
