@@ -41,7 +41,7 @@ final class AgentLiveUpdates {
     /// 最近 2 秒在画布里拖过、点过；自己点开了某个选项还没执行；正在给它写标注 / 写了还没发
     func isOperated(_ id: String, _ st: AICardState) -> Bool {
         // 卡片夹：阅读区里正读的那张一直算在操作 —— 新版不在你眼前换，顶上提示「有更新 · 换上」
-        if shell.folderMode && shell.folderReading == id && shell.rail.shown(id) != nil { return true }
+        if shell.folderMode && shell.folder.folderReading == id && shell.rail.shown(id) != nil { return true }
         if hoverHolds(id) { return true }
         // 在画布里拖、点（随航触摸时指针是藏着的，也算）：最近 timing.hoverHold 秒内动过
         if let t = shell.canvas.canvasInteracted[id], CACurrentMediaTime() - t < shell.timing.hoverHold { return true }
@@ -327,7 +327,7 @@ final class AgentLiveUpdates {
         let r = shell.current
         if shell.folderMode {
             guard r.states[id] != nil else { return }
-            shell.openInFolder(id)
+            shell.folder.openInFolder(id)
             return
         }
         guard let st = r.states[id], let c = r.cards[id], !st.removed else { return }
@@ -344,7 +344,7 @@ final class AgentLiveUpdates {
             pendingReveal = id
         } else {
             let n = r.allIDs.filter { r.cards[$0]?.isDecision == false && r.states[$0]?.dropped == nil && r.states[$0]?.stale == false }.count
-            let mode = shell.railMode(r, results: n)
+            let mode = shell.railContent.railMode(r, results: n)
             if !c.isDecision && mode == .rows { st.expanded = true } else { st.collapsed = false }
             if !c.isDecision && mode == .pile { r.pileTop = id }
             flashPending.insert(id)

@@ -208,18 +208,13 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 用来照看那部分还没删的代码（railModel、摞、一摞要拍板的）——等「拍板挪到对话下面」做完一起删
     static var usesFolder = true
     let folderMode = AgentCardShell.usesFolder
-    /// 阅读区里正读的那张（nil = 没点开）
-    private(set) var folderReading: String?
-    /// 你关掉过阅读区的那几张：不再自己点开（权限确认、等你拍板的会自己点开一次）
-    private var folderDismissed: Set<String> = []
-    /// 阅读区里那张是在等你拍板时读着的：拍完、办好了就让给下一张等你的，没有就收起（和以前「用完飞进用过的」一样不留在眼前）；
-    /// 从「已完成」里点开看的不算
-    private var folderWasWaiting = false
     /// 指针被触摸藏起来了（随航点完，指针停在卡上不该算在操作）；启动时由 AppWiring 接上
     static var pointerHiddenByTouch: () -> Bool = { false }
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var railContent = AgentRailContent(self)
+    private(set) lazy var folder = AgentFolderController(self)
     private(set) lazy var composer = AgentCapsuleController(self)
     private(set) lazy var editor = AgentQuestionEditor(self)
     private(set) lazy var permissions = AgentPermissionCards(self)
@@ -652,7 +647,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         rounds.append(r)
         permissions.carryConfirms(into: r)
         // 阅读区里正读着、这一轮没带过来的那张（你打字开的一轮最多带 8 张）：拿到这一轮，不然它的按钮按不动
-        if folderMode, let id = folderReading, r.cards[id] == nil { bringBack([id]) }
+        if folderMode, let id = folder.folderReading, r.cards[id] == nil { bringBack([id]) }
         live.resetLive()
         stream.reset()
         lastMessage = nil
@@ -1340,9 +1335,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                 flush(animated: true)
             case .pick(let id):
                 // 再点正读的那一行 = 收起
-                if folderReading == id { closeFolderReading() } else { openInFolder(id) }
+                if folder.folderReading == id { folder.closeFolderReading() } else { folder.openInFolder(id) }
             case .close:
-                closeFolderReading()
+                folder.closeFolderReading()
             }
         case .select(let id, let i):
             guard let st = r.states[id] else { return }
@@ -1368,7 +1363,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             guard let st = r.states[id], let c = r.cards[id] else { return }
             // 「收起」模式下的结果卡：点一行展开这一张（再点收回）；其它照常单张收起 / 展开
             let n = r.allIDs.filter { r.cards[$0]?.isDecision == false && r.states[$0]?.dropped == nil && r.states[$0]?.stale == false }.count
-            let rows = !c.isDecision && railMode(r, results: n) == .rows
+            let rows = !c.isDecision && railContent.railMode(r, results: n) == .rows
             if rows { st.expanded.toggle() } else { st.collapsed.toggle() }
             // 展开了收成一行的那张 = 看过（收起不算）
             if rows ? st.expanded : !st.collapsed { st.markSeen() }
@@ -1395,7 +1390,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             Log.info("AI 卡片：卡片栏换成「\(m.title)」")
             flush(animated: true)
         case .pileMove(let d):
-            let ids = railModel().results.map(\.id)
+            let ids = railContent.railModel().results.map(\.id)
             let i = ids.firstIndex(of: r.pileTop ?? "") ?? 0
             let j = min(max(0, i + d), ids.count - 1)
             guard ids.indices.contains(j), j != i else { return }
@@ -1645,7 +1640,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         }
         // 摞着的：关的是最上面那张 → 下一张顶上来（没有下一张就上一张）
         if r.pileTop == id {
-            let ids = railModel().results.map(\.id)
+            let ids = railContent.railModel().results.map(\.id)
             if let i = ids.firstIndex(of: id) { r.pileTop = ids.indices.contains(i + 1) ? ids[i + 1] : i > 0 ? ids[i - 1] : nil }
         }
         st.ignored = true
@@ -2683,7 +2678,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 「下一个等你的」露不露（右上角展开的完整卡、有别的在等你）
     private var showsNextRow: Bool { nextWaiting != nil && dock == .expanded && !compact }
 
-    private var isDocked: Bool { if case .docked = placement { return true } else { return false } }
+    var isDocked: Bool { if case .docked = placement { return true } else { return false } }
 
     /// 往前的每一轮：内容没变就用上次做好的（结论要渲染 Markdown；几十轮的对话每开一轮、每次卡片状态变都全部重做一遍就卡）
     private func historyItem(_ r: AgentShellRound) -> AgentHistoryItem {
@@ -2957,310 +2952,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         return m
     }
 
-    /// 卡片栏这一刻的样子：等你确认的 → 决策卡（这一轮的，再是带过来的）→ 结果卡（同上）→ 用过的；
-    /// 结果卡摊开 / 一行行 / 摞起 / 两列，栏头（≥ 3 张时）
-    // MARK: 卡片夹
-
-    /// 卡片夹里的一张：在哪一轮、是不是眼前这一轮的（不是的只能看，点开时还活着的先拿回这一轮）
-    private func folderLookup(_ id: String) -> (card: AICard, state: AICardState, current: Bool)? {
-        let r = current
-        if let c = r.cards[id], let st = r.states[id] { return (c, st, true) }
-        guard let o = rounds.dropLast().last(where: { $0.cards[id] != nil }), let c = o.cards[id], let st = o.states[id] else { return nil }
-        return (c, st, false)
-    }
-
-    private func folderUsed(_ st: AICardState, _ now: Date) -> Bool {
-        st.busy.isEmpty && (st.usedAt.map { now.timeIntervalSince($0) >= M.usedDelay } ?? false)
-    }
-
-    /// 清单里摆什么：眼前这一轮的（权限确认、这一轮的、带过来的），再是更早几轮里这一轮没有的（同一个 id、同一个标题只留最新的一张）
-    func folderItems() -> [AgentFolderSort.Item] {
-        let r = current
-        let now = Date()
-        var out: [AgentFolderSort.Item] = []
-        var seen = Set<String>(), titles = Set<String>()
-        func add(_ id: String, _ c: AICard, _ st: AICardState, permission: Bool, earlier: Bool) {
-            guard seen.insert(id).inserted else { return }
-            if !c.title.isEmpty { titles.insert(c.title) }
-            let used = folderUsed(st, now)
-            var it = AgentFolderSort.Item(id: id, card: c, state: st, used: used, permission: permission, earlier: earlier)
-            if AgentFolderSort.place(c, st, used: used, permission: permission) != .now { it.doneLine = AIUsedItem(card: c, state: st).line }
-            out.append(it)
-        }
-        let carried = Set(r.carried)
-        for id in r.permIDs { if let c = r.cards[id], let st = r.states[id] { add(id, c, st, permission: true, earlier: false) } }
-        for id in r.allIDs + r.rowCarried { if let c = r.cards[id], let st = r.states[id] { add(id, c, st, permission: false, earlier: carried.contains(id)) } }
-        // 更早的几轮：从近到远；这一轮已经有的（带过来的、同一个 id 又报了的）、被后来同名的卡顶掉的不重复摆
-        for o in rounds.dropLast().reversed() {
-            for id in o.allIDs {
-                guard !seen.contains(id), !seen.contains(r.resolve(id)), let c = o.cards[id], let st = o.states[id] else { continue }
-                if !c.title.isEmpty, titles.contains(c.title), AICardReplay.isLive(st) { seen.insert(id); continue }
-                add(id, c, st, permission: false, earlier: true)
-            }
-        }
-        return out
-    }
-
-    /// 计划里卡片还没出来的几件：这一轮还在跑时第一件算正在做、后面的排着；跑完了还没出来的写「没做出来」
-    func folderTasks() -> [AgentFolderSort.Task] {
-        let r = current
-        var first = true
-        return r.cardPlan.compactMap { t in
-            guard r.cards[r.resolve(t.id)] == nil else { return nil }
-            defer { first = false }
-            return AgentFolderSort.Task(id: t.id, title: t.title, phase: running ? (first ? .doing("") : .queued) : .missed)
-        }
-    }
-
-    func folderList() -> AgentFolderList {
-        AgentFolderSort.list(picked: current.folderTab, tasks: folderTasks(), planned: current.cardPlan.count, items: folderItems(), reading: folderReading)
-    }
-
-    /// floor：点开时整块至少这么高（对话那一列的高度）
-    func folderModel(floor: CGFloat) -> AgentFolderModel {
-        let r = current
-        let now = Date()
-        let items = folderItems()
-        // 等你确认的权限、等你拍板的：没有别的在读时自己点开第一张（你关掉过的不再点开）
-        if folderReading == nil {
-            let waiting = items.filter { AgentFolderSort.place($0.card, $0.state, used: $0.used, permission: $0.permission) == .waiting && !folderDismissed.contains($0.id) }
-            if let w = waiting.first(where: { $0.permission }) ?? waiting.first { folderReading = w.id; folderWasWaiting = true }
-        }
-        if let id = folderReading, folderLookup(id) == nil { folderReading = nil }
-        func waitingNext() -> String? {
-            let w = items.filter { AgentFolderSort.place($0.card, $0.state, used: $0.used, permission: $0.permission) == .waiting && !folderDismissed.contains($0.id) }
-            return (w.first(where: { $0.permission }) ?? w.first)?.id
-        }
-        // 等你拍板时读着的那张拍完了：让给下一张等你的，没有就收起
-        if let id = folderReading, let it = items.first(where: { $0.id == id }) {
-            let place = AgentFolderSort.place(it.card, it.state, used: it.used, permission: it.permission)
-            if place == .waiting { folderWasWaiting = true }
-            else if folderWasWaiting {
-                folderWasWaiting = false
-                if place == .decided || place == .closed || place == .withdrawn { folderReading = waitingNext() }
-            }
-        }
-        var m = AgentFolderModel()
-        m.floor = floor
-        m.list = AgentFolderSort.list(picked: r.folderTab, tasks: folderTasks(), planned: r.cardPlan.count, items: items, reading: folderReading)
-        if let id = folderReading, let (c, st, mine) = folderLookup(id) {
-            opener.checkMissing(c, st)
-            let perm = r.permIDs.contains(id)
-            let place = AgentFolderSort.place(c, st, used: folderUsed(st, now), permission: perm)
-            var mode: AICardView.Mode = .full
-            var ignorable = false
-            switch place {
-            case .waiting:
-                ignorable = mine && !perm && st.usedAt == nil && st.busy.isEmpty
-                m.caption = "现状 · 等你拍板"
-            case .now:
-                // 结果卡标题那行的小「关掉」（一个 ×）这里先不放：紧挨着阅读区自己的关闭，两个 × 分不清
-                m.caption = "现状"
-            case .decided:
-                mode = .readOnly
-                m.caption = "已完成 · 你拍板的"
-            case .finished:
-                mode = .readOnly
-                m.caption = "已完成 · 办完的"
-            case .closed:
-                // 你关掉 / 忽略的：点开照样能按，标题那行有「放回去」
-                ignorable = mine && !st.ended && st.busy.isEmpty
-                m.caption = "已完成 · 你关掉的"
-            case .withdrawn:
-                mode = .readOnly
-                m.caption = "已完成 · 撤回的 · 只能看"
-            }
-            if !mine { mode = .readOnly; ignorable = false }
-            m.reading = AgentRailEntry(id: id, card: c, state: st, mode: mode, previousRound: mine && r.carried.contains(id), unseen: false, ignorable: ignorable)
-        }
-        return m
-    }
-
-    /// 卡片夹时交给卡片栏的：清单 + 点开的那张，再加卡片下面的标注（跟在点开的那张下面；别的卡的标注开头写卡片标题）
-    func folderRailModel(floor: CGFloat) -> AgentRailModel {
-        var m = AgentRailModel()
-        m.folder = folderModel(floor: floor)
-        m.notes = noteBook.railNotes
-        return m
-    }
-
-    /// 在阅读区里读这一张：留在前面几轮、还活着的先拿回眼前这一轮（按钮才按得动）；算看过
-    func openInFolder(_ id: String) {
-        guard folderMode, let found = folderLookup(id) else { return }
-        if !found.current, AICardReplay.isLive(found.state) { bringBack([id]) }
-        folderReading = id
-        folderWasWaiting = false
-        folderDismissed.remove(id)
-        live.notices.removeAll { $0.id == id }
-        if found.state.markSeen() { notifyStateChanged() }
-        flush(animated: true)
-    }
-
-    /// 眼前等你拍板的都当成你关过阅读区的（测试用：后面不再自己点开）
-    func folderDismissAll() {
-        folderDismissed.formUnion(folderItems().map(\.id))
-        folderReading = nil
-    }
-
-    func closeFolderReading() {
-        guard let id = folderReading else { return }
-        folderReading = nil
-        folderWasWaiting = false
-        folderDismissed.insert(id)
-        flush(animated: true)
-    }
-
-    func railModel() -> AgentRailModel {
-        let r = current
-        let now = Date()
-        let carried = Set(r.carried)
-        // 点了按钮、交回 Agent 还在办的（busy）：留在原处转圈，不进「用过的」—— 进去就打绿勾、写「办好了」那行字，和「处理中…」对不上；回报了才进
-        func used(_ st: AICardState) -> Bool { st.busy.isEmpty && (st.usedAt.map { now.timeIntervalSince($0) >= M.usedDelay } ?? false) }
-        func entry(_ id: String, mode: AICardView.Mode) -> AgentRailEntry? {
-            guard let c = r.cards[id], let st = r.states[id] else { return nil }
-            opener.checkMissing(c, st)
-            return AgentRailEntry(id: id, card: c, state: st, mode: mode, previousRound: carried.contains(id),
-                                  unseen: mode != .readOnly && st.isUnseen)
-        }
-        var m = AgentRailModel()
-        var usedIDs: [String] = []
-        for id in r.permIDs {
-            guard let st = r.states[id] else { continue }
-            if used(st) { usedIDs.append(id) } else if let e = entry(id, mode: st.collapsed ? .collapsed : .full) { m.top.append(e) }
-        }
-        let ids = r.allIDs
-        let live = ids.filter { r.states[$0].map(AICardReplay.isLive) == true }
-        // 单独排着、还没拍的决策卡：标题那行一个小「忽略」（一摞只剩一张、照常展开时也有）
-        func ignorable(_ e: AgentRailEntry) -> AgentRailEntry {
-            var e = e
-            e.ignorable = e.card.isDecision && !r.permIDs.contains(e.id) && e.state.usedAt == nil && e.state.busy.isEmpty && e.state.deckPending == nil
-            return e
-        }
-        // 一摞：要你拍板的 ≥ 2 张叠起来（权限确认卡不进、单独在最上面）；拍过板的在「处理过」里，不再当卡片排
-        deck.updateDeckOn(r)
-        let deckIDs = r.deckOn ? deck.syncDeck(r) : []
-        let rowIDs = Set(r.deckRows.map(\.id))
-        for id in live where r.cards[id]?.isDecision == true && !used(r.states[id]!) && !deckIDs.contains(id) && !rowIDs.contains(id) {
-            if let e = entry(id, mode: r.states[id]!.collapsed ? .collapsed : .full) { m.top.append(ignorable(e)) }
-        }
-        if deckIDs.count >= 2 {
-            let top = r.states[deckIDs[0]]
-            m.deck = AgentRailModel.Deck(cards: deckIDs.compactMap { entry($0, mode: r.deckSpread && r.states[$0]?.collapsed == true ? .collapsed : .full) },
-                                         index: r.deckRows.count + 1,
-                                         total: r.deckRows.count + deckIDs.count, spread: r.deckSpread, later: top?.deferred ?? false,
-                                         canDefer: top?.deckPending == nil && top?.busy.isEmpty == true,
-                                         canIgnore: top?.deckPending == nil && top?.busy.isEmpty == true && top?.usedAt == nil)
-        } else if let only = deckIDs.first, let e = entry(only, mode: r.states[only]!.collapsed ? .collapsed : .full) {
-            m.top.append(ignorable(e))       // 只剩一张：照常展开（点了照样先待发、和同一批一起交出去）；小「忽略」照样有
-        }
-        if !r.deckRows.isEmpty { m.processed = processedModel(r, remaining: deckIDs.count) }
-        m.notes = noteBook.railNotes
-        if let o = r.openRow, r.deckRows.contains(where: { $0.id == o && $0.phase != .pending }) { m.openRow = entry(o, mode: .readOnly) }
-        let resultIDs = live.filter { r.cards[$0]?.isDecision == false }
-        let mode = railMode(r, results: resultIDs.count)
-        for id in resultIDs {
-            guard let st = r.states[id] else { continue }
-            let col = mode == .rows ? !st.expanded : st.collapsed
-            if var e = entry(id, mode: mode == .pile ? .full : col ? .collapsed : .full) {
-                e.ignorable = st.busy.isEmpty      // 结果卡：标题那行一个小「关掉」
-                m.results.append(e)
-            }
-            if st.isUnseen { m.unseen.insert(id) }
-        }
-        if mode == .pile && !m.results.isEmpty {
-            // 最上面那张：上次翻到的；没有就挑第一张有更新没看的，再没有就第一张
-            var i = m.results.firstIndex { $0.id == r.pileTop } ?? -1
-            if i < 0 { i = m.results.firstIndex { m.unseen.contains($0.id) } ?? 0; r.pileTop = m.results[i].id }
-            m.layout = .pile(top: i)
-        } else if mode == .list && m.results.count >= spreadMin && !isDocked && AgentRail.twoRoom(visible: visibleFrame, column: columnWidth) {
-            m.layout = .two      // 右上角展开时不分两列
-        }
-        // 你打字开的这一轮没带过来的几张：写明还有几张、哪几张，点了拿回来（不让卡片数悄悄变少）
-        let left = leftBehindIDs
-        if !left.isEmpty {
-            m.leftBehind = AgentRailModel.LeftBehind(count: left.count, titles: left.compactMap { id in rounds.last(where: { $0.cards[id] != nil })?.cards[id]?.title })
-        }
-        let deckCount = m.deck?.cards.count ?? 0
-        if m.top.count + deckCount + m.results.count >= 3 {
-            // 一摞里能按的都按完了、正要走的那张不算「等你」
-            let deckWaiting = m.deck?.cards.filter { $0.state.usedAt == nil }.count ?? 0
-            let waiting = m.top.filter { $0.state.usedAt == nil && $0.state.busy.isEmpty && $0.state.failed == nil }.count + deckWaiting
-            m.header = AgentRailModel.Header(count: m.top.count + deckCount + m.results.count, waiting: waiting, mode: mode)
-        }
-        for id in ids where !rowIDs.contains(id) {    // 一摞里拍过板的在「处理过」里，不进「用过的」
-            guard let c = r.cards[id], let st = r.states[id], !st.removed else { continue }   // 没看过就撤回的：直接拿掉
-            if (c.isDecision && used(st)) || st.dropped != nil || st.stale || st.ignored || st.ended { usedIDs.append(id) }
-        }
-        // 用过的按用完的先后排（撤回了 / 过时了的按到达顺序跟在后面）
-        usedIDs.sort { a, b in
-            let ta = r.states[a]?.usedAt ?? .distantFuture, tb = r.states[b]?.usedAt ?? .distantFuture
-            return ta < tb
-        }
-        m.used = usedIDs.compactMap { id in
-            guard let c = r.cards[id], let st = r.states[id] else { return nil }
-            return AIUsedItem(card: c, state: st)
-        }
-        // 点开看原卡：只读；忽略了的只是收起来，点开照样能按（按了就不算忽略了，见 cardAction）
-        if let o = r.openUsed, usedIDs.contains(o), let ost = r.states[o], ost.dropped == nil {
-            m.openUsed = entry(o, mode: ost.ignored && !ost.stale ? .full : .readOnly)
-            // 关掉了的结果卡、忽略了的决策卡点开：标题那行一个「放回去」（不小心点了忽略 / 关掉，能反悔）
-            if ost.ignored, !ost.stale, !ost.ended, ost.busy.isEmpty { m.openUsed?.ignorable = true }
-        }
-        // 精简卡：只开一张（要你拍板的优先），没有栏头、用过的、底边那条
-        // （自己展开的卡以前只开一张；现在和完整卡一样全摆出来）
-        // 底边那条：新到的 / 看过的卡在看不见的地方更新了
-        let ns = self.live.notices.filter { n in r.states[n.id].map { $0.dropped == nil && !$0.stale } ?? false }
-        if let first = ns.first, let last = ns.last {
-            let up = rail.shown(first.id)?.above ?? rail.pileTopID.flatMap { rail.shown($0)?.above } ?? false
-            m.notice = AgentRailModel.Notice(text: ns.allSatisfy(\.update) ? "更新了 \(ns.count) 张" : "新到 \(ns.count) 条", line: last.line, up: up)
-        }
-        return m
-    }
-
-    /// 「处理过 N 件」：每件一行（待发 / 在做 / 等着重试 / 办好了 / 没成功），上面一行右边写还剩几件、几件没成功
-    private func processedModel(_ r: AgentShellRound, remaining: Int) -> AgentProcessedModel {
-        func line(_ row: AgentDeckRow, _ st: AICardState?) -> String {
-            switch row.phase {
-            case .pending: return row.action.title + " · 待发"
-            case .sending: return row.note ?? (row.action.busy ?? "处理中…")
-            case .retrying: return row.note ?? "等着自动重试"
-            case .done: return row.note ?? st?.statusLine ?? row.action.done ?? row.action.title
-            case .failed:
-                let n = handoffs.values.first { $0.inDeck && $0.cardId == row.id && $0.key == row.key }?.tries ?? 0
-                return (st?.failed ?? "没成功") + (n > 0 ? " · 自动重试了 \(n) 次" : "")
-            }
-        }
-        let rows = r.deckRows.map { row -> AgentProcessedModel.Row in
-            let t = r.cards[row.id]?.title ?? ""
-            return .init(id: row.id, title: t.isEmpty ? "一张卡" : t, line: line(row, r.states[row.id]), phase: row.phase, open: r.openRow == row.id)
-        }
-        var p = AgentProcessedModel(rows: rows)
-        let bg = r.deckRows.filter { $0.phase == .sending || $0.phase == .retrying }.count
-        let failed = r.deckRows.filter { $0.phase == .failed }.count
-        let pending = r.deckRows.contains { $0.phase == .pending }
-        p.background = remaining > 0 ? bg : 0
-        if remaining > 0 { p.right = "还剩 \(remaining) 件" }
-        else if failed > 0 { p.right = "\(failed) 件没成功"; p.rightTone = .amber }
-        else if pending { p.right = nil }
-        else if bg > 0 { p.right = "拍板完了 · 后台还在做 \(bg) 件"; p.rightTone = .purple }
-        else { p.right = "都处理完了"; p.rightTone = .green }
-        if pending, let b = deck.batch { p.due = b.due; p.window = b.window }
-        return p
-    }
-
-    /// 结果卡怎么排：这一轮手动选过的为准（摞起至少要 2 张）；没选过：结果卡到设置里的张数（0 = 从不）就摞起
-    func railMode(_ r: AgentShellRound, results n: Int) -> AgentRailModel.Mode {
-        if let rm = r.railMode { return rm == .pile && n < 2 ? .list : rm }
-        let t = Settings.shared.aiCardPileThreshold
-        return t > 0 && n >= max(2, t) ? .pile : .list
-    }
-
-    /// 摊开时结果卡到几张往里扩成两列（照稿里 pileN || 3；至少 2 张）
-    private var spreadMin: Int {
-        let t = Settings.shared.aiCardPileThreshold
-        return t > 0 ? max(2, t) : 3
-    }
-
     // MARK: 布局
 
     static func visibleFrame(containing p: CGPoint) -> CGRect {
@@ -3326,7 +3017,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
         // 3. 卡片栏：放哪边（放不下把整张卡往里挪 ≤140pt，拖过的不挪）
         // 卡片夹：只给 folder，别的都空着（一块「清单 + 阅读区」，不分两列）
-        let rm = folderMode ? folderRailModel(floor: colH) : railModel()
+        let rm = folderMode ? folder.folderRailModel(floor: colH) : self.railContent.railModel()
         let railWidth = rm.folder.map { AgentFolderView.listWidth + ($0.reading != nil ? AgentFolderView.gap + AgentFolderView.readWidth : 0) } ?? AgentRail.width
         let two = rm.layout == .two
         let showRail = !rm.isEmpty
@@ -3680,4 +3371,12 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func submitEdit(_ text: String) { editor.submitEdit(text) }
     func recoverInput(from previous: AgentCardShell) { composer.recoverInput(from: previous) }
     func hiddenContext(includeLedger: Bool) -> String? { composer.hiddenContext(includeLedger: includeLedger) }
+    var folderReading: String? { folder.folderReading }
+    func folderList() -> AgentFolderList { folder.folderList() }
+    func folderModel(floor: CGFloat) -> AgentFolderModel { folder.folderModel(floor: floor) }
+    func folderRailModel(floor: CGFloat) -> AgentRailModel { folder.folderRailModel(floor: floor) }
+    func openInFolder(_ id: String) { folder.openInFolder(id) }
+    func folderDismissAll() { folder.folderDismissAll() }
+    func railModel() -> AgentRailModel { railContent.railModel() }
+    func railMode(_ r: AgentShellRound, results n: Int) -> AgentRailModel.Mode { railContent.railMode(r, results: n) }
 }
