@@ -131,7 +131,7 @@ final class MemoryDream: ObservableObject {
         /// 整理完了、等用户回来再打开的汇报（新的一份会取代还没看的旧的）
         var pendingReport: UUID?
         /// 没办完的事的记账（按对话 id）：列上过日报的、模型判断过的、用户点了「不用了」的
-        var carry: [String: CarryMark]?
+        var carry: [String: DreamCarryMark]?
         /// 在「办完的」里列过的事项（id → 哪天列的）：一件事只在它办完的那一份日报里出现一次
         var doneMatters: [String: Date]?
         /// 这一天没做成的几次
@@ -572,7 +572,7 @@ final class MemoryDream: ObservableObject {
         let manual = access.manual
         let all = history().conversations
         guard permitted(access) else { running = false; return }
-        let stamp = Self.stampFormatter.string(from: plan.now)
+        let stamp = DreamText.stampFormatter.string(from: plan.now)
         guard let dir = try? Self.makeRunDirectory(stamp: stamp),
               let privateDirectory = ACPPrivateDirectory(dir) else {
             running = false
@@ -643,7 +643,7 @@ final class MemoryDream: ObservableObject {
                 a.earlier = prep.earlier
                 // 来源账本：这个会话写的记作后台整理；整理记录收尾时才建，到时再补上记录 id
                 MemorySourceHooks.describe(s.id, MemorySourceOrigin(kind: .dream, backend: agent.displayName, session: s.id,
-                                                                    excerpt: Self.title(now: plan.now)), true)
+                                                                    excerpt: DreamText.title(now: plan.now)), true)
                 // 没人看着：权限请求按 DreamPolicy 自动答（只放行写允许的目录；可能对外的拒；看别处要过预算）
                 s.onPermission = { [weak self, weak a] req, reply in
                     guard let self, let a, !a.done, a.stopReason == nil else { reply(nil); return }
@@ -911,7 +911,7 @@ final class MemoryDream: ObservableObject {
         if !weeklyCards.isEmpty, let i = cards.firstIndex(where: { ($0["id"] as? String) == "dream-report" }) { cards.insert(contentsOf: weeklyCards, at: i + 1) }
         var raw = prose(result.report) + "\n\n" + cards.map(DreamReportCards.block).joined(separator: "\n\n")
         if let undo { raw += "\n\n" + undo }
-        let title = Self.title(now: plan.now) + (plan.weekly.map { " · 附周报 \($0.name)" } ?? "")
+        let title = DreamText.title(now: plan.now) + (plan.weekly.map { " · 附周报 \($0.name)" } ?? "")
         // 落盘那一刻拿这一轮的卡片和文档对一遍：卡片照这份记录重放（AICardReplay），就是卡片外壳 / 设置页会画的那组
         let shown = AICardReplay.replay([.init(user: true, text: title), .init(user: false, text: raw)], states: [:]).cards
         var problems = DreamReportText.validate(markdown) + DreamReportText.consistency(markdown, cards: shown)
@@ -944,7 +944,7 @@ final class MemoryDream: ObservableObject {
         st.lastRun = now
         st.attempts = nil
         if let w = plan.maxUpdated { st.watermark = w }
-        st.carry = nextMarks(st.carry ?? [:], all: history.conversations, displayed: result.displayed, held: plan.held + result.held,
+        st.carry = DreamCarryRules.nextMarks(st.carry ?? [:], all: history.conversations, displayed: result.displayed, held: plan.held + result.held,
                              verdicts: result.verdicts, now: now)
         st.doneMatters = result.doneMatters
         if let e = plan.external { st.externalSince = e.until }
@@ -968,47 +968,31 @@ final class MemoryDream: ObservableObject {
     func dismiss(_ id: UUID) -> Bool {
         guard let c = history().conversation(id) else { return false }
         var st = state
-        st.carry = Self.dismissing(st.carry ?? [:], c, now: Date())
+        st.carry = DreamCarryRules.dismissing(st.carry ?? [:], c, now: Date())
         state = st
         return true
     }
 
-    /// 这一轮的对话记录标题（来源账本里也记这一句）
-    static func title(now: Date = Date()) -> String { "日报 · \(DreamDates.short(now))（\(DreamDates.weekday(now))）" }
-
-    // MARK: 摘录
-
-    static let stampFormatter: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmm"; return f }()
-    private static let timeFormatter: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"; return f }()
-    private static let shortFormatter: DateFormatter = { let f = DateFormatter(); f.dateFormat = "MM-dd HH:mm"; return f }()
-
     /// 一份对话的摘录：对话 id、还没收尾的事（TapKite 按记录算的）、场景、每一轮（回答带 tapkite 块原文：卡片上给了什么）、用户在卡片上做了什么
     static func digest(_ c: ConversationRecord) -> String {
-        var out = "# 对话：\(line(c.title, 60))\n"
+        var out = "# 对话：\(DreamText.line(c.title, 60))\n"
         out += "对话 id：\(c.id.uuidString)\n"
         // 从日报上「接着聊这件」开的：开场话里带着事项 id，写在最前面，Agent 不用猜归到哪件
-        if let mid = chatMatter(c) { out += "接着聊的事项：\(mid)（用户在日报上点「接着聊这件」开的这份对话，进展记回这件、对话 id 加进它的「相关对话」）\n" }
-        out += "时间：\(timeFormatter.string(from: c.started)) – \(timeFormatter.string(from: c.updated))　引擎：\(c.agent)　应用：\(c.app ?? "—")\n"
-        out += "\n## 还没收尾的事（TapKite 按记录算的）\n" + factsText(facts(c))
-        if let s = c.scene { out += "\n## 当时的场景\n" + clip(s, 1500) + "\n" }
+        if let mid = DreamFactRules.chatMatter(c) { out += "接着聊的事项：\(mid)（用户在日报上点「接着聊这件」开的这份对话，进展记回这件、对话 id 加进它的「相关对话」）\n" }
+        out += "时间：\(DreamText.timeFormatter.string(from: c.started)) – \(DreamText.timeFormatter.string(from: c.updated))　引擎：\(c.agent)　应用：\(c.app ?? "—")\n"
+        out += "\n## 还没收尾的事（TapKite 按记录算的）\n" + DreamFactRules.factsText(DreamFactRules.facts(c))
+        if let s = c.scene { out += "\n## 当时的场景\n" + DreamText.clip(s, 1500) + "\n" }
         out += "\n## 对话\n"
         for t in c.turns {
             let body = t.role == .assistant ? (t.raw ?? t.text) : t.text
-            out += "\n**\(t.role == .user ? "用户" : "助手")**（\(shortFormatter.string(from: t.date))）" + (t.tools.isEmpty ? "" : "（用过：\(t.tools.prefix(12).joined(separator: "、"))）") + "\n" + clip(body, 3000) + "\n"
+            out += "\n**\(t.role == .user ? "用户" : "助手")**（\(DreamText.shortFormatter.string(from: t.date))）" + (t.tools.isEmpty ? "" : "（用过：\(t.tools.prefix(12).joined(separator: "、"))）") + "\n" + DreamText.clip(body, 3000) + "\n"
             if let e = t.error { out += "（出错：\(e)）\n" }
         }
         if let cs = c.cardStates, !cs.isEmpty,
            let data = try? JSONEncoder().encode(cs), let json = String(data: data, encoding: .utf8) {
-            out += "\n## 卡片上做过的事（键 = 第几轮/卡片 id；pickedOption 选了第几个、done 点过的按钮、ignored 忽略、dropped 撤回）\n" + clip(json, 2000) + "\n"
+            out += "\n## 卡片上做过的事（键 = 第几轮/卡片 id；pickedOption 选了第几个、done 点过的按钮、ignored 忽略、dropped 撤回）\n" + DreamText.clip(json, 2000) + "\n"
         }
         return out
-    }
-
-    private static func clip(_ s: String, _ n: Int) -> String { s.count > n ? String(s.prefix(n)) + "…（截断）" : s }
-
-    /// 这份对话是从哪件事项的「接着聊这件」开的（看第一句里的标记，见 MatterChat）；不是的为 nil
-    static func chatMatter(_ c: ConversationRecord) -> String? {
-        c.turns.first { $0.role == .user }.flatMap { MatterChat.matterID(in: $0.text) }
     }
 
     /// 整理收尾、提交之前 TapKite 补的两样，返回运行明细里的几行（不给用户看）：
@@ -1030,8 +1014,8 @@ final class MemoryDream: ObservableObject {
             }
         }
         for c in fresh {
-            guard let id = chatMatter(c), now[id] != nil else { continue }
-            if store.addConversation(id, c.id, line: String(shortFormatter.string(from: c.started).prefix(5)) + "「接着聊这件」") {
+            guard let id = DreamFactRules.chatMatter(c), now[id] != nil else { continue }
+            if store.addConversation(id, c.id, line: String(DreamText.shortFormatter.string(from: c.started).prefix(5)) + "「接着聊这件」") {
                 notes.append("「接着聊这件」开的对话（\(c.id.uuidString.prefix(8))）记进了事项 \(id) 的相关对话")
             }
         }
@@ -1044,401 +1028,16 @@ final class MemoryDream: ObservableObject {
         store.markChecked(names.map { $0.hasSuffix(".md") ? String($0.dropLast(3)) : $0 }, today: today)
     }
 
-    /// 压成一行，超长截断。只用在三种地方：给模型看的材料和运行明细（排查用）、拿对话第一句当名字（全文就在那一件的「因为什么 / 你当时要的」里）、
-    /// 链接上的名字（点了就是全文）。写进日报给人看的话不用它——用 whole（存全文）或 quote（引原话）
-    static func line(_ s: String, _ n: Int) -> String {
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
-        return t.count > n ? String(t.prefix(n)) + "…" : t
-    }
-
-    /// 压成一行、不截：写进日报的话（关键的话、今天的关键变化、做了什么、结果和收益……）都存全文，
-    /// 长了由卡片和页面折起来、给「展开」，不在这里截成半句加一个点不开的省略号
-    static func whole(_ s: String) -> String {
-        s.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
-    }
-
     /// 「找过你的」一份日报最多列几条（等你动手的排前面，多的不列，运行明细里记一笔）
     static let inboxLimit = 20
-
-    /// 引一段原话（你说的那句、助手最后的回答）最多引多少字：原话可能上千字（贴进来的文档），不整段搬进日报
-    static let quoteLimit = 300
-
-    /// 引一段原话：引得完的原样；引不完的引到 n 字，写明后面还有多少字（全文在那次对话里），不留一个点不开的「…」
-    static func quote(_ s: String, _ n: Int = quoteLimit) -> String {
-        let t = whole(s)
-        return t.count > n ? String(t.prefix(n)) + "……（后面还有 \(t.count - n) 字）" : t
-    }
-
-    // MARK: 还没收尾的事（TapKite 按记录算，模型只判断、措辞）
-
-    /// 一份对话里还没收尾的事。都从记录里来：卡片原文（每一轮的 tapkite 块）、卡片上做过的事（cardStates）、每一轮怎么结束的
-    struct Facts: Equatable {
-        /// 没拍的板：还摆着、等用户按的决策卡（没撤回、没定、没结束、没被更正卡顶掉，用户也没在对话里回应过）
-        var undecided: [String] = []
-        /// 没成功的交回：点了交回 Agent 的按钮，最后没办成
-        var failed: [String] = []
-        /// 怎么结束的：nil = 正常答完
-        var ending: String?
-        /// 助手最后一段以问句收尾，之后用户没再说话
-        var askedLast = false
-        /// 卡片上点了「稍后」「先不发」这类只记一笔的按钮
-        var deferred: [String] = []
-        /// 用户说过的、带「回头 / 明天 / 晚点」这类词的原话（按字面挑的）
-        var promises: [String] = []
-
-        var isClear: Bool { undecided.isEmpty && failed.isEmpty && ending == nil && !askedLast && deferred.isEmpty }
-        /// TapKite 自己就能断定没收尾的：等拍板、没办成、断了、往后放了
-        var isOpen: Bool { !undecided.isEmpty || !failed.isEmpty || ending != nil || !deferred.isEmpty }
-        /// 只是字面上的线索：助手最后在问、用户说过「回头 / 明天」。常常只是客套，要模型看过、判断是要办的事才跨天带着
-        var hasHints: Bool { askedLast || !promises.isEmpty }
-
-        /// 轻重：没办成的最重（用户多半以为已经办了），其次做到一半断了、等拍板、自己往后放的；只有字面线索的最轻
-        var weight: Int {
-            if !failed.isEmpty { return 5 }
-            if ending != nil { return 4 }
-            if !undecided.isEmpty { return 3 }
-            if !deferred.isEmpty { return 2 }
-            return askedLast ? 1 : 0
-        }
-
-        /// 一行一件：记账时比对「有没有冒出记账时没有的事」
-        var lines: [String] {
-            undecided.map { "没拍的板：" + $0 } + failed.map { "没成功的交回：" + $0 } + (ending.map { ["结尾：" + $0] } ?? [])
-                + (askedLast ? ["结尾：助手最后在问"] : []) + deferred.map { "往后放了：" + $0 } + promises.map { "原话：" + $0 }
-        }
-
-        /// 「为什么停了」：TapKite 按记录写的一句（模型没写、没有可靠的判断时用），对用户说「你」，
-        /// 去掉给模型看的「（choice，id: meet）」这类记号
-        var stopLine: String {
-            func clean(_ s: String) -> String {
-                s.replacing(#/（[a-z]+，id: [^）]*）/#, with: "").replacing(#/（id: [^）]*）/#, with: "").replacingOccurrences(of: "用户", with: "你")
-            }
-            if let x = failed.first {
-                let c = clean(x)
-                return c.contains("：Agent 回报没办成") ? c.replacingOccurrences(of: "：Agent 回报没办成", with: "交给助手办，没办成") : "你在卡片" + c
-            }
-            if let e = ending { return clean(e) }
-            if let u = undecided.first { return "卡片" + clean(u) + "还等你拍板" }
-            if let d = deferred.first { return (d.hasPrefix("「") ? "你在卡片" : "") + clean(d) }
-            if askedLast { return "助手最后在问你，你还没回" }
-            if let p = promises.last { return "你说过回头再办：" + p }
-            return "按记录看还没收尾"
-        }
-
-        /// 点「接着办」时发给助手的那句话里「停在哪」：以你的口吻对助手说（「上一轮被我中途停掉了」），不是日报里对你说的那句
-        var agentStopLine: String {
-            func clean(_ s: String) -> String {
-                s.replacing(#/（[a-z]+，id: [^）]*）/#, with: "").replacing(#/（id: [^）]*）/#, with: "")
-            }
-            if let x = failed.first {
-                let c = clean(x)
-                if let r = c.range(of: "：Agent 回报没办成") { return "卡片" + c[..<r.lowerBound] + "那件交给你办，没办成" + c[r.upperBound...] }
-                return "我在卡片" + c
-            }
-            if let e = ending {
-                if e.hasPrefix("用户中途停掉") { return "上一轮被我中途停掉了，没做完" }
-                if e.hasPrefix("最后一轮出错：") { return "上一轮出错断了：" + e.dropFirst("最后一轮出错：".count) }
-                if e.hasPrefix("最后一句没有回答") { return "我最后那句你还没回答就断了（应用退出或会话没了）" }
-                return clean(e)
-            }
-            return "上次没做完"
-        }
-    }
-
-    /// 要你接着办的一件点了以后该怎样（TapKite 按记录里的事实定，不靠模型）：
-    /// - 有没拍的板、点了「稍后」还没定的 → 去拍板：助手自己接不下去，打开那份对话、那张卡在眼前
-    /// - 交回没成功、做到一半断了（被停掉、出错、最后一句没回答）→ 接着办：助手自己能往下做，在后台接回那份对话、发一句接着做
-    /// - 只有「你说过回头再说」「助手最后在问你」→ 接着聊：在等你发话，打开那份对话
-    /// 两种都有时先要你拍板（不拍板它也接不下去）
-    static func nextAction(_ f: Facts) -> DreamNextAction {
-        if !f.undecided.isEmpty || !f.deferred.isEmpty { return .decide }
-        if !f.failed.isEmpty || f.ending != nil { return .resume }
-        return .chat
-    }
-
-    /// 日报里对你说的话 → 以你的口吻对助手说的话：日报里「你」是你、「助手」是它；发给助手时你是「我」、它是「你」
-    static func toAgentVoice(_ s: String) -> String {
-        s.replacingOccurrences(of: "你", with: "\u{1}").replacingOccurrences(of: "助手", with: "你").replacingOccurrences(of: "\u{1}", with: "我")
-    }
-
-    /// 点「接着办」时 TapKite 发给助手的那句话（显示在那份对话里，和你自己回去说「接着办」一样，不是隐藏消息）：
-    /// 接着办哪件、停在哪（按记录现算的事实）、做到了哪一步、接下来做什么（日报里这件写的），最后让它先看一眼现在的样子再接着做。
-    /// line：日报元信息里这件那一行（以前的日报没有进度 / 下一步，就少说两句）
-    static func resumeMessage(title: String, facts: Facts, line: ReportTodoLine?) -> String {
-        func one(_ s: String) -> String { DreamReportText.sentence(toAgentVoice(MemoryDream.whole(s))) }
-        var out = ["接着办「\(MemoryDream.whole(title))」——我在日报上点了「接着办」。"]
-        var stop = "上次停在：" + DreamReportText.sentence(facts.agentStopLine)
-        if let p = line?.progress?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty { stop += "做到了：" + one(p) }
-        out.append(stop)
-        var next = (line?.next ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if let m = next.firstMatch(of: #/^回到[^，。]*那份对话(接着说)?[，,]?\s*/#) { next = String(next[m.range.upperBound...]) }
-        out.append("接下来：" + (next.isEmpty ? "从停下的地方接着做完。" : one(next)))
-        out.append("先看一眼现在的样子（文件、网页可能已经变了）再接着做；跟上面说的对不上，先停下来告诉我。")
-        return out.joined(separator: "\n")
-    }
-
-    static let deferralWords = ["回头", "明天", "晚点", "晚些", "待会", "等会", "一会儿", "稍后", "下次", "改天", "过两天",
-                                "之后再", "以后再", "先放", "先不", "先别", "下周", "有空再", "later", "tomorrow"]
-
-    static func facts(_ c: ConversationRecord) -> Facts {
-        var f = Facts()
-        var cards: [String: AICard] = [:], order: [String] = [], settled: Set<String> = []
-        var reports: [String: (ok: Bool, line: String?)] = [:], reportOrder: [String] = []
-        for t in c.turns where t.role == .assistant {
-            for op in AICardProtocol.split(t.raw ?? t.text).ops {
-                switch op {
-                case .put(let card):
-                    if cards[card.id] == nil { order.append(card.id) }
-                    cards[card.id] = card
-                    settled.remove(card.id)
-                    if let old = card.replaces { settled.insert(old) }
-                case .drop(let id, _), .close(let id, _), .resolve(let id, _, _):
-                    settled.insert(id)
-                case .status(let id, let ok, let line):
-                    if reports[id] == nil { reportOrder.append(id) }
-                    reports[id] = (ok, line)
-                default: break
-                }
-            }
-        }
-        var states: [String: (round: Int, rec: AICardStateRecord)] = [:]
-        for (key, rec) in c.cardStates ?? [:] {
-            let parts = key.split(separator: "/", maxSplits: 1)
-            guard parts.count == 2, let i = Int(parts[0]) else { continue }
-            let id = String(parts[1])
-            if let cur = states[id], cur.round >= i { continue }
-            states[id] = (i, rec)
-        }
-        func name(_ id: String) -> String {
-            let t = line(cards[id]?.title ?? "", 30)
-            return (t.isEmpty ? "" : "「\(t)」") + "（" + (cards[id].map { $0.type.rawValue + "，" } ?? "") + "id: \(id)）"
-        }
-        func deferral(_ s: String) -> Bool { deferralWords.contains { s.localizedCaseInsensitiveContains($0) } }
-        var failedIDs: Set<String> = []
-        for id in order {
-            guard let card = cards[id], !settled.contains(id) else { continue }
-            let st = states[id]?.rec
-            if let st, let why = st.failed, st.dropped == nil, st.stale != true, st.ended != true {
-                let key = st.failedKey ?? ""
-                if reports[AICardProtocol.statusTarget(cardId: id, key: key)]?.ok != true {
-                    let button = card.action(for: key).map { "上点了「\(line($0.title, 16))」" } ?? ""
-                    f.failed.append(name(id) + button + "，没办成：" + quote(why))
-                    failedIDs.insert(id)
-                }
-                continue
-            }
-            let decisionKeys = Set(card.decisionKeys)
-            let done = st?.done ?? []
-            func deferKey(_ k: String) -> Bool { card.action(for: k).map { $0.kind == .local && deferral($0.title) } ?? false }
-            func group(_ k: String) -> String { k.hasPrefix("r") ? String(k.split(separator: ":").first ?? "") : "card" }
-            for k in done.sorted() where deferKey(k) {
-                if done.contains(where: { $0 != k && group($0) == group(k) && decisionKeys.contains($0) && !deferKey($0) }) { continue }
-                f.deferred.append(name(id) + "上点了「\(line(card.action(for: k)?.title ?? "", 16))」（只记了一笔，没办）")
-            }
-            guard card.isDecision else { continue }
-            let reported = reports.keys.contains { AICardProtocol.splitStatusTarget($0).cardId == id }
-            let handled = st.map { s in
-                s.pickedOption != nil || !decisionKeys.isDisjoint(with: s.done ?? []) || s.usedAt != nil || s.ignored == true
-                    || s.ended == true || s.dropped != nil || s.stale == true || s.removed == true || s.talked == true
-            } ?? false
-            if handled || reported { continue }
-            if st?.deferred == true {
-                f.deferred.append(name(id) + "：在一摞里点了「稍后」，之后没再拍板")
-            } else {
-                f.undecided.append(name(id))
-            }
-        }
-        for target in reportOrder {
-            guard let r = reports[target], !r.ok else { continue }
-            let id = AICardProtocol.splitStatusTarget(target).cardId
-            guard !failedIDs.contains(id), !settled.contains(id), states[id]?.rec.dropped == nil else { continue }
-            failedIDs.insert(id)
-            f.failed.append(name(id) + "：Agent 回报没办成" + (r.line.map { "：" + quote($0) } ?? ""))
-        }
-        if let last = c.turns.last {
-            if last.role == .user {
-                f.ending = "最后一句没有回答（做到一半断了：应用退出或会话没了）：「\(quote(last.text))」"
-            } else if let e = last.error {
-                f.ending = e == "已停止" ? "用户中途停掉了最后一轮（没做完）" : "最后一轮出错：" + quote(e)
-            } else {
-                let prose = AICardProtocol.split(last.raw ?? last.text).prose.trimmingCharacters(in: .whitespacesAndNewlines)
-                f.askedLast = prose.hasSuffix("？") || prose.hasSuffix("?")
-            }
-        }
-        for t in c.turns where t.role == .user && deferral(t.text) {
-            if t.text.hasPrefix("在卡片") || t.text.hasPrefix("后台的「") || t.text.hasPrefix("后台任务有结果了") { continue }
-            f.promises.append("\(shortFormatter.string(from: t.date))「\(line(t.text, 100))」")
-        }
-        f.promises = Array(f.promises.suffix(5))
-        return f
-    }
-
-    static func factsText(_ f: Facts) -> String {
-        var out = ""
-        if f.isClear { out += "- 没有等用户拍板的卡、没有没办成的交回，正常结束。\n" }
-        for s in f.undecided { out += "- 没拍的板：\(s)\n" }
-        for s in f.failed { out += "- 没成功的交回：\(s)\n" }
-        if let e = f.ending { out += "- 结尾：\(e)\n" }
-        if f.askedLast { out += "- 结尾：助手最后一段在问用户，之后用户没再说话\n" }
-        for s in f.deferred { out += "- 往后放了：\(s)\n" }
-        if !f.promises.isEmpty {
-            out += "- 用户说过的「回头 / 明天 / 晚点」（按字面挑的，是不是答应要办的事你判断）：\n"
-            for p in f.promises { out += "  - \(p)\n" }
-        }
-        return out
-    }
 
     /// 最近 7 天的对话一行一份（时间、第一句、id），含这次没给摘录的：技能草稿问「这周第 N 次」时按它数
     static func weekIndex(_ all: [ConversationRecord], now: Date) -> String {
         let since = now.addingTimeInterval(-7 * 86400)
         let week = all.filter { !skipApps.contains($0.app ?? "") && $0.started > since }.sorted { $0.started < $1.started }.suffix(300)
         var out = "# 最近 7 天的对话（\(week.count) 份，每份第一句）\n"
-        for c in week { out += "- \(shortFormatter.string(from: c.started))「\(line(c.title, 60))」 id: \(c.id.uuidString)\n" }
+        for c in week { out += "- \(DreamText.shortFormatter.string(from: c.started))「\(DreamText.line(c.title, 60))」 id: \(c.id.uuidString)\n" }
         return out
-    }
-
-    // MARK: 跨天的记账（没办完的事一直提醒，直到办完、判断过、或用户说不用了）
-
-    /// 回看多少天：14 天外的对话当时的文件、网页、对方多半已经变了，回到那份对话也接不上，再提就是噪音
-    static let lookbackDays = 14
-
-    /// 一份对话的记账（存在整理状态里，按对话 id）。at、facts 是记下时的样子：之后对话有了新的几轮，
-    /// 或者又冒出了没成功的交回，就是有了新进展，这条作废，按新的重新算
-    struct CarryMark: Codable, Equatable {
-        /// 记下时对话的 updated
-        var at: Date
-        /// 记下时 TapKite 算的还没收尾的事（Facts.lines）
-        var facts: [String]
-        /// 第一次列上日报的时间；nil = 还没列上过
-        var shown: Date?
-        /// 用户点「不用了」的时间
-        var dismissed: Date? = nil
-        /// 模型判断过、TapKite 认了的时间（办完了 / 不用接着办 / 和点过「不用了」的是同一件）
-        var resolved: Date? = nil
-        /// done / not_todo / dismissed
-        var verdict: String? = nil
-        /// 依据（日报里写的那句）
-        var evidence: String? = nil
-        /// 上次列上日报时模型写的四样（和标题、事项）：这一轮模型没交回这件时照它写，不退回成对话标题和最后一句
-        var brief: CarryBrief? = nil
-    }
-
-    /// 模型写过的一件没办完的事（列上日报那一刻的）
-    struct CarryBrief: Codable, Equatable {
-        var title: String
-        var matter: String?
-        var wanted: String
-        var progress: String
-        var stopped: String
-        var resume: String
-        /// 模型写下它的那一轮
-        var at: Date
-        /// 一句关键的话（以前记下的没有）
-        var point: String? = nil
-    }
-
-    /// 清单里的一件
-    struct CarryItem: Equatable {
-        var conv: ConversationRecord
-        var facts: Facts
-        /// 第一次列上日报的时间（对话没有新进展的这一版）；nil = 新出现的
-        var shown: Date?
-        /// 上次模型写的那几样（对话之后有了新进展也留着：标题沿用，别的要重新看）
-        var brief: CarryBrief? = nil
-        /// brief 写下以后对话没动过：四样还作数
-        var briefCurrent = false
-        var isNew: Bool { shown == nil }
-    }
-
-    /// 这条记账还作数：对话之后没有新的几轮，也没冒出记账时没有的「没成功的交回」。
-    /// 只看这两样：卡片状态里「等拍板 / 稍后」的分法会因为打开看了一眼而变（重新打开、收起、点开都会重记卡片状态），
-    /// 那不是新进展——以前按全部事实比，点过「不用了」的打开看一眼又冒出来。对话记录的日期按秒存，差 1 秒以内算没动
-    static func isCurrent(_ m: CarryMark, _ c: ConversationRecord, _ f: Facts) -> Bool {
-        let fresh = f.lines.filter { $0.hasPrefix("没成功的交回") }
-        return c.updated.timeIntervalSince(m.at) < 1 && Set(fresh).isSubset(of: Set(m.facts))
-    }
-
-    /// 这一轮要接上的没收尾的事，排好了先后（前几件给模型细看，其余按记录列出）：
-    /// - 范围：回看范围里有过回答的对话（整理自己的、定时任务的不算）；点过「不用了」的、判断过的，之后没新进展就不算。
-    /// - 事实（isOpen）成立的都带上；只有字面线索的（hasHints）：这一轮新更新的、或者之前列上过 / 收起来还没看过的才带上。
-    /// - 先后：新出现的在前，同样新旧的按轻重、再按最近更新
-    static func openItems(_ all: [ConversationRecord], marks: [String: CarryMark], since: Date, now: Date) -> [CarryItem] {
-        let horizon = now.addingTimeInterval(-Double(lookbackDays) * 86400)
-        var out: [CarryItem] = []
-        for c in all where c.updated > horizon && !skipApps.contains(c.app ?? "") && c.turns.contains(where: { $0.role == .assistant }) {
-            let f = facts(c)
-            guard f.isOpen || f.hasHints else { continue }
-            let raw = marks[c.id.uuidString]
-            let m = raw.flatMap { isCurrent($0, c, f) ? $0 : nil }
-            if m?.dismissed != nil || m?.resolved != nil { continue }
-            guard f.isOpen || c.updated > since || m != nil else { continue }
-            out.append(CarryItem(conv: c, facts: f, shown: m?.shown, brief: raw?.brief, briefCurrent: m?.brief != nil))
-        }
-        return out.sorted { a, b in
-            if a.isNew != b.isNew { return a.isNew }
-            if a.facts.weight != b.facts.weight { return a.facts.weight > b.facts.weight }
-            return a.conv.updated > b.conv.updated
-        }
-    }
-
-    /// 模型的判断（TapKite 认了的）
-    struct CarryVerdict: Equatable {
-        var verdict: String
-        var evidence: String
-    }
-
-    /// 一轮正常结束后的记账：
-    /// - 点过「不用了」的、判断过的：对话还在、还在回看范围里、没有新进展就一直留着。
-    /// - 这一轮认了判断的：记下判断和依据，之后不再带（只在这一份日报里出现一次）。
-    /// - 列上日报的（displayed）：记下第一次列上的时间（带过来的沿用原来的）。
-    /// - 收起来的（held：只有字面线索、排在后面没给模型看的）：记一笔，还没列上过，下一轮接着排。
-    /// - 别的都去掉：对话没了、出了回看范围、有了新进展、已经收尾了
-    static func nextMarks(_ marks: [String: CarryMark], all: [ConversationRecord], displayed: [CarryItem], held: [CarryItem],
-                          verdicts: [UUID: CarryVerdict], now: Date) -> [String: CarryMark] {
-        let horizon = now.addingTimeInterval(-Double(lookbackDays) * 86400)
-        var live: [String: ConversationRecord] = [:]
-        for c in all { live[c.id.uuidString] = c }
-        var out: [String: CarryMark] = [:]
-        for (k, m) in marks where m.dismissed != nil || m.resolved != nil {
-            if let c = live[k], c.updated > horizon, isCurrent(m, c, facts(c)) { out[k] = m }
-        }
-        for (id, v) in verdicts {
-            let k = id.uuidString
-            guard let c = live[k] else { continue }
-            let old = marks[k].flatMap { isCurrent($0, c, facts(c)) ? $0 : nil }
-            out[k] = CarryMark(at: c.updated, facts: facts(c).lines, shown: old?.shown, dismissed: old?.dismissed, resolved: now,
-                               verdict: v.verdict, evidence: v.evidence)
-        }
-        for it in displayed {
-            let k = it.conv.id.uuidString
-            if out[k] == nil, live[k] != nil { out[k] = CarryMark(at: it.conv.updated, facts: it.facts.lines, shown: it.shown ?? now, brief: it.brief) }
-        }
-        for it in held {
-            let k = it.conv.id.uuidString
-            if out[k] == nil, live[k] != nil { out[k] = CarryMark(at: it.conv.updated, facts: it.facts.lines, shown: it.shown, brief: it.brief) }
-        }
-        return out
-    }
-
-    /// 点了「不用了」以后的记账：列上过的时间留着，记下这一刻对话的样子
-    static func dismissing(_ marks: [String: CarryMark], _ c: ConversationRecord, now: Date) -> [String: CarryMark] {
-        var out = marks
-        let k = c.id.uuidString
-        let f = facts(c)
-        let shown = marks[k].flatMap { isCurrent($0, c, f) ? $0.shown : nil }
-        out[k] = CarryMark(at: c.updated, facts: f.lines, shown: shown, dismissed: now)
-        return out
-    }
-
-    /// 带过来的那件标什么（按日历天数算第一次列上是哪天）：「昨天提过」「12/1 起提过」
-    static func carryLabel(shown: Date, now: Date) -> String {
-        let cal = Calendar.current
-        let days = cal.dateComponents([.day], from: cal.startOfDay(for: shown), to: cal.startOfDay(for: now)).day ?? 0
-        switch days {
-        case ..<1: return "今天提过"
-        case 1: return "昨天提过"
-        default: return DreamDates.short(shown) + " 起提过"
-        }
     }
 
     // MARK: 这一轮做什么（纯函数）
@@ -1459,11 +1058,11 @@ final class MemoryDream: ObservableObject {
         /// 上次整理以来的新对话（给摘录、整理记忆和事项）
         var fresh: [ConversationRecord]
         /// 交给模型细看的没办完的事（编号 C1、C2……按先后）
-        var reviewed: [CarryItem]
+        var reviewed: [DreamCarryItem]
         /// 超过细看件数、事实成立的：日报里按记录列出（「这次没细看」）
-        var overflow: [CarryItem]
+        var overflow: [DreamCarryItem]
         /// 超过细看件数、只有字面线索的：这次不列，下一轮接着排
-        var held: [CarryItem]
+        var held: [DreamCarryItem]
         /// 到了该核实的事项（TapKite 挑的，最多 maxChecks 件）
         var due: [Matter]
         /// 整理前的全部事项
@@ -1490,7 +1089,7 @@ final class MemoryDream: ObservableObject {
         var verifiable: Int { external?.projects.filter(\.verify).count ?? 0 }
 
         func key(_ i: Int) -> String { "C\(i + 1)" }
-        var keyed: [(key: String, item: CarryItem)] { reviewed.enumerated().map { (key($0.offset), $0.element) } }
+        var keyed: [(key: String, item: DreamCarryItem)] { reviewed.enumerated().map { (key($0.offset), $0.element) } }
     }
 
     static func plan(all: [ConversationRecord], state st: State, matters: [Matter], now: Date, budget: DreamBudget,
@@ -1499,18 +1098,18 @@ final class MemoryDream: ObservableObject {
         let fresh = Array(all.filter { c in
             c.updated > since && !skipApps.contains(c.app ?? "") && c.turns.contains { $0.role == .assistant }
         }.sorted { $0.updated < $1.updated }.suffix(60))
-        let open = openItems(all, marks: st.carry ?? [:], since: since, now: now)
+        let open = DreamCarryRules.openItems(all, marks: st.carry ?? [:], since: since, now: now, skip: skipApps)
         let reviewed = Array(open.prefix(budget.reviewLimit))
         let rest = open.dropFirst(budget.reviewLimit)
         let today = DreamDates.day(now)
         let due = Array(MatterStore.due(matters, today: today).prefix(budget.maxChecks))
         // 用户点过「不用了」的（最近的 10 件）：模型认「换了个对话的同一件」
-        let horizon = now.addingTimeInterval(-Double(lookbackDays) * 86400)
+        let horizon = now.addingTimeInterval(-Double(DreamCarryRules.lookbackDays) * 86400)
         var refs: [DismissedRef] = []
         for (k, m) in st.carry ?? [:] {
             guard let at = m.dismissed ?? (m.verdict == "dismissed" ? m.resolved : nil), at > horizon,
                   let id = UUID(uuidString: k), let c = all.first(where: { $0.id == id }) else { continue }
-            refs.append(DismissedRef(key: "", conv: id, title: line(c.title, 60), at: at))
+            refs.append(DismissedRef(key: "", conv: id, title: DreamText.line(c.title, 60), at: at))
         }
         refs = refs.sorted { $0.at > $1.at }.prefix(10).enumerated().map { var r = $0.element; r.key = "D\($0.offset + 1)"; return r }
         // 周报：这一周第一次整理成功时（一般是周一；周一没做成就是之后第一次做成的那天），上一周有东西（日报、事项进度）才出。
@@ -1588,20 +1187,20 @@ final class MemoryDream: ObservableObject {
         if plan.reviewed.isEmpty { out += "\n这次没有要判断的没办完的事：daily.json 的 items 写空数组。\n" }
         for (k, it) in plan.keyed {
             let c = it.conv
-            out += "\n## \(k)「\(line(c.title, 60))」\n"
-            out += "- 标记：" + (it.shown.map { carryLabel(shown: $0, now: plan.now) } ?? "新出现的") + "\n"
+            out += "\n## \(k)「\(DreamText.line(c.title, 60))」\n"
+            out += "- 标记：" + (it.shown.map { DreamCarryRules.carryLabel(shown: $0, now: plan.now) } ?? "新出现的") + "\n"
             // 上次日报里叫什么：事情没变就沿用，用户在两天的日报里认得出是同一件
             if let b = it.brief { out += "- 上次日报里的标题：\(b.title)" + (b.matter.map { "（事项 \($0)）" } ?? "") + "\n" }
             out += "- 摘录：\(files[c.id] ?? "—")\n"
             out += "- 对话 id：\(c.id.uuidString)\n"
-            out += "- 开始 / 最后更新：\(timeFormatter.string(from: c.started)) / \(timeFormatter.string(from: c.updated))\n"
-            if let m = plan.matters.first(where: { $0.conversations.contains(c.id) }) ?? chatMatter(c).flatMap({ id in plan.matters.first { $0.id == id } }) {
+            out += "- 开始 / 最后更新：\(DreamText.timeFormatter.string(from: c.started)) / \(DreamText.timeFormatter.string(from: c.updated))\n"
+            if let m = plan.matters.first(where: { $0.conversations.contains(c.id) }) ?? DreamFactRules.chatMatter(c).flatMap({ id in plan.matters.first { $0.id == id } }) {
                 out += "- 已经归到事项：\(m.id)（\(m.title)）\n"
             }
             out += "- 还没收尾的事（TapKite 按记录算的）：\n"
-            out += factsText(it.facts).split(separator: "\n").map { "  " + $0 + "\n" }.joined()
+            out += DreamFactRules.factsText(it.facts).split(separator: "\n").map { "  " + $0 + "\n" }.joined()
             // 卡上是哪个按钮、点了会怎样（TapKite 按上面的事实定的）：resume 写「接下来做什么」要和它说得上
-            let a = nextAction(it.facts)
+            let a = DreamFactRules.nextAction(it.facts)
             out += "- 卡上的按钮：「\(a.button)」——\(a.effect)\n"
         }
         if !plan.dismissed.isEmpty {
@@ -1691,15 +1290,11 @@ final class MemoryDream: ObservableObject {
     /// ideas.md：现在有哪些自动任务、之前建议过哪些（都不要再建议）
     static func ideasList(_ plan: DreamPlan) -> String {
         var out = "# 自动任务：已经有的、之前建议过的（都不要再建议）\n\n## 现在启用着的自动任务\n"
-        out += plan.tasks.isEmpty ? "（一条都没有）\n" : plan.tasks.map { "- " + oneLine($0) + "\n" }.joined()
+        out += plan.tasks.isEmpty ? "（一条都没有）\n" : plan.tasks.map { "- " + DreamText.oneLine($0) + "\n" }.joined()
         out += "\n## 之前在日报里建议过的（建没建都算提过：没建就是用户不要，不要换个说法再提）\n"
         let past = plan.pastIdeas.suffix(30)
-        out += past.isEmpty ? "（还没有建议过）\n" : past.map { "- \(DreamDates.short($0.at))：\(oneLine($0.what))（\($0.key)）\n" }.joined()
+        out += past.isEmpty ? "（还没有建议过）\n" : past.map { "- \(DreamDates.short($0.at))：\(DreamText.oneLine($0.what))（\($0.key)）\n" }.joined()
         return out
-    }
-
-    private static func oneLine(_ s: String) -> String {
-        s.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     /// 短名只留小写字母、数字和连字符（当卡片 id 用）；什么都不剩就按序号给一个
@@ -1718,7 +1313,7 @@ final class MemoryDream: ObservableObject {
         var out: [DreamTaskIdea] = [], seen = Set<String>()
         for (i, r) in raw.enumerated() {
             var t = r
-            t.what = oneLine(t.what); t.when = oneLine(t.when); t.why = oneLine(t.why); t.how = oneLine(t.how)
+            t.what = DreamText.oneLine(t.what); t.when = DreamText.oneLine(t.when); t.why = DreamText.oneLine(t.why); t.how = DreamText.oneLine(t.how)
             t.key = ideaKey(t.key, index: i)
             let name = t.what.isEmpty ? t.key : "「\(t.what)」"
             if t.what.isEmpty || t.when.isEmpty || t.why.isEmpty { notes.append("建议的自动任务\(name)没写全（做什么、什么时候、为什么要齐），没放进日报"); continue }
@@ -1798,7 +1393,7 @@ final class MemoryDream: ObservableObject {
             let chars = (((try? home?.text(name)) ?? nil) ?? "").count
             if chars <= t.limit || Double(chars) <= Double(t.chars) * (1 - budget.tidyShrink) { return TidyResult(target: t, chars: chars, state: .done) }
             let why = kept[t.file] ?? kept[name] ?? kept[(name as NSString).deletingPathExtension]
-            if let why, !why.trimmingCharacters(in: .whitespaces).isEmpty { return TidyResult(target: t, chars: chars, state: .kept(whole(why))) }
+            if let why, !why.trimmingCharacters(in: .whitespaces).isEmpty { return TidyResult(target: t, chars: chars, state: .kept(DreamText.whole(why))) }
             return TidyResult(target: t, chars: chars, state: .untouched)
         }
     }
@@ -2261,11 +1856,11 @@ final class MemoryDream: ObservableObject {
         var report: DailyReport
         var meta: ReportMeta
         /// 列上日报「要你接着办的」的
-        var displayed: [CarryItem]
+        var displayed: [DreamCarryItem]
         /// 只有字面线索、模型没认成要办的事的：这一轮不列，记一笔下一轮接着看（和 plan.held 一起交给 nextMarks）
-        var held: [CarryItem] = []
+        var held: [DreamCarryItem] = []
         /// 认了的判断
-        var verdicts: [UUID: CarryVerdict]
+        var verdicts: [UUID: DreamCarryVerdict]
         var doneMatters: [String: Date]
         /// 模型交回的有问题的地方（也写进了运行说明）
         var problems: [String]
@@ -2275,7 +1870,7 @@ final class MemoryDream: ObservableObject {
     /// 被停掉、出错、卡片没点只是线索，要不要接着办是判断（打个招呼就停了的对话，哪来的「另一份对话」可引）。
     /// 以前事实成立的一律要依据：模型判对了也被推翻，列上日报的全是用户随手点「不用了」的。
     /// 只有交给助手办、回报没办成的那种还要依据（用户多半以为办了，漏报的代价大）；「同一件」要指得上点过「不用了」的那件
-    static func accept(_ it: DreamOutput.Item, item: CarryItem, dismissed: [DismissedRef], exists: (UUID) -> Bool) -> Bool {
+    static func accept(_ it: DreamOutput.Item, item: DreamCarryItem, dismissed: [DismissedRef], exists: (UUID) -> Bool) -> Bool {
         let ev = (it.evidence ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let referenced = it.evidenceConversation.map(exists) == true || !(it.evidenceWhere ?? "").trimmingCharacters(in: .whitespaces).isEmpty
         switch it.verdict {
@@ -2296,7 +1891,7 @@ final class MemoryDream: ObservableObject {
         func matterOf(_ id: String?, conv: ConversationRecord) -> (String, String)? {
             if let id, let m = input.after[id] { return (m.id, m.title) }
             if let m = sortedAfter.first(where: { $0.conversations.contains(conv.id) }) { return (m.id, m.title) }
-            if let id = chatMatter(conv), let m = input.after[id] { return (m.id, m.title) }
+            if let id = DreamFactRules.chatMatter(conv), let m = input.after[id] { return (m.id, m.title) }
             return nil
         }
         // 运行明细（只进元信息）：哪件是照上次写的、按记录列的，为什么；模型漏了什么、TapKite 补了什么
@@ -2304,13 +1899,13 @@ final class MemoryDream: ObservableObject {
         // 要你接着办的，按三拨排：这一轮模型写了四样的 → 模型这次没交回、照上次写的（之后对话没动过）→ TapKite 按记录列的；每拨里照排好的先后。
         // 只有字面线索的（助手最后在问、「回头再说」），模型没认成要办的事、以前也没写过它：先收起来不列（常常只是客套），下一轮接着看
         var fresh: [DreamTodo] = [], carried: [DreamTodo] = [], byRecord: [DreamTodo] = []
-        var displayed: [CarryItem] = [], held: [CarryItem] = [], done: [DreamDone] = []
-        var verdicts: [UUID: CarryVerdict] = [:]
+        var displayed: [DreamCarryItem] = [], held: [DreamCarryItem] = [], done: [DreamDone] = []
+        var verdicts: [UUID: DreamCarryVerdict] = [:]
         var counts = (done: 0, notTodo: 0, same: 0, unbacked: 0, missing: 0, held: 0)
         /// 模型这次没给出能用的四样：上次写的还作数就照它，不然按记录写。why 是为什么没用这次的（进运行明细），hint 是要用户知道的那句（用用户的话说）
-        func fallback(_ it: CarryItem, key: String, title: String? = nil, matter: String? = nil, why: String, hint: String? = nil) {
+        func fallback(_ it: DreamCarryItem, key: String, title: String? = nil, matter: String? = nil, why: String, hint: String? = nil) {
             let c = it.conv
-            let since = it.shown.map { carryLabel(shown: $0, now: plan.now) }
+            let since = it.shown.map { DreamCarryRules.carryLabel(shown: $0, now: plan.now) }
             if it.briefCurrent, let b = it.brief {
                 let m = matterOf(matter ?? b.matter, conv: c)
                 // 用户看到的：这件以前就列过、那份对话之后没动过（不说是谁写的、照哪天的）
@@ -2325,10 +1920,10 @@ final class MemoryDream: ObservableObject {
             let first = c.turns.first { $0.role == .user }
             let lastAnswer = c.turns.last { $0.role == .assistant }.map { AICardProtocol.split($0.raw ?? $0.text).prose } ?? ""
             let m = matterOf(matter ?? it.brief?.matter, conv: c)
-            let t = title ?? it.brief?.title ?? line(MatterChat.plain(c.title), 30)
+            let t = title ?? it.brief?.title ?? DreamText.line(MatterChat.plain(c.title), 30)
             byRecord.append(DreamTodo(key: key, conversation: c.id, title: t, matter: m?.0, matterTitle: m?.1, point: keyLine(it.facts.stopLine),
-                                      wanted: "\(shortFormatter.string(from: first?.date ?? c.started)) 你说：「\(quote(MatterChat.plain(first?.text ?? c.title)))」",
-                                      progress: lastAnswer.isEmpty ? "还没有回答" : "助手最后说：「\(quote(lastAnswer))」",
+                                      wanted: "\(DreamText.shortFormatter.string(from: first?.date ?? c.started)) 你说：「\(DreamText.quote(MatterChat.plain(first?.text ?? c.title)))」",
+                                      progress: lastAnswer.isEmpty ? "还没有回答" : "助手最后说：「\(DreamText.quote(lastAnswer))」",
                                       stopped: it.facts.stopLine,
                                       resume: "",
                                       reviewed: false, since: since, started: c.started, hint: hint, blocked: !it.facts.failed.isEmpty))
@@ -2336,7 +1931,7 @@ final class MemoryDream: ObservableObject {
             displayed.append(it)
         }
         /// 只有字面线索、这次也没认成要办的：收起来
-        func hold(_ it: CarryItem) -> Bool {
+        func hold(_ it: DreamCarryItem) -> Bool {
             guard !it.facts.isOpen, !it.briefCurrent else { return false }
             held.append(it)
             counts.held += 1
@@ -2353,7 +1948,7 @@ final class MemoryDream: ObservableObject {
                 let first = it.conv.turns.first { $0.role == .user }
                 var wanted = o.wanted ?? ""
                 if let q = o.quote { wanted += (wanted.isEmpty ? "" : "（") + (o.quoteAt.map { "\($0) " } ?? "") + "你说：「\(q)」" + (wanted.isEmpty ? "" : "）") }
-                if wanted.isEmpty { wanted = "\(shortFormatter.string(from: first?.date ?? it.conv.started)) 你说：「\(line(MatterChat.plain(first?.text ?? it.conv.title), 80))」" }
+                if wanted.isEmpty { wanted = "\(DreamText.shortFormatter.string(from: first?.date ?? it.conv.started)) 你说：「\(DreamText.line(MatterChat.plain(first?.text ?? it.conv.title), 80))」" }
                 let lastAnswer = it.conv.turns.last { $0.role == .assistant }.map { AICardProtocol.split($0.raw ?? $0.text).prose } ?? ""
                 let stopped = o.stopped ?? it.facts.stopLine
                 // 漏了哪样就按记录补那一样（不写「助手没写」）；漏了一句关键的话，先用「为什么停了」顶上
@@ -2362,21 +1957,21 @@ final class MemoryDream: ObservableObject {
                 if o.progress == nil { gaps.append("progress") }
                 if o.stopped == nil { gaps.append("stopped") }
                 if o.resume == nil { gaps.append("resume") }
-                let t = DreamTodo(key: key, conversation: it.conv.id, title: o.title ?? it.brief?.title ?? line(MatterChat.plain(it.conv.title), 30), matter: m?.0, matterTitle: m?.1,
-                                  point: o.point.map(whole) ?? stopped, wanted: wanted,
-                                  progress: o.progress ?? (lastAnswer.isEmpty ? "还没有回答" : "助手最后说：「\(quote(lastAnswer))」"), stopped: stopped,
+                let t = DreamTodo(key: key, conversation: it.conv.id, title: o.title ?? it.brief?.title ?? DreamText.line(MatterChat.plain(it.conv.title), 30), matter: m?.0, matterTitle: m?.1,
+                                  point: o.point.map(DreamText.whole) ?? stopped, wanted: wanted,
+                                  progress: o.progress ?? (lastAnswer.isEmpty ? "还没有回答" : "助手最后说：「\(DreamText.quote(lastAnswer))」"), stopped: stopped,
                                   resume: o.resume ?? "", reviewed: true,
-                                  since: it.shown.map { carryLabel(shown: $0, now: plan.now) }, started: it.conv.started, blocked: !it.facts.failed.isEmpty)
+                                  since: it.shown.map { DreamCarryRules.carryLabel(shown: $0, now: plan.now) }, started: it.conv.started, blocked: !it.facts.failed.isEmpty)
                 if !gaps.isEmpty { details.append("\(key)「\(t.title)」：判断交回了，没写 \(gaps.joined(separator: "、"))，按记录补上") }
                 fresh.append(t)
                 var shown = it
-                shown.brief = CarryBrief(title: t.title, matter: t.matter, wanted: t.wanted, progress: t.progress, stopped: t.stopped, resume: t.resume, at: plan.now,
+                shown.brief = DreamCarryBrief(title: t.title, matter: t.matter, wanted: t.wanted, progress: t.progress, stopped: t.stopped, resume: t.resume, at: plan.now,
                                          point: t.point)
                 displayed.append(shown)
                 continue
             }
             guard accept(o, item: it, dismissed: plan.dismissed, exists: input.exists) else {
-                let claim = clip((o.evidence ?? "").trimmingCharacters(in: .whitespacesAndNewlines), 40)
+                let claim = DreamText.clip((o.evidence ?? "").trimmingCharacters(in: .whitespacesAndNewlines), 40)
                 switch o.verdict {
                 case "done":
                     counts.unbacked += 1
@@ -2398,18 +1993,18 @@ final class MemoryDream: ObservableObject {
                 }
                 continue
             }
-            let title = o.title ?? it.brief?.title ?? line(MatterChat.plain(it.conv.title), 30)
+            let title = o.title ?? it.brief?.title ?? DreamText.line(MatterChat.plain(it.conv.title), 30)
             let said = (o.evidence ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             // 记账里留 id（以后查得到），日报和卡片上写成人看得懂的「哪天开始的哪份对话」，卡片上另给一个「看依据」
             var ledger = said, shown = said
             if let ref = o.evidenceConversation {
                 ledger += "（对话 \(ref.uuidString)）"
-                if let rc = input.record(ref) { shown += "（见 \(shortFormatter.string(from: rc.started)) 开始的那份对话「\(line(MatterChat.plain(rc.title), 24))」）" }
+                if let rc = input.record(ref) { shown += "（见 \(DreamText.shortFormatter.string(from: rc.started)) 开始的那份对话「\(DreamText.line(MatterChat.plain(rc.title), 24))」）" }
                 else { shown += "（见另一份对话）" }
             } else if let w = o.evidenceWhere {
                 ledger += "（在 \(w) 看到的）"; shown += "（在 \(w) 看到的）"
             }
-            verdicts[it.conv.id] = CarryVerdict(verdict: o.verdict, evidence: ledger)
+            verdicts[it.conv.id] = DreamCarryVerdict(verdict: o.verdict, evidence: ledger)
             switch o.verdict {
             case "done":
                 counts.done += 1
@@ -2433,7 +2028,7 @@ final class MemoryDream: ObservableObject {
         let todo = (fresh + carried + byRecord).map { t -> DreamTodo in
             var t = t
             if let it = carryItems[t.conversation] {
-                t.action = nextAction(it.facts)
+                t.action = DreamFactRules.nextAction(it.facts)
                 t.ref = convRef(it.conv, exists: input.exists(it.conv.id))
             }
             return t
@@ -2471,8 +2066,8 @@ final class MemoryDream: ObservableObject {
             }
             var change = ""
             if let raw = out.matters[m.id] {
-                let t = whole(raw)
-                if MatterStory.isVague(t) { details.append("事项「\(m.title)」今天的关键变化写成了空话（「\(line(t, 60))」），没用") }
+                let t = DreamText.whole(raw)
+                if MatterStory.isVague(t) { details.append("事项「\(m.title)」今天的关键变化写成了空话（「\(DreamText.line(t, 60))」），没用") }
                 else { change = t }
             }
             if change.isEmpty { change = fallbackChange(added, created: created) }
@@ -2488,7 +2083,7 @@ final class MemoryDream: ObservableObject {
         // 核实了没看到变化的：进度里没加，「去看了一眼」照 checks 里交回的那条写
         for c in out.checks {
             let id = c.matter.hasSuffix(".md") ? String(c.matter.dropLast(3)) : c.matter
-            let found = whole(c.found)
+            let found = DreamText.whole(c.found)
             guard checkedOnly[id] == nil, !found.isEmpty, !today.contains(where: { $0.id == id }) else { continue }
             checkedOnly[id] = c.ok ? found : "没查到，" + found
         }
@@ -2516,7 +2111,7 @@ final class MemoryDream: ObservableObject {
         // 找过你的：照模型交回的一条一条（谁、说了什么不能空；写的事项不存在的去掉那个名字；等你动手的排前面），最多 inboxLimit 条
         var inbox: [DreamInboxLine] = []
         for var m in (plan.inboxSince == nil ? [] : out.inbox?.items ?? []) {
-            m.who = line(m.who, 40); m.said = whole(m.said); m.need = whole(m.need); m.due = whole(m.due); m.place = whole(m.place); m.at = whole(m.at)
+            m.who = DreamText.line(m.who, 40); m.said = DreamText.whole(m.said); m.need = DreamText.whole(m.need); m.due = DreamText.whole(m.due); m.place = DreamText.whole(m.place); m.at = DreamText.whole(m.at)
             if let id = m.matter {
                 if let x = input.after[id] { m.matterTitle = x.title } else { details.append("找过你的：\(m.who) 那条写的事项「\(id)」不存在，没写"); m.matter = nil }
             }
@@ -2574,7 +2169,7 @@ final class MemoryDream: ObservableObject {
             if !unchecked.isEmpty { notes.append("到期没核实到的事项 \(unchecked.count) 件：" + unchecked.map(\.id).joined(separator: "、")) }
             notes.append(inboxScanned ? "找过你的：查了，\(inbox.count) 条（\(inbox.filter(\.waiting).count) 条等你动手）"
                          : plan.inboxSince == nil ? "找过你的：设置里关了，没查"
-                         : "找过你的：没查成" + ((out.inbox?.note).map { "（\(whole($0))）" } ?? (out.inbox == nil ? "（没交回这一节）" : "")))
+                         : "找过你的：没查成" + ((out.inbox?.note).map { "（\(DreamText.whole($0))）" } ?? (out.inbox == nil ? "（没交回这一节）" : "")))
             if stats.looks.isEmpty {
                 notes.append(stats.checks > 0 ? "这一轮没有去别处查看过（交回的核实可能是凭已有的记录写的）" : "这一轮没有去别处查看")
             } else {
@@ -2627,7 +2222,7 @@ final class MemoryDream: ObservableObject {
                 let waiting = inbox.filter(\.waiting).count
                 brief.append("看了 " + (plan.inboxSince.map { DreamDates.stamp($0) + " 以后" } ?? "这段时间") + "谁找过你：" + (inbox.isEmpty ? "没有" : "\(inbox.count) 条" + (waiting > 0 ? "，\(waiting) 条等你动手" : "，都不用你动手")))
             } else if plan.inboxSince != nil {
-                brief.append("这次没查谁找过你" + ((out.inbox?.note).map { "：" + whole($0) } ?? "") + "，下次从上次看到的地方接着查")
+                brief.append("这次没查谁找过你" + ((out.inbox?.note).map { "：" + DreamText.whole($0) } ?? "") + "，下次从上次看到的地方接着查")
             }
             var b = [memorySentence(stats), mline == "没有改动" ? "事项没改" : "事项" + mline]
             if !stats.drafts.isEmpty { b.append("写了 \(stats.drafts.count) 个技能草稿") }
@@ -2650,7 +2245,7 @@ final class MemoryDream: ObservableObject {
         // 一句话结论：模型写的（不带件数——件数 TapKite 算，免得和看到的对不上）；没写、写了件数的、混进英文过程话 / 路径的用 TapKite 自己的
         var headline = (out.headline ?? "").replacingOccurrences(of: "\n", with: " ")
         if !headline.isEmpty, let why = Self.machineTalk(headline) {
-            notes.append("一句话结论没用（\(why)）：\(line(headline, 60))")
+            notes.append("一句话结论没用（\(why)）：\(DreamText.line(headline, 60))")
             headline = ""
         }
         if headline.isEmpty || headline.count > 120 || headline.firstMatch(of: #/\d+\s*件/#) != nil {
@@ -2671,12 +2266,12 @@ final class MemoryDream: ObservableObject {
         report.inboxSince = plan.inboxSince
         // 对话卡片上那几句：模型写的过了把关才用，没过的原因只进运行明细（没写的不记：兜底照样是句子）
         if let raw = out.say {
-            if let why = Self.sayProblem(raw) { report.notes.append("对话里那几句没用模型写的（\(why)），用了 TapKite 按事实拼的：\(line(raw, 60))") }
+            if let why = Self.sayProblem(raw) { report.notes.append("对话里那几句没用模型写的（\(why)），用了 TapKite 按事实拼的：\(DreamText.line(raw, 60))") }
             else { report.say = raw.trimmingCharacters(in: .whitespacesAndNewlines) }
         }
         // 几件事揉成了一条（「A、B、C 等几件」）：不硬拆，照原样列，明细里记一笔
         for t in report.work.map(\.title) + todo.map(\.title) + done.map(\.title) where Self.mergedTitle(t) {
-            report.notes.append("「\(line(t, 30))」像是几件事写成了一条，照原样列了")
+            report.notes.append("「\(DreamText.line(t, 30))」像是几件事写成了一条，照原样列了")
         }
         let summary = "要你接着办 \(todo.count) 件 · 今天做了 \(report.work.count) 件 · 办完 \(done.count) 件"
         var meta = ReportMeta(kind: .daily, name: input.name, date: plan.now, conversation: nil, session: nil, headline: headline,
@@ -2698,7 +2293,7 @@ final class MemoryDream: ObservableObject {
     /// 一份对话的入口：开始时间、第一句的开头（去掉「接着聊这件」的标记）、记录在不在
     static func convRef(_ c: ConversationRecord, exists: Bool = true) -> DreamConvRef {
         let first = c.turns.first { $0.role == .user }?.text ?? c.title
-        return DreamConvRef(id: c.id, started: c.started, opening: line(MatterChat.plain(first), 16), exists: exists, updated: c.updated)
+        return DreamConvRef(id: c.id, started: c.started, opening: DreamText.line(MatterChat.plain(first), 16), exists: exists, updated: c.updated)
     }
 
     /// 那份对话里你花了多少分钟：相邻两句之间最多算 10 分钟（中间走开了不算）
@@ -2732,22 +2327,22 @@ final class MemoryDream: ObservableObject {
                           notes: inout [String], withoutAgent: Bool = false, trivial: Set<UUID> = []) -> [DreamWork] {
         func usable(_ s: String?) -> String? {
             guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, !DreamWorkStory.isVague(t) else { return nil }
-            return whole(t)
+            return DreamText.whole(t)
         }
         func firstSaid(_ c: ConversationRecord) -> String {
             let u = c.turns.first { $0.role == .user }
-            return "\(shortFormatter.string(from: u?.date ?? c.started)) 你说：「\(quote(MatterChat.plain(u?.text ?? c.title)))」"
+            return "\(DreamText.shortFormatter.string(from: u?.date ?? c.started)) 你说：「\(DreamText.quote(MatterChat.plain(u?.text ?? c.title)))」"
         }
         func lastSaid(_ c: ConversationRecord) -> String {
             let a = c.turns.last { $0.role == .assistant }.map { AICardProtocol.split($0.raw ?? $0.text).prose.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
-            return a.isEmpty ? facts(c).stopLine : "助手最后说：「\(quote(a))」"
+            return a.isEmpty ? DreamFactRules.facts(c).stopLine : "助手最后说：「\(DreamText.quote(a))」"
         }
         var out: [(DreamWork, [ConversationRecord])] = []
         var covered = Set<UUID>()
         for (i, g) in given.enumerated() {
             var convs: [ConversationRecord] = []
             for raw in g.convs { if let k = digestIndex(raw, count: fresh.count), !convs.contains(where: { $0.id == fresh[k].id }) { convs.append(fresh[k]) } }
-            let name = g.title.map { "「\(line($0, 20))」" } ?? "第 \(i + 1) 件"
+            let name = g.title.map { "「\(DreamText.line($0, 20))」" } ?? "第 \(i + 1) 件"
             guard let first = convs.first else {
                 notes.append("今天做了什么：交回的\(name)没对上是哪份对话（编号 \(g.convs.joined(separator: "、"))），没用")
                 continue
@@ -2763,7 +2358,7 @@ final class MemoryDream: ObservableObject {
             if !gaps.isEmpty { notes.append("今天做了什么\(name)：没写或写成空话的有 " + gaps.joined(separator: "、") + "（前两样用了原话和最后的结论，后两样不显示）") }
             if let m = g.matter, after[m] == nil { notes.append("今天做了什么\(name)：写的事项「\(m)」不存在，按相关对话归") }
             let m = matterOf(g.matter.flatMap { after[$0] != nil ? $0 : nil }, first)
-            let w = DreamWork(title: g.title.map { whole(MatterChat.plain($0)) } ?? line(MatterChat.plain(first.title), 30), matter: m?.0, matterTitle: m?.1,
+            let w = DreamWork(title: g.title.map { DreamText.whole(MatterChat.plain($0)) } ?? DreamText.line(MatterChat.plain(first.title), 30), matter: m?.0, matterTitle: m?.1,
                               why: why, did: did, choice: choice, result: result, conversations: convs.map { convRef($0, exists: exists($0.id)) })
             covered.formUnion(convs.map(\.id))
             out.append((w, convs))
@@ -2772,9 +2367,9 @@ final class MemoryDream: ObservableObject {
         var missed: [String] = []
         for c in fresh where !covered.contains(c.id) {
             let m = matterOf(nil, c)
-            out.append((DreamWork(title: line(MatterChat.plain(c.title), 30), matter: m?.0, matterTitle: m?.1, why: firstSaid(c), did: lastSaid(c),
+            out.append((DreamWork(title: DreamText.line(MatterChat.plain(c.title), 30), matter: m?.0, matterTitle: m?.1, why: firstSaid(c), did: lastSaid(c),
                                   conversations: [convRef(c, exists: exists(c.id))]), [c]))
-            missed.append("「\(line(MatterChat.plain(c.title), 16))」")
+            missed.append("「\(DreamText.line(MatterChat.plain(c.title), 16))」")
         }
         if !missed.isEmpty, !withoutAgent {
             notes.append("今天做了什么：\(missed.count) 份新对话没归进哪件（" + missed.joined(separator: "、") + "），按记录各补了一件，只写了因为什么、做了什么")
@@ -2832,10 +2427,10 @@ final class MemoryDream: ObservableObject {
 
     /// 今天的关键变化，模型没写（或写成空话）时 TapKite 用的：当天最后一条有实际动作的进度；只去看了一眼的，写看到了什么；新记下、还没有进度的写一句
     static func fallbackChange(_ added: [MatterProgress], created: Bool) -> String {
-        if let e = added.last(where: { !$0.isCheck }) { return whole(e.text) }
+        if let e = added.last(where: { !$0.isCheck }) { return DreamText.whole(e.text) }
         if let e = added.last {
             let found = e.text.range(of: "）：").map { String(e.text[$0.upperBound...]) } ?? e.text
-            return "去看了一眼：" + whole(found)
+            return "去看了一眼：" + DreamText.whole(found)
         }
         return created ? "新记下这件事" : "有进展"
     }
@@ -2860,20 +2455,20 @@ final class MemoryDream: ObservableObject {
         let todo = r.todo
         if todo.count == 1, let t = todo.first {
             let point = (t.point.isEmpty ? keyLine(t.stopped) : t.point).trimmingCharacters(in: CharacterSet(charactersIn: "。 "))
-            out.append("有一件事等你：「\(whole(t.title))」，\(whole(point))。")
+            out.append("有一件事等你：「\(DreamText.whole(t.title))」，\(DreamText.whole(point))。")
         } else if todo.count > 1 {
-            let named = todo.prefix(todo.count > 3 ? 2 : 3).map { "「\(whole($0.title))」" }
+            let named = todo.prefix(todo.count > 3 ? 2 : 3).map { "「\(DreamText.whole($0.title))」" }
             let list = named.count > 1 && todo.count <= 3 ? named.dropLast().joined(separator: "、") + "和" + named.last! : named.joined(separator: "、")
             out.append("有\(count(todo.count))件事等你：\(list)" + (todo.count > 3 ? "，还有\(count(todo.count - 2))件在日报里" : "") + "。")
         }
         // 有人等你回话 / 动手的、别的项目里等你定的：各一句
         let asking = r.inbox.filter(\.waiting)
         if let f = asking.first {
-            out.append("\(whole(f.who))在等你：\(whole(f.need).trimmingCharacters(in: CharacterSet(charactersIn: "。 ")))" + (asking.count > 1 ? "，另有\(count(asking.count - 1))条消息也等你回" : "") + "。")
+            out.append("\(DreamText.whole(f.who))在等你：\(DreamText.whole(f.need).trimmingCharacters(in: CharacterSet(charactersIn: "。 ")))" + (asking.count > 1 ? "，另有\(count(asking.count - 1))条消息也等你回" : "") + "。")
         }
         let asks = r.projects.filter { !($0.asks ?? []).isEmpty }
         if let p = asks.first {
-            out.append("「\(whole(p.name))」里有\(count(asks.reduce(0) { $0 + ($1.asks?.count ?? 0) }))件事等你定" + (asks.count > 1 ? "（\(asks.count) 个项目）" : "") + "。")
+            out.append("「\(DreamText.whole(p.name))」里有\(count(asks.reduce(0) { $0 + ($1.asks?.count ?? 0) }))件事等你定" + (asks.count > 1 ? "（\(asks.count) 个项目）" : "") + "。")
         }
         if let best = bestSentence(r) { out.append(best) }
         // 还在等别人的（要你接着办的里已经点过名的不重复）
@@ -2881,14 +2476,14 @@ final class MemoryDream: ObservableObject {
         let waiting = (r.today.filter { $0.status == .waiting }.map { ($0.title, $0.waitingOn) } + r.tracking.filter { $0.status == .waiting }.map { ($0.title, $0.waitingOn) })
             .filter { !named.contains($0.0) }
         if let w = waiting.first {
-            out.append("「\(whole(w.0))」还在等" + ((w.1 ?? "").isEmpty ? "别人" : whole(w.1!)) + (waiting.count > 1 ? "，另有\(count(waiting.count - 1))件也在等" : "") + "。")
+            out.append("「\(DreamText.whole(w.0))」还在等" + ((w.1 ?? "").isEmpty ? "别人" : DreamText.whole(w.1!)) + (waiting.count > 1 ? "，另有\(count(waiting.count - 1))件也在等" : "") + "。")
         }
         if out.isEmpty {
             out.append(r.tracking.isEmpty ? "都收尾了，没有要你动手的，也没有在跟的事。" : "今天没有要你动手的，在跟的\(count(r.tracking.count))件都没动。")
         }
         if !r.stats.blocked.isEmpty { out.append("有一步我没让它做，超出了整理该做的事，日报末尾写了是哪一步。") }
         else if !r.stats.outward.isEmpty { out.append("有一步可能碰到了整理以外的地方，日报末尾写着，你看一眼。") }
-        else if let miss = r.checks.first(where: { !$0.ok }) { out.append("「\(whole(miss.title ?? miss.matter))」这次没查到最新情况。") }
+        else if let miss = r.checks.first(where: { !$0.ok }) { out.append("「\(DreamText.whole(miss.title ?? miss.matter))」这次没查到最新情况。") }
         return out.joined()
     }
 
@@ -2896,18 +2491,18 @@ final class MemoryDream: ObservableObject {
     static func bestSentence(_ r: DailyReport) -> String? {
         func finished(_ m: DreamMatterToday) -> String {
             let w = r.work.first { $0.matter == m.id && $0.result != nil }
-            return "「\(whole(m.title))」办完了" + ((w?.result ?? (m.change.isEmpty ? nil : m.change)).map { "：" + whole($0) } ?? "") + "。"
+            return "「\(DreamText.whole(m.title))」办完了" + ((w?.result ?? (m.change.isEmpty ? nil : m.change)).map { "：" + DreamText.whole($0) } ?? "") + "。"
         }
         // 和 DreamReportText.biggest 一个先后：你今天动过手又办完了的事项 → 你自己做出结果的事 → 整理时核实到别人办完了的事项
         let ended = r.today.filter { $0.status == .done }
         if let m = ended.first(where: { m in r.work.contains { $0.matter == m.id } }) { return finished(m) }
         let done = r.work.filter { $0.result != nil && $0.todo == nil && $0.trivial != true }
         if let w = done.max(by: { $0.weight < $1.weight }), let res = w.result {
-            return "今天最大的进展是「\(whole(w.title))」：\(whole(res))。"
+            return "今天最大的进展是「\(DreamText.whole(w.title))」：\(DreamText.whole(res))。"
         }
         if let m = ended.first { return finished(m) }
-        if let m = r.today.first(where: { !$0.change.isEmpty }) { return "「\(line(m.title, 20))」：\(line(m.change, 40))。" }
-        if let d = r.done.first(where: { $0.kind != .notTodo }) { return "「\(line(d.title, 20))」办完了。" }
+        if let m = r.today.first(where: { !$0.change.isEmpty }) { return "「\(DreamText.line(m.title, 20))」：\(DreamText.line(m.change, 40))。" }
+        if let d = r.done.first(where: { $0.kind != .notTodo }) { return "「\(DreamText.line(d.title, 20))」办完了。" }
         return nil
     }
 
@@ -3063,7 +2658,7 @@ final class MemoryDream: ObservableObject {
             let text = l.evidence.flatMap { try? String(contentsOf: dir.appendingPathComponent($0), encoding: .utf8) } ?? ""
             var gaps: [String] = []
             let why = g?.line.why.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !why.isEmpty, !DreamWorkStory.isVague(why), !why.hasPrefix("根据对话"), !why.hasPrefix("根据最近") { l.why = whole(why) }
+            if !why.isEmpty, !DreamWorkStory.isVague(why), !why.hasPrefix("根据对话"), !why.hasPrefix("根据最近") { l.why = DreamText.whole(why) }
             else if let t = shortened[l.file] {
                 // 收短的不是哪次对话的事：原因 TapKite 自己说得清，不算漏写
                 l.why = "写到 \(t.target.chars) 字了，里面混着进度和被后来取代的说法"
@@ -3072,7 +2667,7 @@ final class MemoryDream: ObservableObject {
                 l.why = own
                 return
             } else {
-                l.why = evidenceQuote(text).map { "你说「\(quote($0))」" } ?? ""
+                l.why = evidenceQuote(text).map { "你说「\(DreamText.quote($0))」" } ?? ""
                 if g != nil { gaps.append(why.isEmpty ? "为什么" : "为什么（写成了空话）") }
             }
             var ids: [UUID] = []
@@ -3111,7 +2706,7 @@ final class MemoryDream: ObservableObject {
                 let size = "从 \(t.target.chars) 字收到 \(t.chars) 字"
                 // 字数 TapKite 数过了写在后面：模型自己估的那半句（「7728 字收到约 2500 字：」）去掉，不然一句里两个对不上的数
                 l.what = l.what.replacing(#/^\s*(?:从\s*)?(?:约\s*)?\d+\s*字(?:收|缩|减|压)短?到了?\s*(?:约|大约|大概)?\s*\d+\s*字(?:以内|左右)?\s*[：:，,；;。]?\s*/#, with: "")
-                l.what = l.what.isEmpty ? size + "：进度挪去了现状，过时和重复的删了" : whole(l.what) + "（\(size)）"
+                l.what = l.what.isEmpty ? size + "：进度挪去了现状，过时和重复的删了" : DreamText.whole(l.what) + "（\(size)）"
             }
             l.title = memoryTitle(dir.appendingPathComponent(f.path)) ?? ""
             fill(&l, g, name: name, label: f.path)
@@ -3175,7 +2770,7 @@ final class MemoryDream: ObservableObject {
             let b = row.trimmingCharacters(in: .whitespaces)
             guard b.hasPrefix("- ") || b.hasPrefix("* ") else { continue }
             let parts = b.dropFirst(2).split(maxSplits: 1, whereSeparator: { $0 == "：" || $0 == ":" })
-            if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == name { return whole(String(parts[1])) }
+            if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == name { return DreamText.whole(String(parts[1])) }
         }
         return nil
     }
@@ -3264,19 +2859,8 @@ extension MemoryDream {
     func undismiss(_ id: UUID) -> Bool {
         guard history().conversation(id) != nil else { return false }
         var st = state
-        st.carry = Self.undismissing(st.carry ?? [:], id)
+        st.carry = DreamCarryRules.undismissing(st.carry ?? [:], id)
         state = st
         return true
-    }
-
-    /// 撤销「不用了」的记账：只去掉点「不用了」的时间，别的照旧。这条记账要是已经作废了（之后有了新进展，见 isCurrent），
-    /// 去不去掉都一样会再列出来；没点过「不用了」的不动
-    static func undismissing(_ marks: [String: CarryMark], _ id: UUID) -> [String: CarryMark] {
-        var out = marks
-        let k = id.uuidString
-        guard var m = out[k], m.dismissed != nil else { return out }
-        m.dismissed = nil
-        out[k] = m
-        return out
     }
 }
