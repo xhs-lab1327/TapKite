@@ -31,7 +31,7 @@ done
 cat Sources/ACP*.swift "$testdir/Preflight.inc" > "$base/ACP.swift"
 swiftc -swift-version 5 -target arm64-apple-macos14.0 -Onone "$base/ACP.swift" \
   Sources/AgentRouter.swift Sources/AICardModel.swift Sources/AIViewSpec.swift \
-  Sources/AICardProtocol.swift Sources/AgentMemory.swift "$testdir/Environment.swift" \
+  Sources/AICardProtocol*.swift Sources/AgentMemory.swift "$testdir/Environment.swift" \
   "$testdir/main.swift" -o "$base/practice-offline-acp"
 cold="$base/cold"
 mkdir -p "$cold/tmp" "$cold/.local/bin"

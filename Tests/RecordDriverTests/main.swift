@@ -2,7 +2,7 @@
 //   从发起处飞到右上角的起点 / 终点 / 时长；交出去的那一轮写回记录后，凭记录重放得到的状态（按过哪个、选了哪个、在办的不再算在办）。
 //   不开窗口、不碰对话记录和会话（外壳、胶囊架那一半在 AnswerDemo 的「后台接着办」一段）
 //   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AIViewFlow.swift \
-//     Sources/AICardProtocol.swift Sources/RecordConversations.swift Sources/RecordDriveRules.swift Tests/RecordDriverTests/main.swift \
+//     Sources/AICardProtocol*.swift Sources/RecordConversations.swift Sources/RecordDriveRules.swift Tests/RecordDriverTests/main.swift \
 //     -o build/record-driver-tests && ./build/record-driver-tests
 import Foundation
 import CoreGraphics

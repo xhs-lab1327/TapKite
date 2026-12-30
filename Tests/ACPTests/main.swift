@@ -1,6 +1,6 @@
 // ACPTests — ACP 改写后端真实联调（会真的调用本机已登录的 Codex / Claude Code）
 //   swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift \
-//     Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Tests/ACPTests/main.swift -o build/acp-tests && ./build/acp-tests
+//     Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift Tests/ACPTests/main.swift -o build/acp-tests && ./build/acp-tests
 // --model-defaults 只测模型偏好和开头几项纯规则，不启动适配器，不联网。
 // 可选参数：codex / claude 只测其一；ai 只测 AI 模式（respond）；agent 只测完整能力 Agent 会话；--no-auth-test 跳过「未登录」模拟；
 //   revive 只测 Agent 适配器被 kill -9 之后接回会话；steer 只测 Claude 写命令写到一半时插话（写到一半的那条从过程里拿掉）

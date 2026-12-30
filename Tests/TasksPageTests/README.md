@@ -6,7 +6,7 @@
 mkdir -p build
 swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -framework SwiftUI \
   Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
-  Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Sources/History.swift Sources/TaskStore.swift \
+  Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift Sources/History.swift Sources/TaskStore.swift \
   Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift Sources/TaskRecovery.swift Sources/DesignSystem.swift \
   Sources/TasksPage.swift Tests/TasksPageTests/main.swift -o build/tasks-page-tests &&
   build/tasks-page-tests
@@ -37,7 +37,7 @@ echo "$sample"
 mkdir -p build
 swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 \
   Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
-  Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Sources/History.swift Sources/TaskStore.swift \
+  Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift Sources/History.swift Sources/TaskStore.swift \
   Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift Sources/TaskRecovery.swift \
   Tests/TaskTests/main.swift -o build/task-store-tests &&
   build/task-store-tests

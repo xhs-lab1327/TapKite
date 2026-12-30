@@ -3,7 +3,7 @@
 // mode = answer、route 那几个字段一到就交付，剩下的正文停掉 —— App 里输入框长按走的就是这一种），看 route 字段回没回来、解析得对不对、
 // 去向对不对、多几个字段慢了多少、提前收省了多少（首包、总耗时）。用例都是在输入框上长按、问一个问题（只有这条路会走快速判断）。
 //   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift \
-//     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift \
+//     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift \
 //     Tests/RouteLiveProbe/main.swift -o build/route-live-probe && ./build/route-live-probe
 // 参数：codex / claude 只测其一（默认 Claude 必测、Codex 尽量测）；rounds=N 每个用例来回几轮（默认 2）
 import Foundation

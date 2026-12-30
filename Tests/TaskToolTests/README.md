@@ -8,7 +8,7 @@ t="$(mktemp -d /private/tmp/tapkite-tools.XXXXXXXX)"
 mkdir "$t/home" "$t/temp"
 echo "$t"
 swiftc -Onone -j 4 -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift \
-  Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift \
+  Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift \
   Sources/History.swift Sources/TaskStore.swift Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift \
   Sources/TaskRecovery.swift Sources/TaskTools.swift Tests/TaskToolTests/main.swift -o "$t/run"
 env -i HOME="$t/home" CFFIXED_USER_HOME="$t/home" TMPDIR="$t/temp/" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 "$t/run"

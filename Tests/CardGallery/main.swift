@@ -13,7 +13,7 @@
 //
 // mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -framework WebKit -framework MapKit \
 //   Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvasSandbox.swift Sources/AICardViews.swift \
-//   Sources/AICardProtocol.swift Sources/DesignSystem.swift Tests/CardGallery/main.swift -o build/card-gallery && CARD_GALLERY_DIR=/tmp/card-gallery ./build/card-gallery
+//   Sources/AICardProtocol*.swift Sources/DesignSystem.swift Tests/CardGallery/main.swift -o build/card-gallery && CARD_GALLERY_DIR=/tmp/card-gallery ./build/card-gallery
 import Cocoa
 import CoreImage
 

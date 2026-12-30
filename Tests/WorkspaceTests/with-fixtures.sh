@@ -63,7 +63,7 @@ logged() {
 compiler=(/usr/bin/swiftc -j 4 -Onone -swift-version 5 -target arm64-apple-macos14.0
           -framework Cocoa -framework SwiftUI)
 common=(Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift
-        Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift
+        Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift
         Sources/History.swift Sources/DesignSystem.swift)
 reports=(Sources/MemoryEvidence.swift Sources/Matters.swift Sources/DreamGuard.swift Sources/DreamReport.swift
          Sources/MemoryDream.swift Sources/AgentSessions.swift Sources/DreamProjects.swift Sources/MarkdownText.swift)
