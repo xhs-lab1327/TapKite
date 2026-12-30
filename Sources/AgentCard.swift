@@ -46,26 +46,26 @@ final class AgentCard {
     /// Agent 自己开的一轮（后台任务跑完接着做）：开新一轮，但不当成用户说的话
     func beginAgentRound(_ text: String) { impl.beginAgentRound(text) }
     /// 输入胶囊里带着的东西（指的几处取到的场景、贴进来 / 截下来的图片和文件的路径）：发这句话之前取走
-    func takeCarried() -> (scenes: [Any], files: [String]) { impl.takeCarried() }
+    func takeCarried() -> (scenes: [Any], files: [String]) { impl.bag.takeCarried() }
     /// 点了输入胶囊上的「指一处」/「＋」里的「截一块屏幕」（或按了 ⌘⇧P / ⌘⇧S）。正在指时再来一次指一处（或按 Esc）= 不指了
     var onCarryTool: ((AgentCardShell.CarryTool) -> Void)? { get { impl.onCarryTool } set { impl.onCarryTool = newValue } }
     /// 正在为这张卡指一处：「指一处」亮着，占位字说怎么做
-    func setPicking(_ on: Bool) { impl.setPicking(on) }
+    func setPicking(_ on: Bool) { impl.bag.setPicking(on) }
     /// 正在为这张卡截一块屏幕（系统的框选开着）
-    func setCapturing(_ on: Bool) { impl.capturing = on }
+    func setCapturing(_ on: Bool) { impl.bag.capturing = on }
     /// 指了一处：先占一个位置（「正在看这里…」）。flying：光球还在路上，落下（revealCarried）标签才出来。带不了 / 带满了返回 nil
-    func beginCarriedScene(flying: Bool) -> Int? { impl.beginCarriedScene(flying: flying) }
-    func revealCarried(_ id: Int) { impl.revealCarried(id) }
+    func beginCarriedScene(flying: Bool) -> Int? { impl.bag.beginCarriedScene(flying: flying) }
+    func revealCarried(_ id: Int) { impl.bag.revealCarried(id) }
     /// 那一处取到了（payload 为 nil = 没取到：去掉）
     func finishCarriedScene(_ id: Int, title: String, preview: ComposerPreview?, payload: Any?) {
-        impl.finishCarriedScene(id, title: title, preview: preview, payload: payload)
+        impl.bag.finishCarriedScene(id, title: title, preview: preview, payload: payload)
     }
     /// 带上图片 / 文件（截下来的一块屏幕）
     @discardableResult
-    func addAttachments(_ paths: [String], screenshot: Bool = false) -> Int { impl.addAttachments(paths, screenshot: screenshot) }
+    func addAttachments(_ paths: [String], screenshot: Bool = false) -> Int { impl.bag.addAttachments(paths, screenshot: screenshot) }
     /// 新带上的东西在输入胶囊里落在哪（CG）；卡片没露着时是 nil
-    var carryLanding: CGPoint? { impl.carryLanding }
-    var carryFull: Bool { impl.carryFull }
+    var carryLanding: CGPoint? { impl.bag.carryLanding }
+    var carryFull: Bool { impl.bag.carryFull }
     /// 卡片下面写了的标注：「标注「标题」：…」几行（调用方接在这句后面一起发），取过就清掉；没有是 nil。隐藏前缀的 id 由 hiddenContext 带上
     func takeNoteLines() -> String? { impl.noteBook.takeNoteLines() }
     /// 运行中又说了一句：不开新一轮，过程块里记一行。steering = 会话能插话（不能插话时会先打断这一轮再带上这句重发）

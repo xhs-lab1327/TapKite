@@ -162,7 +162,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private var lastMessage: String?
     private(set) var running = false
     private var stopping = false
-    private var listening = false
+    var listening = false
     private(set) var editingIndex: Int?
     private var revoicing = false
     private var holdRevoice = false
@@ -232,6 +232,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var bag = AgentCarryBag(self)
+    private(set) lazy var carryPreview = AgentCarryPreview(self)
     private(set) lazy var noteBook = AgentCardNotes(self)
     private(set) lazy var live = AgentLiveUpdates(self)
     private(set) lazy var deck = AgentDeckController(self)
@@ -521,7 +523,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             case .mic, .rec: self.onFollowUpVoice?()
             case .send:
                 let t = self.capsule.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !t.isEmpty || !self.carried.isEmpty else { return }
+                guard !t.isEmpty || !self.bag.carried.isEmpty else { return }
                 self.submitFromCapsule(t)
             case .stop: self.stop()
             }
@@ -538,12 +540,12 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             if key == "edit" { self.cancelEdit() }
             else if key == "notes" { self.noteBook.clearNotes() }
         }
-        capsule.onPick = { [weak self] in self?.requestCarry(.pick) }
-        capsule.onShot = { [weak self] in self?.requestCarry(.shot) }
-        capsule.onTokensChange = { [weak self] in self?.tokensChanged() }
-        capsule.onTextChange = { [weak self] in self?.touched(); self?.closePreview(); self?.refreshCapsule() }      // 接着打字：预览收起
-        capsule.onTokenHover = { [weak self] id in self?.hoverToken(id) }
-        capsule.onTokenClick = { [weak self] id in self?.clickToken(id) }
+        capsule.onPick = { [weak self] in self?.bag.requestCarry(.pick) }
+        capsule.onShot = { [weak self] in self?.bag.requestCarry(.shot) }
+        capsule.onTokensChange = { [weak self] in self?.bag.tokensChanged() }
+        capsule.onTextChange = { [weak self] in self?.touched(); self?.carryPreview.closePreview(); self?.refreshCapsule() }      // 接着打字：预览收起
+        capsule.onTokenHover = { [weak self] id in self?.carryPreview.hoverToken(id) }
+        capsule.onTokenClick = { [weak self] id in self?.carryPreview.clickToken(id) }
 
         rail.onEvent = { [weak self] e in self?.railEvent(e) }
         rail.onScrolled = { [weak self] in self?.live.railScrolled() }
@@ -1947,323 +1949,23 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     // MARK: 带上的东西：贴进来 / 截下来的图片和文件、指的地方
 
-    /// 输入胶囊里带着、还没发的一样东西（跟下一句话一起发出去）：贴进来 / 截下来的图片和文件（剪贴板里的图片先存成临时 PNG），
-    /// 或者用「指一处」指的一处。一样一个小标签，插在输入框句子里光标处（和字条一样；在输入框里删掉它 = 不带）
-    struct Carry {
-        let id: Int
-        var title: String
-        var symbol: String
-        /// 鼠标停在标签上 / 点一下看到的：这一样到底带了什么（还在看的没有）
-        var preview: ComposerPreview?
-        /// 图片 / 文件的路径（指的一处没有）
-        var path: String?
-        /// 指的那一处取到的东西（调用方的场景）
-        var payload: Any?
-        /// 还在看（「正在看这里…」）
-        var pending = false
-        /// 光球还在路上：落下了标签才出来
-        var flying = false
-    }
-    enum CarryTool { case pick, shot }
-
-    private(set) var carried: [Carry] = []
-    private var nextCarryID = 1
-    static let carryMax = 8
-    static let carryFullHelp = "已经带满 \(carryMax) 样了"
-    static let carryPendingTitle = "正在看这里…"
-    static let pickPlaceholder = "点一下要带上的地方，Esc 取消"
-    var attachments: [String] { carried.compactMap(\.path) }
-    var carryFull: Bool { carried.count >= Self.carryMax }
-    /// 这会儿能往输入胶囊里带东西（改之前那句时不能：改的只是那句话）
-    private var canCarry: Bool { !isClosing && !compact && editingIndex == nil }
-
     /// 点了「指一处」/「截一块屏幕」，或按了它们的快捷键（见 handleCarryShortcut）。还没接上（会话没建好）时两个钮是淡的
-    var onCarryTool: ((CarryTool) -> Void)? { didSet { refreshCapsule() } }
-    private(set) var picking = false
-    /// 正在为这张卡截一块屏幕
-    var capturing = false
-    /// 正在往输入胶囊里带东西（指一处等着点、截屏框选着）：这时在别处点的那一下是在指 / 在框，不是「点了别处」——
-    /// 卡片不收起，也不算没碰（AgentShelf 的计时）
-    var isCarrying: Bool { picking || capturing }
-
-    func setPicking(_ on: Bool) {
-        guard on != picking else { return }
-        picking = on
-        if on { closePreview() }
-        refreshCapsule()
-        if on { capsule.focus(keepCaret: true) }      // 键盘留在卡片上：Esc 不指了；光标留在原处，指的那一处就插在那儿
-    }
-
-    /// 返回 true = 这一下卡片收了（哪怕这会儿带不了）
-    @discardableResult
-    private func requestCarry(_ tool: CarryTool) -> Bool {
-        guard canCarry, onCarryTool != nil else { return false }
-        touched()
-        if tool == .pick, picking { onCarryTool?(.pick); return true }      // 正在指：再来一次 = 不指了
-        guard !listening, !carryFull else { return true }
-        onCarryTool?(tool)
-        return true
-    }
-
-    /// ⌘⇧P 指一处、⌘⇧S 截一块屏幕（和字条上的一样）
-    func handleCarryShortcut(_ key: String) -> Bool {
-        switch key {
-        case "p": return requestCarry(.pick)
-        case "s": return requestCarry(.shot)
-        default: return false
-        }
-    }
-
-    /// 新带上的东西落在哪（CG）：下一个小标签会出现的位置
-    var carryLanding: CGPoint? {
-        guard window.isVisible, !capsule.isHidden, capsule.window === window else { return nil }
-        return ScreenGeometry.toCG(window.convertPoint(toScreen: capsule.carryLanding))
-    }
-
-    private static func isImage(_ path: String) -> Bool {
-        ["png", "jpg", "jpeg", "gif", "heic", "webp", "tiff", "bmp"].contains((path as NSString).pathExtension.lowercased())
-    }
-
-    /// 带上图片 / 文件（已经带着的、带满了的不再加）。返回加了几个
-    @discardableResult
-    func addAttachments(_ paths: [String], screenshot: Bool = false) -> Int {
-        guard canCarry else { return 0 }
-        var added = 0
-        for p in paths where !carried.contains(where: { $0.path == p }) && !carryFull {
-            let image = Self.isImage(p)
-            let bytes = (try? FileManager.default.attributesOfItem(atPath: p))?[.size] as? Int
-            carried.append(Carry(id: nextCarryID, title: screenshot ? "截图" : (p as NSString).lastPathComponent,
-                                 symbol: screenshot ? CarryTools.shotSymbol : image ? "photo" : "doc",
-                                 preview: ComposerChips.preview(path: p, screenshot: screenshot, bytes: bytes), path: p))
-            nextCarryID += 1
-            added += 1
-        }
-        guard added > 0 else { return 0 }
-        Log.info("AI 卡片：带上 \(added) 个\(screenshot ? "截图" : "附件")（现在 \(carried.count) 样）")
-        touched()
-        refreshCapsule()
-        return added
-    }
-
-    /// 指了一处：先占一个位置（「正在看这里…」），取到了用 finishCarriedScene 填上。flying：光球还在路上，落下（revealCarried）标签才出来
-    func beginCarriedScene(flying: Bool) -> Int? {
-        guard canCarry, !carryFull else { return nil }
-        let id = nextCarryID
-        nextCarryID += 1
-        carried.append(Carry(id: id, title: Self.carryPendingTitle, symbol: "ellipsis", pending: true, flying: flying))
-        touched()
-        refreshCapsule()
-        return id
-    }
-
-    func revealCarried(_ id: Int) {
-        guard let i = carried.firstIndex(where: { $0.id == id }), carried[i].flying else { return }
-        carried[i].flying = false
-        refreshCapsule()
-    }
-
-    /// 那一处取到了（payload 为 nil = 没取到：去掉）。标签已经被 ✕ 掉的不管
-    func finishCarriedScene(_ id: Int, title: String, preview: ComposerPreview?, payload: Any?) {
-        guard let i = carried.firstIndex(where: { $0.id == id }) else { return }
-        guard let payload else {
-            carried.remove(at: i)
-            refreshCapsule()
-            return
-        }
-        carried[i].pending = false
-        carried[i].title = title
-        carried[i].symbol = "macwindow"
-        carried[i].preview = preview
-        carried[i].payload = payload
-        refreshCapsule()
-    }
+    var onCarryTool: ((AgentCarryBag.CarryTool) -> Void)? { didSet { refreshCapsule() } }
 
     // MARK: 小标签的预览：鼠标停在句子里的小标签上 / 点一下，看这一样到底带了什么（和字条一样的内容，见 CarryPreview.swift）
-
-    /// 鼠标要在小标签上停这么久才出预览（划过去不算）；挪开这么久才收（挪到旁边一个、挪进浮窗里都不算挪开）
-    static let previewDelay: TimeInterval = 0.35
-    static let previewLeave: TimeInterval = 0.15
-    private let previewPanel = CarryPreviewPanel()
-    /// 开着的是哪一样的预览；pinned：点出来的，鼠标挪开也留着
-    private(set) var previewID: Int?
-    private(set) var previewPinned = false
-    private var previewWork: DispatchWorkItem?
-    private var previewWatch: Timer?
-    private var hoveredToken: Int?
-    private var mouseInPreview = false
-    /// 开着的预览写的什么（自测用）
-    var previewText: String? { previewID.flatMap(preview(of:))?.plain }
-    /// 自测：卡片的窗口没显示也照走一遍（只是不真把浮窗开出来）
-    var previewHeadless = false
-    private var previewCanShow: Bool { (window.isVisible || previewHeadless) && capsule.window === window && !capsule.isHidden }
-    /// 预览浮窗占的地方（CG 坐标）：算卡片的一部分，点在上面不是「点了别处」
-    private var previewRectCG: CGRect? { previewID == nil ? nil : previewPanel.frame.map { ScreenGeometry.toCG($0) } }
-
-    private func preview(of id: Int) -> ComposerPreview? { carried.first { $0.id == id && !$0.pending && !$0.flying }?.preview }
-
-    /// 鼠标停到了哪个小标签上（nil = 挪开了）：停一下出预览，挪开就收。点出来留着的那个不被停出来的顶掉
-    func hoverToken(_ id: Int?) {
-        hoveredToken = id
-        previewWork?.cancel(); previewWork = nil
-        guard !isClosing, !compact, !isCarrying else { return }
-        let work: DispatchWorkItem
-        if let id {
-            guard previewID != id, !previewPinned, preview(of: id) != nil else { return }
-            work = DispatchWorkItem { [weak self] in
-                guard let self, self.hoveredToken == id, !self.previewPinned, !self.isCarrying else { return }
-                self.showPreview(id, pinned: false)
-            }
-            // 已经开着一个：挪到旁边那个是换过去，不用再等那么久
-            DispatchQueue.main.asyncAfter(deadline: .now() + (previewID == nil ? Self.previewDelay : Self.previewLeave), execute: work)
-        } else {
-            guard previewID != nil, !previewPinned else { return }
-            work = DispatchWorkItem { [weak self] in
-                guard let self, self.hoveredToken == nil, !self.mouseInPreview, !self.previewPinned else { return }
-                self.closePreview()
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.previewLeave, execute: work)
-        }
-        previewWork = work
-    }
-
-    /// 点了一下小标签：出它的预览，留着；再点一下收起。鼠标停出来的预览正开着：点一下 = 留着它
-    func clickToken(_ id: Int) {
-        guard !isClosing, !compact, preview(of: id) != nil else { return }
-        touched()
-        previewWork?.cancel(); previewWork = nil
-        if previewID == id {
-            if previewPinned { closePreview() } else { previewPinned = true }
-            return
-        }
-        showPreview(id, pinned: true)
-    }
-
-    private func showPreview(_ id: Int, pinned: Bool) {
-        guard let p = preview(of: id), let token = capsule.tokenRect(id), previewCanShow else { return }
-        previewID = id
-        previewPinned = pinned
-        previewPanel.onHover = { [weak self] inside in
-            guard let self else { return }
-            self.mouseInPreview = inside
-            if !inside, self.hoveredToken == nil { self.hoverToken(nil) }
-        }
-        presentPreview(p, token)
-        if pinned { Log.info("AI 卡片：点开小标签看带了什么（\(p.title.prefix(20))）") }
-        // 开着的时候看着点：卡片收起 / 藏了、那个小标签没了就收；带的内容变了、句子换行了就跟着换
-        previewWatch?.invalidate()
-        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.checkPreview() }
-        RunLoop.main.add(t, forMode: .common)
-        previewWatch = t
-    }
-
-    private func checkPreview() {
-        guard let id = previewID else { previewWatch?.invalidate(); previewWatch = nil; return }
-        guard !isClosing, !compact, previewCanShow, let p = preview(of: id), let token = capsule.tokenRect(id) else {
-            closePreview()
-            return
-        }
-        presentPreview(p, token)
-    }
-
-    private func presentPreview(_ p: ComposerPreview, _ token: NSRect) {
-        guard window.isVisible else { return }
-        previewPanel.show(p, anchor: window.convertToScreen(token),
-                          capsule: window.convertToScreen(capsule.convert(capsule.bounds, to: nil)), parent: window)
-    }
-
-    /// 收起预览（接着打字、发出去、Esc、那一样不带了、卡片收起）
-    func closePreview() {
-        previewWork?.cancel(); previewWork = nil
-        previewWatch?.invalidate(); previewWatch = nil
-        guard previewID != nil else { return }
-        previewID = nil
-        previewPinned = false
-        mouseInPreview = false
-        previewPanel.hide()
-    }
-
-    /// 用户在输入框里删掉了（或剪走了）哪个小标签，就不带哪一样。光球还在路上的那一样标签还没出来，不算
-    private func tokensChanged() {
-        guard editingIndex == nil else { return }
-        let present = Set(capsule.tokenIDs)
-        let gone = carried.filter { !$0.flying && !present.contains($0.id) }.map(\.id)
-        guard !gone.isEmpty else { return }
-        carried.removeAll { gone.contains($0.id) }
-        if let id = previewID, gone.contains(id) { closePreview() }
-        Log.info("AI 卡片：输入框里删掉了 \(gone.count) 个小标签，不带了（现在带 \(carried.count) 样）")
-    }
-
-    /// 带着的每一样在输入框的句子里都有一个小标签：缺的插在光标处，对应的东西没了的去掉，字变了的跟着换。
-    /// 改之前那句时输入框里放的是那句话，不摆（原来的那份连标签存在 draftBeforeEdit 里）
-    private func syncTokens() {
-        guard editingIndex == nil else { return }
-        let want = carried.filter { !$0.flying }
-        for id in capsule.tokenIDs where !want.contains(where: { $0.id == id }) { capsule.removeToken(id) }
-        for c in want {
-            capsule.insertToken(id: c.id, label: c.title, symbol: c.symbol, dim: c.pending)
-        }
-        if let id = previewID, preview(of: id) == nil { closePreview() }      // 开着预览的那一样不带了
-    }
-
-    /// 输入框里的话：句子里的小标签换成〔当前场景：…〕〔第 2 处：…〕〔附件 1：…〕，编号和随这句发出去的各处、附件的先后对得上
-    /// （takeCarried 给的顺序）。还在看的那一处这一句不带，句子里也不留它
-    private func composedText() -> String {
-        let ready = carried.filter { !$0.pending }
-        let scenes = ready.filter { $0.payload != nil }, files = ready.filter { $0.path != nil }
-        return capsule.text { id in
-            if let i = scenes.firstIndex(where: { $0.id == id }) { return CarryTools.mention(scene: i, title: scenes[i].title) }
-            if let j = files.firstIndex(where: { $0.id == id }) { return CarryTools.mention(file: j, title: files[j].title) }
-            return nil
-        }.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
 
     /// 接回失败后从记录重试，保留刚才在同一张卡里写下、尚未发送的内容。
     func recoverInput(from previous: AgentCardShell) {
         guard previous !== self, previous.isClosing, !isClosing,
               let conversationKey, conversationKey == previous.conversationKey,
-              capsule.draft.length == 0, carried.isEmpty, noteBook.notes.isEmpty else { return }
+              capsule.draft.length == 0, bag.carried.isEmpty, noteBook.notes.isEmpty else { return }
         let draft = previous.editingIndex == nil ? previous.capsule.draft : previous.draftBeforeEdit
-        carried = previous.carried.filter { !$0.pending }
+        bag.carried = previous.carried.filter { !$0.pending }
         capsule.setDraft(draft)
-        nextCarryID = max(nextCarryID, (carried.map(\.id).max() ?? 0) + 1)
+        bag.nextCarryID = max(bag.nextCarryID, (bag.carried.map(\.id).max() ?? 0) + 1)
         noteBook.notes = previous.noteBook.filledNotes
         refreshCapsule()
         if !noteBook.notes.isEmpty { scheduleFlush() }
-    }
-
-    /// 调用方发这句话之前取走（取过就清掉）：指的几处取到的东西（按带上的先后）和图片 / 文件的路径。
-    /// 还在看的那一处先留着，跟下一句走
-    func takeCarried() -> (scenes: [Any], files: [String]) {
-        let ready = carried.filter { !$0.pending }
-        guard !ready.isEmpty else { return ([], []) }
-        carried.removeAll { !$0.pending }
-        refreshCapsule()
-        return (ready.compactMap(\.payload), ready.compactMap(\.path))
-    }
-
-    /// ⌘V：剪贴板里是文件（访达里复制的）或图片（截图、网页上复制的图）→ 收成附件；是文字就返回 false，照常粘贴
-    func handlePasteShortcut() -> Bool {
-        guard !isClosing, !compact, editingIndex == nil else { return false }
-        let pb = NSPasteboard.general
-        var paths: [String] = []
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            paths = urls.map(\.path)
-        } else if pb.availableType(from: [.png, .tiff]) != nil {
-            // 同时带着文字的（从文档里复制的一段带图的字）按文字粘贴；只有图、或者文字只是这张图的网址时才当图片
-            let s = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard s.isEmpty || s.hasPrefix("http") || s.hasPrefix("file:") else { return false }
-            guard let img = NSImage(pasteboard: pb), let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-                  let png = rep.representation(using: .png, properties: [:]) else { return false }
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tapkite-paste", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let f = dir.appendingPathComponent("paste-\(Int(Date().timeIntervalSince1970))-\(carried.count + 1).png")
-            guard (try? png.write(to: f)) != nil else { return false }
-            paths = [f.path]
-        }
-        guard !paths.isEmpty else { return false }
-        addAttachments(paths)
-        capsule.focus()
-        return true
     }
 
     /// 指的那一处还在看时按了发送：正等着它
@@ -2273,7 +1975,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         guard canSubmit else { submitWaiting = false; refreshCapsule(); return }
         if waited == 0, submitWaiting { return }
         // 指的那一处还在看：等它一下（最多 2 秒），别话先发出去、东西落在后面
-        if editingIndex == nil, carried.contains(where: { $0.pending }), waited < 20 {
+        if editingIndex == nil, bag.carried.contains(where: { $0.pending }), waited < 20 {
             submitWaiting = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.submitFromCapsule(text, waited: waited + 1) }
             return
@@ -2281,10 +1983,10 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         submitWaiting = false
         var text = text
         // 句子里的小标签这时才换成字：等过的那一处取到了，编号才对得上
-        if editingIndex == nil, !text.isEmpty { text = composedText() }
+        if editingIndex == nil, !text.isEmpty { text = bag.composedText() }
         if text.isEmpty {
             // 只写了标注：照样发（标注那几行由调用方用 takeNoteLines 接在后面）；只带了东西：替你说一句
-            let ready = carried.filter { !$0.pending }
+            let ready = bag.carried.filter { !$0.pending }
             if !ready.isEmpty && noteBook.filledNotes.isEmpty {
                 let files = ready.allSatisfy { $0.path != nil }
                 text = ready.count > 1 ? (files ? "看一下这几个附件" : "看一下这几样") : (files ? "看一下这个" : "看一下这里")
@@ -2327,19 +2029,19 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     }
 
     func refreshCapsule() {
-        syncTokens()
+        bag.syncTokens()
         let noted = noteBook.filledNotes
-        let mode: AgentInputCapsule.Mode = listening ? .rec : capsule.hasText || !carried.isEmpty || !noted.isEmpty ? .send : running ? .stop : .mic
-        capsule.allowsEmptySubmit = !carried.isEmpty || !noted.isEmpty
+        let mode: AgentInputCapsule.Mode = listening ? .rec : capsule.hasText || !bag.carried.isEmpty || !noted.isEmpty ? .send : running ? .stop : .mic
+        capsule.allowsEmptySubmit = !bag.carried.isEmpty || !noted.isEmpty
         capsule.setMode(mode, running: running, stopping: stopping, canSubmit: canSubmit)
-        capsule.setTools(shown: canCarry, full: carryFull, picking: picking, busy: listening || onCarryTool == nil, fullHelp: Self.carryFullHelp)
+        capsule.setTools(shown: bag.canCarry, full: bag.carryFull, picking: bag.picking, busy: listening || onCarryTool == nil, fullHelp: AgentCarryBag.carryFullHelp)
         let placeholder: String
         if listening { placeholder = revoicing && holdRevoice ? "松开发送，滑开取消" : "正在听…" }
         else if revoicing { placeholder = "说完再点一下发送" }
         else if editingIndex != nil { placeholder = "修改后发送…" }
-        else if picking { placeholder = Self.pickPlaceholder }
+        else if bag.picking { placeholder = AgentCarryBag.pickPlaceholder }
         else if !noted.isEmpty { placeholder = "补一句一起发，或直接发送" }
-        else if !carried.isEmpty { placeholder = "说说要拿它做什么（直接发也行）" }
+        else if !bag.carried.isEmpty { placeholder = "说说要拿它做什么（直接发也行）" }
         else if running { placeholder = "插话：按住说，或轻点输入" }
         else if !pending.isEmpty { placeholder = "或者直接说你想怎么做" }
         else if pendingReplacement { placeholder = "原会话未接回，发送时将附上原记录" }
@@ -2426,11 +2128,11 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func handleEscape() {
         if cancelTrialCards() { return }
         if enlarge?.isOpen == true { enlarge?.close(); return }
-        if previewID != nil { closePreview(); return }      // 开着小标签的预览：先收它
+        if carryPreview.previewID != nil { carryPreview.closePreview(); return }      // 开着小标签的预览：先收它
         if let id = noteBook.noteEditing { noteBook.cancelNote(id); return }
         if editingIndex != nil { cancelEdit(); return }
         if listening { onFollowUpVoiceCancel?(); return }
-        if picking { onCarryTool?(.pick); return }      // 正在指一处：不指了
+        if bag.picking { onCarryTool?(.pick); return }      // 正在指一处：不指了
         if capsule.hasText { capsule.setText(""); refreshCapsule(); return }
         if !noteBook.filledNotes.isEmpty { noteBook.clearNotes(); return }
         if detailOpen { toggleDetail(); return }
@@ -2517,7 +2219,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             out.append(ScreenGeometry.toCG(window.convertToScreen(midDoc.convert(r, to: nil))))
         }
         if let e = enlarge?.blockRectCG { out.append(e) }      // 放大的画布也算卡片（点了不收起、触摸转给它）
-        if let p = previewRectCG { out.append(p) }             // 小标签的预览浮窗也算（在里面滚着看，不是点了别处）
+        if let p = carryPreview.previewRectCG { out.append(p) }             // 小标签的预览浮窗也算（在里面滚着看，不是点了别处）
         return out + rail.blockRectsCG()
     }
 
@@ -2539,7 +2241,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 点别处：规矩开着交给胶囊架（有没办完的收到右上角、什么都没了关闭、精简卡不理）；关着照旧（空闲且没钉住才收起）
     func outsideClicked(respectingGrace: Bool) {
         if respectingGrace && CACurrentMediaTime() - shownAt < 0.3 { return }
-        if isCarrying { return }      // 正在指一处 / 截屏：这一下是指的那一点
+        if bag.isCarrying { return }      // 正在指一处 / 截屏：这一下是指的那一点
         guard let s = shelf, s.enabled else {
             if isDismissable { close(animated: true) }
             return
@@ -2810,7 +2512,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     }
 
     /// 有没发出去的：打了一半的字、带上的东西、卡片上的标注
-    var hasUnsent: Bool { capsule.draft.length > 0 || !carried.isEmpty || !noteBook.notes.isEmpty || editingIndex != nil }
+    var hasUnsent: Bool { capsule.draft.length > 0 || !bag.carried.isEmpty || !noteBook.notes.isEmpty || editingIndex != nil }
 
     /// Agent 停下来了，但它放到后台的东西（命令、监视…）还在跑：跑完它会自己接着做
     private(set) var backgroundTasks: [String] = []
@@ -4207,4 +3909,34 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     var noteEditing: String? { noteBook.noteEditing }
     func annotate(_ id: String) { noteBook.annotate(id) }
     func takeNoteLines() -> String? { noteBook.takeNoteLines() }
+    var previewID: Int? { carryPreview.previewID }
+    var previewPinned: Bool { carryPreview.previewPinned }
+    var previewText: String? { carryPreview.previewText }
+    var previewHeadless: Bool { get { carryPreview.previewHeadless } set { carryPreview.previewHeadless = newValue } }
+    func hoverToken(_ id: Int?) { carryPreview.hoverToken(id) }
+    func clickToken(_ id: Int) { carryPreview.clickToken(id) }
+    typealias Carry = AgentCarryBag.Carry
+    typealias CarryTool = AgentCarryBag.CarryTool
+    static var carryMax: Int { AgentCarryBag.carryMax }
+    static var carryFullHelp: String { AgentCarryBag.carryFullHelp }
+    static var carryPendingTitle: String { AgentCarryBag.carryPendingTitle }
+    static var pickPlaceholder: String { AgentCarryBag.pickPlaceholder }
+    var carried: [Carry] { bag.carried }
+    var attachments: [String] { bag.attachments }
+    var carryFull: Bool { bag.carryFull }
+    var picking: Bool { bag.picking }
+    var capturing: Bool { get { bag.capturing } set { bag.capturing = newValue } }
+    var isCarrying: Bool { bag.isCarrying }
+    var carryLanding: CGPoint? { bag.carryLanding }
+    func setPicking(_ on: Bool) { bag.setPicking(on) }
+    func handleCarryShortcut(_ key: String) -> Bool { bag.handleCarryShortcut(key) }
+    func handlePasteShortcut() -> Bool { bag.handlePasteShortcut() }
+    @discardableResult
+    func addAttachments(_ paths: [String], screenshot: Bool = false) -> Int { bag.addAttachments(paths, screenshot: screenshot) }
+    func beginCarriedScene(flying: Bool) -> Int? { bag.beginCarriedScene(flying: flying) }
+    func revealCarried(_ id: Int) { bag.revealCarried(id) }
+    func finishCarriedScene(_ id: Int, title: String, preview: ComposerPreview?, payload: Any?) {
+        bag.finishCarriedScene(id, title: title, preview: preview, payload: payload)
+    }
+    func takeCarried() -> (scenes: [Any], files: [String]) { bag.takeCarried() }
 }
