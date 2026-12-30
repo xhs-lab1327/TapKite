@@ -6140,11 +6140,6 @@ func hitSweep6(_ what: String) {
     }
     check(n >= 10 && bad.isEmpty, "\(what)：\(n) 个看得见的能点的控件，中心都点得到" + (bad.isEmpty ? "" : "：\(bad.prefix(4))"))
 }
-/// 锁屏 / 显示器休眠时窗口服务器不给 key：只给警告，不计失败
-func keyCheck6(_ ok: Bool, _ what: String) {
-    if !ok && screenLocked { log("⚠︎ 跳过（锁屏/显示器休眠，窗口当不了 key）：" + what); return }
-    check(ok, what)
-}
 func button6(_ label: String, in w: NSWindow) -> NSView? {
     allViews(w.contentView!).first { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityRole() == .button && $0.accessibilityLabel() == label }
 }
@@ -6190,13 +6185,11 @@ g6(0.3) {
 g6(0.2) { card6.setRunning(false) }
 g6(0.7) {
     let r = sh6.rail
-    check(r.deckPile.superview != nil && sh6.current.deckQueue == ["mia", "todo", "pick"] && r.pile.superview != nil,
-          "3 件要你拍板叠成一摞、3 张结果卡摞起（\(sh6.current.deckQueue)）")
+    check(nowRows(sh6) == ["mia", "todo", "pick", "r1", "r2", "r3"] && r.folder.readingID == "mia", "清单：3 件要你拍板在前（第一件自己点开）、3 张结果卡在后（\(nowRows(sh6))）")
     // 1：直接回答（没用工具）的一轮：没有过程块，也没有「没有用到工具 / 直接回答」
     let texts = visibleTexts(in: sh6.window)
     check(sh6.process.superview == nil && !texts.contains("没有用到工具") && !texts.contains("直接回答"), "没用工具的一轮：不要过程块")
-    hitSweep6("一摞 + 摞起 + 输入胶囊")
-    check(r.deckHeader.ignoreButton.superview != nil && hasButton("忽略", in: r.window) && hasButton("稍后", in: r.window), "一摞的头：「稍后」旁边有「忽略」")
+    hitSweep6("清单 + 点开的决策卡 + 输入胶囊")
     // 锚 / 钉：真的点
     realClick(sh6.mainBlock.button)
 }
@@ -6220,7 +6213,7 @@ g6(0.25) {
 g6(0.35) {
     let f = sh6.capsule.field
     check(sh6.capsule.isEditingText, "真的点输入框：开始打字（第一响应者是它的编辑器）")
-    keyCheck6(f.window?.isKeyWindow == true, "真的点输入框：窗口成为 key（keyWindow \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil")）")
+    keyCheck(f.window?.isKeyWindow == true, "真的点输入框：窗口成为 key（keyWindow \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil")）")
     if let w = f.window { realKey(w, "a", 0); realKey(w, "b", 11) }
 }
 g6(0.25) {
@@ -6248,6 +6241,119 @@ g6(0.65) {
 g6(0.2) {
     check(holds6 == [true, false], "松开：结束（\(holds6)）")
     card6.onFollowUpVoiceHold = nil
+    // 清单：真的点一行 → 换读那张；再点一下收起
+    realClick(allViews(folderRow("r2", sh6)!).first { $0.accessibilityRole() == .button }!)
+}
+g6(0.5) {
+    check(sh6.rail.folder.readingID == "r2" && sh6.rail.view(for: "r2")?.superview != nil && st6r("r2")?.isUnseen == false, "真的点清单里的一行：换读那张（在读 \(sh6.rail.folder.readingID ?? "-")）")
+    realClick(allViews(folderRow("r2", sh6)!).first { $0.accessibilityRole() == .button }!)
+}
+g6(0.5) {
+    // 收起以后，等你拍板的又自己点开（没关过它）
+    check(sh6.rail.folder.readingID == "mia", "再点一下正读的那行：收起，等你拍板的那张又自己点开（在读 \(sh6.rail.folder.readingID ?? "-")）")
+    hitSweep6("清单 + 正读的决策卡")
+    // 「忽略」：马上走、什么都不发
+    if let b = button6("忽略「回 Mia：转给法务吗」", in: sh6.rail.window) { realClick(b) } else { check(false, "找到标题那行的「忽略」") }
+}
+g6(0.4) {
+    let r = sh6.rail
+    check(st6r("mia")?.ignored == true && place("mia", sh6) == .closed && !nowRows(sh6).contains("mia") && sent6.isEmpty, "点「忽略」：马上离开「现状」、什么都没发（\(nowRows(sh6))）")
+    check(folderRow("mia", sh6)?.gistText.contains("忽略了") == true, "进「已完成 · 你关掉的」：一行「忽略了」（\(folderRow("mia", sh6)?.gistText ?? "-")）")
+    showTab(.now, sh6)
+    check(sh6.undecidedCount == 2 && r.folder.readingID == "todo", "不再算等你：还剩 2 件（\(sh6.undecidedCount)），自己换到下一张（\(r.folder.readingID ?? "-")）")
+}
+g6(0.4) {
+    // 「还没做」：一行没按钮，一行的按钮交回 Agent —— 真的点「整理」
+    if let b = button6("整理", in: sh6.rail.window) { realClick(b) } else { check(false, "找到「还没做」上的「整理」") }
+}
+g6(0.2) {
+    check(sent6.count == 1 && sent6[0].contains("todo#r1:0"), "「整理」交回 Agent（\(sent6.first?.prefix(40) ?? "-")）")
+    check(sh6.rounds.count == 2, "没在跑时点的：另开一轮")
+    card6.setMessage("整理好了。\n```tapkite\n{\"op\":\"status\",\"id\":\"todo#r1:0\",\"ok\":true,\"line\":\"已读完页面，整理成两张卡\"}\n```")
+    card6.setRunning(false)
+}
+g6(0.15) {
+    // A：能拍板的按钮都按完了 → 算拍过板：不再算等你，停一下（0.4 秒）再离开「现状」
+    check(st6r("todo")?.done == ["r1:0"] && st6r("todo")?.usedAt != nil, "「还没做」能按的都按完了：算拍过板")
+    check(sh6.undecidedCount == 1, "只剩 1 件等你（\(sh6.undecidedCount)）")
+}
+g6(0.7) {
+    let r = sh6.rail
+    check(place("todo", sh6) == .decided && r.folder.readingID == "pick" && nowRows(sh6).first == "pick", "「还没做」挪到「已完成 · 你拍板的」；换到最后一张等你的（\(nowRows(sh6))）")
+    check(r.view(for: "pick")?.ignorable == true && button6("忽略「和 Leo 约评审」", in: r.window) != nil, "决策卡：标题那行有小「忽略」")
+    hitSweep6("清单 + 换过来的决策卡")
+    // 选项：点开另一个
+    if let o = button6("周三 14:00", in: r.window) { realClick(o) } else { check(false, "找到选项「周三 14:00」") }
+}
+g6(0.05) {
+    let v = sh6.rail.view(for: "pick")
+    // 两个选项一样高时整张卡不变高：看选项自己的底色在长高变矮
+    let grow = v.map { allViews($0).dropFirst().contains { $0.layer?.animation(forKey: "bounds") != nil && $0.accessibilityRole() != .button } } ?? false
+    check(st6r("pick")?.selected == 1 && grow && animating6(v, "openFade") && animating6(v, "chevronFlip"),
+          "点开另一个选项：选项的底色长高 / 变矮、按钮淡入、箭头转（长高 \(grow)，淡入 \(animating6(v, "openFade"))，箭头 \(animating6(v, "chevronFlip"))）")
+}
+g6(0.5) {
+    if let b = button6("忽略「和 Leo 约评审」", in: sh6.rail.window) { realClick(b) } else { check(false, "找到「忽略「和 Leo 约评审」」") }
+}
+g6(0.5) {
+    check(st6r("pick")?.ignored == true && place("pick", sh6) == .closed && sh6.undecidedCount == 0 && sent6.count == 1 && sh6.rail.folder.readingID == nil,
+          "点小「忽略」：不拍板、进「你关掉的」、什么都没发、没有等你的了、阅读区收起")
+    let h = card6.hiddenContext(includeLedger: true) ?? ""
+    check(h.contains("mia「回 Mia：转给法务吗」：用户点了忽略") && h.contains("pick「和 Leo 约评审」：用户点了忽略"), "下一轮账本：告诉 Agent 两张都忽略了")
+    check(h.contains("todo「还没做」：点了「整理」"), "账本：「还没做」点了整理（\(h.prefix(120))…）")
+    // 1：接进来的一轮（直接回答）：过程块只剩「接着问 · 带上了 …」一行
+    card6.appendUser("那周三晚上我还有空吗")
+    card6.setRunning(true)
+    card6.markContinued(AgentRoundVia(label: "接着问", place: "Mail「分享会」", tone: .sure, bundleID: "com.apple.mail"))
+}
+g6(0.3) {
+    check(sh6.process.superview != nil && sh6.process.currentTitle == "正在思考…", "在跑：过程块照旧（正在思考…）")
+    card6.setMessage("周三 19:30 以后都空着。")
+    card6.setRunning(false)
+}
+g6(0.45) {
+    let texts = visibleTexts(in: sh6.window)
+    check(sh6.process.superview != nil && sh6.process.viaLine == "接着问 · 带上了 Mail「分享会」的内容" && !texts.contains("没有用到工具"),
+          "接进来的一轮（没用工具）：只剩「接着问 · 带上了 …」那一行")
+    check(sh6.process.frame.height < 56 && hasButton("改成新对话", in: sh6.window), "薄薄一条（\(Int(sh6.process.frame.height))pt），「改成新对话」还在")
+    // 往前 N 轮：真的点开 —— 高度带着玻璃一起动
+    if let h = button6("往前 2 轮", in: sh6.window) { realClick(h) } else { check(false, "找到「往前 2 轮」（「整理」自己开过一轮）") }
+}
+g6(0.05) {
+    let hb = sh6.history
+    check(hb.open && hb.layer?.animation(forKey: "bounds") != nil && innerResizing6(hb), "点开「往前 2 轮」：高度带着玻璃一起动")
+    check(animating6(hb, "openFade") && animating6(hb, "chevronFlip"), "那几轮淡入、箭头转半圈")
+}
+g6(0.5) {
+    if let r = button6("这周的事帮我理一下", in: sh6.window) { realClick(r) } else { check(false, "找到上一轮那一行") }
+}
+g6(0.05) {
+    let hb = sh6.history
+    check(hb.expanded == 0 && hb.layer?.animation(forKey: "bounds") != nil && animating6(hb, "openFade"), "点开上一轮：高度动、内容淡入")
+    check(!visibleTexts(in: sh6.window).contains("没有用到工具"), "上一轮没用工具：不写「没有用到工具」")
+}
+g6(0.5) {
+    hitSweep6("往前 2 轮展开 + 接进来的一轮")
+    card6.close()
+}
+g6(0.5) {
+    check(!panel.hasVisibleCard, "6r：关掉了")
+    // 旧排法才有的：一摞的头、翻页、标题那行收起 / 展开
+    inOldRail = true
+    sent6 = []
+    follow6 = []
+    card6 = oldRail { panel.openAgentCard(question: "这周的事帮我理一下", near: CGPoint(x: vis.midX - 260, y: vis.minY + 100), agentName: "Codex", appBundleID: "com.apple.mail") }
+    card6.onCardAction = { sent6.append($0) }
+    card6.setRunning(true)
+    card6.setMessage(reply6)
+}
+g6(0.2) { card6.setRunning(false) }
+g6(0.7) {
+    let r = sh6.rail
+    check(r.deckPile.superview != nil && sh6.current.deckQueue == ["mia", "todo", "pick"] && r.pile.superview != nil,
+          "3 件要你拍板叠成一摞、3 张结果卡摞起（\(sh6.current.deckQueue)）")
+    hitSweep6("一摞 + 摞起 + 输入胶囊")
+    check(r.deckHeader.ignoreButton.superview != nil && hasButton("忽略", in: r.window) && hasButton("稍后", in: r.window), "一摞的头：「稍后」旁边有「忽略」")
     // 摞起：真的点 ›
     realClick(sh6.rail.pileHeader.nextTap)
 }
@@ -6325,44 +6431,10 @@ g6(0.3) {
     let h = card6.hiddenContext(includeLedger: true) ?? ""
     check(h.contains("mia「回 Mia：转给法务吗」：用户点了忽略") && h.contains("pick「和 Leo 约评审」：用户点了忽略"), "下一轮账本：告诉 Agent 两张都忽略了")
     check(h.contains("todo「还没做」：点了「整理」"), "账本：「还没做」点了整理（\(h.prefix(120))…）")
-    // 1：接进来的一轮（直接回答）：过程块只剩「接着问 · 带上了 …」一行
-    card6.appendUser("那周三晚上我还有空吗")
-    card6.setRunning(true)
-    card6.markContinued(AgentRoundVia(label: "接着问", place: "Mail「分享会」", tone: .sure, bundleID: "com.apple.mail"))
-}
-g6(0.3) {
-    check(sh6.process.superview != nil && sh6.process.currentTitle == "正在思考…", "在跑：过程块照旧（正在思考…）")
-    card6.setMessage("周三 19:30 以后都空着。")
-    card6.setRunning(false)
-}
-g6(0.45) {
-    let texts = visibleTexts(in: sh6.window)
-    check(sh6.process.superview != nil && sh6.process.viaLine == "接着问 · 带上了 Mail「分享会」的内容" && !texts.contains("没有用到工具"),
-          "接进来的一轮（没用工具）：只剩「接着问 · 带上了 …」那一行")
-    check(sh6.process.frame.height < 56 && hasButton("改成新对话", in: sh6.window), "薄薄一条（\(Int(sh6.process.frame.height))pt），「改成新对话」还在")
-    // 往前 N 轮：真的点开 —— 高度带着玻璃一起动
-    if let h = button6("往前 1 轮", in: sh6.window) { realClick(h) } else { check(false, "找到「往前 1 轮」") }
-}
-g6(0.05) {
-    let hb = sh6.history
-    check(hb.open && hb.layer?.animation(forKey: "bounds") != nil && innerResizing6(hb), "点开「往前 1 轮」：高度带着玻璃一起动")
-    check(animating6(hb, "openFade") && animating6(hb, "chevronFlip"), "那几轮淡入、箭头转半圈")
-}
-g6(0.5) {
-    if let r = button6("这周的事帮我理一下", in: sh6.window) { realClick(r) } else { check(false, "找到上一轮那一行") }
-}
-g6(0.05) {
-    let hb = sh6.history
-    check(hb.expanded == 0 && hb.layer?.animation(forKey: "bounds") != nil && animating6(hb, "openFade"), "点开上一轮：高度动、内容淡入")
-    check(!visibleTexts(in: sh6.window).contains("没有用到工具"), "上一轮没用工具：不写「没有用到工具」")
-}
-g6(0.5) {
-    hitSweep6("往前 1 轮展开 + 接进来的一轮")
     card6.close()
+    inOldRail = false
 }
-g6(0.5) {
-    check(!panel.hasVisibleCard, "6r：关掉了")
-}
+g6(0.5) { check(!panel.hasVisibleCard, "6r 旧排法那张也关掉了") }
 
 // ================= 后台接着办（RecordDriver）：只凭记录显示的地方（设置里的日报 / 周报）让那份对话在后台办一轮 =================
 // host（会话、对话记录、后端）是脚本扮演的 RDHost：按记录重开 = 真的 openAgentCard(restoring:) + AgentCard.replay，接上会话 = 设 onFollowUp / onCardAction
