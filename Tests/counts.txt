@@ -30,4 +30,4 @@ UpdaterTests 19
 VoiceTypingTests 179
 AnswerLogic 277
 DemosCompile 13
-WiringTests 19
+WiringTests 27

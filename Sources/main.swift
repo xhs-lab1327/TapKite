@@ -20,11 +20,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AppCatalog.shared.reload { Log.info("应用目录：\(AppCatalog.shared.entries.count) 个") }
         AppWiring.connect(applyEnabled: { AppController.shared.applyEnabled() })
         Coordinator.shared.setup()
-        ComposerHotkeyMonitor.shared.onFire = { Coordinator.shared.summonComposer() }
-        ComposerHotkeyMonitor.shared.onTap = { Coordinator.shared.composerHotkeyTapped() }
+        ComposerHotkeyMonitor.shared.onFire = { Coordinator.shared.note.summonComposer() }
+        ComposerHotkeyMonitor.shared.onTap = { Coordinator.shared.note.composerHotkeyTapped() }
         HUDController.shared.prewarm()
         MicBubble.shared.prewarm()
-        MicBubble.shared.onTap = { Coordinator.shared.toggleDictationFromBubble() }
+        MicBubble.shared.onTap = { Coordinator.shared.voice.toggleDictationFromBubble() }
         // 改写后端：通过 ACP 调用 Codex / Claude Code（订阅登录），启动时预热常驻进程
         VoiceRouter.shared.rewriteHandler = { text, instruction, completion in
             let agent = AIAgentSelector.effective
@@ -532,7 +532,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applyEnabled() {
         syncGlobalGestures()
         if !Settings.shared.enabled {
-            Coordinator.shared.cancelSession()
+            Coordinator.shared.voice.cancelSession()
             MicBubble.shared.hide()
         }
         statusItem?.button?.appearsDisabled = !Settings.shared.enabled

@@ -14,7 +14,10 @@ enum TextInputProbe {
         scenes += 1
         return nil
     }
+    static let terminalBundleIDs: Set<String> = []
+    static func focusedTextAsync(completion: @escaping (TextFocus?) -> Void) { queue.async { completion(probe()) } }
 }
+enum PointedWindow { static func appWindow(at p: CGPoint) -> (frame: CGRect, pid: pid_t)? { nil } }
 
 enum EventSynth {
     static let marker: Int64 = 811
@@ -69,7 +72,8 @@ struct TextFocus {
     let frame = CGRect(x: 10, y: 10, width: 100, height: 40)
     let summary = "offline"
     var selection: NSRange?
-    var isCanvas = false
+    var isCanvas = false, isWebTerminal = false
+    let bundleID: String? = nil
     func isSameElement(as: TextFocus?) -> Bool { false }
 }
 struct ExecResult {
@@ -90,10 +94,15 @@ enum VoiceContext {
     var kind: VoiceContext { self }
 }
 struct CommandParser {
+    static let vocabulary: [String] = []
     struct Command { let summary: String }
     func parse(_ text: String, context: VoiceContext, tabbed: Bool, fullScreen: Bool) -> [Command] {
         [Command(summary: text)]
     }
+}
+final class AppCatalog {
+    static let shared = AppCatalog()
+    func contextualStrings(limit: Int) -> [String] { [] }
 }
 final class CommandExecutor {
     static let shared = CommandExecutor()
@@ -239,15 +248,13 @@ final class Composer {
     func activate() {}
 }
 enum ComposerDestination: Equatable { case auto, new, rewrite, conversation(String) }
-enum ComposerSceneSource { case probe(CGPoint), ready(AppContext?), front }
-struct ComposerOwner { let agent: Agent; let click: CGPoint? }
 struct AskCarry { var extras: [AppContext] = []; var files: [String] = [] }
 final class ComposerHotkeyMonitor {
     static let shared = ComposerHotkeyMonitor()
     var active = false
     func setActive(_ on: Bool) { active = on }
 }
-final class AgentCard {
+final class AgentCard: VoiceRecipient {
     var listening = false, isClosed = false, isEditing = false
     let frame = CGRect.zero
     var sent: [String] = []
@@ -259,6 +266,9 @@ struct AgentThread { let card: AgentCard }
 struct AppContext { let app: String, brief: String, summary: String, bundleID: String? }
 struct Agent: Equatable { var displayName = "offline" }
 typealias RewriteAgent = Agent
+typealias AIService = RewriteAgent
+typealias AskScene = AppContext
+typealias AskField = TextFocus
 enum AIAgentSelector { static var effective = Agent() }
 final class OfflineService {
     enum Phase { case ready, checking }
@@ -324,14 +334,18 @@ extension Coordinator {
     static var history: [String] = []
     static var sourceID: String?
     static var asked: [String] = []
-    func hudApp(target: TextFocus?, at: CGPoint?, ai: Bool) -> (title: String, icon: NSImage?) { ("offline", nil) }
-    func glowForAI(at: CGPoint?, target: TextFocus?) {}
-    func watchVoiceBar(pids: Set<pid_t>, before: Set<CGWindowID>, sid: Int) {}
-    func timeVoiceBar(sid: Int, before: Set<CGWindowID>, pressedAt: TimeInterval) {}
     func recordVoice(_ kind: Kind, _ text: String, target: TextFocus?, app: String? = nil, bundleID: String? = nil, result: String, ok: Bool) {
         Self.sourceID = bundleID
         Self.history.append(text)
     }
+}
+extension VoiceSession {
+    func hudApp(target: TextFocus?, at: CGPoint?, ai: Bool) -> (title: String, icon: NSImage?) { ("offline", nil) }
+    func glowForAI(at: CGPoint?, target: TextFocus?) {}
+    func watchVoiceBar(pids: Set<pid_t>, before: Set<CGWindowID>, sid: Int) {}
+    func timeVoiceBar(sid: Int, before: Set<CGWindowID>, pressedAt: TimeInterval) {}
+}
+extension ComposerSession {
     /// 字条的面板不在这个目标里：只记开了一张、上面带着什么字
     func openComposer(target: TextFocus?, at: CGPoint, agent: Agent, text: String = "", capsule: CGRect? = nil,
                       scene: ComposerSceneSource, pressed: Bool = true, ripple: Bool = true) {
@@ -345,10 +359,15 @@ extension AgentConversations {
     func say(_ text: String, thread: AgentThread) { thread.card.sent.append(text) }
 }
 /// 接着问还是新开（AgentAsks.swift）的替身：只记问了什么
-final class AgentAsks {
+protocol AskDesk: AnyObject {
+    func decide(_ text: String, scene: AskScene?) -> RouteDecision
+    func ask(_ decision: RouteDecision, _ ask: AgentAsk)
+}
+final class AgentAsks: AskDesk {
     var mainKey: Int { 0 }
     func routeCandidates() -> [Int] { [] }
     func routeDecision(_ text: String, scene: AppContext?, hint: RouteHint?) -> Decision { Decision(utterance: text, summary: "") }
+    func decide(_ text: String, scene: AppContext?) -> Decision { routeDecision(text, scene: scene, hint: nil) }
     /// 交给 Agent 的一问不再另记语音记录（对话记录里有首问和场景；接着问才由 recordFollowUp 记）：这里记下它带着的场景应用
     func ask(_ decision: Decision, _ ask: AgentAsk) {
         Coordinator.asked.append(ask.question)

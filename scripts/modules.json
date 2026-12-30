@@ -16,6 +16,7 @@
         "AgentShelf.swift",
         "AgentThread.swift",
         "AnswerPanel.swift",
+        "AskDispatch.swift",
         "AskPrompt.swift",
         "CarryModel.swift",
         "CarryPreview.swift",
@@ -115,9 +116,12 @@
         "FieldInsertion.swift",
         "MicLevelMonitor.swift",
         "SpeechEngine.swift",
+        "VoiceAPI.swift",
         "VoiceBar.swift",
         "VoiceRouter.swift",
         "VoiceRules.swift",
+        "VoiceSession.swift",
+        "VoiceSessionHost.swift",
         "VoiceTyping.swift",
         "VoiceWarmup.swift"
       ],
@@ -132,6 +136,7 @@
       "files": [
         "CarryCapture.swift",
         "Composer.swift",
+        "ComposerSession.swift",
         "ComposerHotkey.swift",
         "ComposerModel.swift"
       ],
@@ -143,6 +148,7 @@
     },
     "Gestures": {
       "files": [
+        "AIGestureSession.swift",
         "EscKeyWatch.swift",
         "HIDTouchMonitor.swift",
         "PointedWindow.swift",
@@ -275,7 +281,6 @@
     "AgentShelf.swift": 3021,
     "AnswerPanel.swift": 2677,
     "Composer.swift": 3211,
-    "Coordinator.swift": 1580,
     "DailyPage.swift": 1848,
     "DreamReport.swift": 1963,
     "HUD.swift": 1631,
@@ -546,7 +551,7 @@
     "PermissionGuide": 1,
     "RecordDriver": 1,
     "ReportStore": 3,
-    "Settings": 208,
+    "Settings": 206,
     "SettingsWindowController": 19,
     "SpeechEngine": 13,
     "StagingInput": 8,
@@ -557,10 +562,10 @@
     "TaskTools": 2,
     "TasksPageNavigator": 2,
     "TouchHub": 4,
-    "TouchLayer": 51,
+    "TouchLayer": 45,
     "TrackpadContacts": 5,
     "UnattendedRun": 6,
-    "VoiceRouter": 7,
+    "VoiceRouter": 6,
     "WindowManager": 4
   },
   "legacyImpure": {

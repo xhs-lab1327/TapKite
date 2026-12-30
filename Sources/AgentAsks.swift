@@ -57,7 +57,7 @@ final class AgentAsks: AskDesk {
     func destinations(_ text: String, scene: AskScene?, field: Bool, extra: Bool) -> AskDestinations {
         let running = Set(threads.filter { !$0.card.isClosed && $0.card.isRunning }.map(\.key))
         // 按着输入框：改写还是提问、接着哪个对话要等发出时问快速模型；一看就是在问的、还带了别的东西的（一定交给 Agent，
-        // 见 ComposerFlow.submitComposer）现在就能说去哪
+        // 见 ComposerSession.submitComposer）现在就能说去哪
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let known = !field || extra || (!t.isEmpty && AgentRouter.localIntent(t) == .question)
         // 列表里每行左边的图标：首次触发这份对话时所在的应用（在桌面上触发的画默认的对话图标）；判断去向用的还是 routeCandidates

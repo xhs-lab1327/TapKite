@@ -35,8 +35,8 @@ enum AppWiring {
             recordTitle: { WorkspaceRecord.conversation($0).title },
             insert: { text, origin, done in inserter.insertFromCard(text, origin: origin as? TextFocus, done: done) },
             service: { [unowned c] in c.recordService },
-            followUpVoice: { [unowned c] card, event in c.followUpVoice(card, event) },
-            isFollowingUp: { [unowned c] shell in c.isFollowingUp(shell) },
+            followUpVoice: { [unowned c] card, event in c.voice.followUpVoice(card, event) },
+            isFollowingUp: { [unowned c] shell in (c.voice.followUpCard as? AgentCard)?.impl === shell },
             carry: { [unowned c] tool, card in
                 switch tool {
                 case .pick: c.carry.togglePick(card)
@@ -49,18 +49,11 @@ enum AppWiring {
     /// 对话卡片上「指一处」取的场景：和字条开着时再长按别处一样
     static func carry(_ c: Coordinator) -> CarryCapture {
         CarryCapture(scene: { point, done in
-            TextInputProbe.queue.async {
-                // 和字条开着时再长按别处一样：按在终端上取画面上的字；按在别的输入框上不当输入框，取那一点的字
-                let terminal = TextInputProbe.textFocus(at: point).flatMap { t in
-                    t.isWebTerminal || TextInputProbe.terminalBundleIDs.contains(t.bundleID ?? "") ? t : nil
-                }
-                let s = TextInputProbe.appContext(at: point, target: terminal)
-                DispatchQueue.main.async {
-                    done(s.map { s in
-                        let facts = AskPrompt.facts(s)
-                        return CarryCapture.Scene(title: ComposerChips.title(facts), preview: ComposerChips.preview(facts), payload: s, summary: s.summary)
-                    })
-                }
+            VoiceProbe.extraScene(at: point) { s in
+                done(s.map { s in
+                    let facts = s.facts
+                    return CarryCapture.Scene(title: ComposerChips.title(facts), preview: ComposerChips.preview(facts), payload: s, summary: s.summary)
+                })
             }
         }, onCard: { AnswerPanel.shared.contains($0) }, glow: { [unowned c] in c.glowUnderFinger(at: $0) })
     }
@@ -76,4 +69,4 @@ extension AppContext: AskScene {
     var shot: AskShot? { image.map { AskShot(path: $0.path, isImage: $0.isImage) } }
 }
 extension TextFocus: AskField {}
-extension AgentCard: CarryTarget {}
+extension AgentCard: CarryTarget, VoiceRecipient {}

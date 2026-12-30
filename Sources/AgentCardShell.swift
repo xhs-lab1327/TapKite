@@ -167,7 +167,7 @@ final class AgentCard {
     func restoreCardStates(_ records: [String: AICardStateRecord]) { impl.restoreCardStates(records) }
     /// 从记录重新打开：一轮一轮放回去 —— 每句用户的话开一轮（首问打开卡片时已放好），进下一轮之前先放回卡片上做过的事（带到下一轮的卡按当时的样子挑），
     /// 每段回答的原文喂回 setMessage（卡片「更新于」按那一轮的时间）；一轮里你点了按钮之后 Agent 又更新的卡照记录出更正卡。最后把做过的事全放回去、
-    /// 记成看过。放的这段时间不排版，放完一次排好。Coordinator.continueConversation 和演示都走这里
+    /// 记成看过。放的这段时间不排版，放完一次排好。AgentConversations.continueConversation 和演示都走这里
     func replay(_ turns: [AgentReplayTurn], states: [String: AICardStateRecord]) { impl.replay(turns, states: states) }
     /// 每次排完一遍：调用方把卡片状态记进对话记录
     var onFlushed: (() -> Void)? { get { impl.onFlushed } set { impl.onFlushed = newValue } }
@@ -2694,7 +2694,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         flush(animated: true)
     }
 
-    /// 发话之前（打字、语音、长按接进来的都走这里，见 Coordinator.say）：写了的标注变成「标注「标题」：…」几行（接在那句后面一起发），
+    /// 发话之前（打字、语音、长按接进来的都走这里，见 AgentConversations.say）：写了的标注变成「标注「标题」：…」几行（接在那句后面一起发），
     /// 然后清掉；没有标注是 nil。隐藏前缀里的 id 由 hiddenContext 写
     func takeNoteLines() -> String? {
         let list = filledNotes

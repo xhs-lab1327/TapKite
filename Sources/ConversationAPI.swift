@@ -61,6 +61,11 @@ protocol AskScene {
     var summary: String { get }
 }
 
+extension AskScene {
+    /// 画成小标签、预览要的
+    var facts: ComposerSceneFacts { AskPrompt.facts(self) }
+}
+
 /// 发起时手指下的输入框（草稿插回这里）。真的那个是语音那边的 TextFocus
 protocol AskField {
     var appName: String { get }

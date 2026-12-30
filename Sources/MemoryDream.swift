@@ -90,7 +90,7 @@ final class MemoryDream: ObservableObject {
     var idleProbe: () -> Double = { MemoryDream.idleSeconds }
     /// 电脑最近一次醒来 / TapKite 启动的时间（start 时记启动、之后每次醒来记一次）：晚于今天的钟点就是睡着 / 没开着时错过了，回来就补（DreamSchedule）
     var wokeAt: Date?
-    /// 补跑完、你正用着电脑：把那份汇报先以圆点放在右上角（刚做完没看），不弹到手边（main.swift 设成 Coordinator.presentBackgroundResult）
+    /// 补跑完、你正用着电脑：把那份汇报先以圆点放在右上角（刚做完没看），不弹到手边（main.swift 设成 AgentConversations.presentBackgroundResult）
     var presentOnShelf: (UUID) -> Void = { _ in }
     /// 现在启用着的自动任务，一条一行（做什么（什么时候））：建议自动任务时交给模型看，已经有的不再建议（main.swift 接到 TaskStore）
     var existingTasks: () -> [String] = { [] }

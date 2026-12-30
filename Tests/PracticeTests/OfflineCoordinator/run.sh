@@ -17,21 +17,20 @@ methods() {
         $0 ~ "^final class " type "[:< ]" { inside = 1 }
         !inside { next }
         /^}/ { exit }   # The type ends before unrelated helpers with names such as route().
-        /^    private var (followUpCard|heldHint):/ { print }
-        /^    private var aiTypingSwitch:/ { keep = 1 }
+        /^    var aiTypingSwitch:/ { keep = 1 }
         /^    @discardableResult/ { annotation = $0 }
         /^    (private )?(static )?func / {
-            keep = /func (touchLayerAIBegan|touchLayerLongPressEnded|aiServiceChanged|cancelAIGesture|clearAIGesture|validAIGesture|checkAIMicrophone|cancelGlobalInput|beginDictation|submitComposer|startComposerVoice|stopComposerVoice|leaveSessionForComposer|showAITyping|switchAIToTyping|aiJoin|join|returnClickPoint|beginExternalDictation|clickPoint|endExternalDictation|finishDictation|handleAI|followUpListening|beginFollowUpVoice|endFollowUpVoice|cancelFollowUpVoice|detachFollowUp|deliverFollowUp|acceptsFollowUp|route|touchLayerLongPressCancelled|startWatchdog|finishListening|execute|handleKey|drop|escapePressed|cancelByUser|invalidateSession|cancelSession|fail)\(/
+            keep = /func (touchLayerAIBegan|touchLayerLongPressEnded|aiServiceChanged|cancelGlobalInput|beginDictation|submitComposer|startComposerVoice|stopComposerVoice|leaveSessionForComposer|showAITyping|switchAIToTyping|aiJoin|join|returnClickPoint|beginExternalDictation|clickPoint|endExternalDictation|finishDictation|handleAI|followUpListening|beginFollowUpVoice|endFollowUpVoice|cancelFollowUpVoice|detachFollowUp|deliverFollowUp|acceptsFollowUp|route|touchLayerLongPressCancelled|startWatchdog|finishListening|execute|handleKey|drop|escapePressed|cancelByUser|invalidateSession|cancelSession|fail|readyAIService|processNote|holdRecognized|dropPending|aiGestureCleared|aiNotStarted|beginNoteVoice|switchToTyping|finalText|stopListening|aiProcessing|beginProcessing|aiFinished|adopt|commandRunning|commandEnded|released|movedAway)\(/
             if (keep && annotation) print annotation
             annotation = ""
         }
         keep { print }
-        /^    }/ { keep = 0 }
+        /^    }/ || /^    (private )?(static )?func .*}$/ { keep = 0 }
     ' "Sources/$1.swift"
 }
-# type_with_methods <TypeName>: the file up to the first method (state, init, nested types), then the retained methods.
+# type_with_methods <TypeName>: the type up to its first method (state, init, nested types), then the retained methods.
 type_with_methods() {
-    sed -E '/^    (private )?(static )?func /,$d' "Sources/$1.swift"
+    sed -n "/^final class $1[:< ]/,\$p" "Sources/$1.swift" | sed -E '/^    (private )?(static )?func /,$d'
     methods "$1"
     echo '}'
 }
@@ -39,9 +38,15 @@ type_with_methods() {
     sed -n '/^struct VoiceTrigger:/,/^}/p' Sources/Core.swift
     sed '/^    \/\/ MARK: 输入源/,$d' Sources/ExternalVoice.swift
     echo '}'
-    cat Sources/VoiceRules.swift
+    # Whole files: nothing in them touches the screen, a window or the keyboard except through the doubles.
+    cat Sources/VoiceRules.swift Sources/VoiceAPI.swift Sources/VoiceSessionHost.swift Sources/AIGestureSession.swift Sources/AskDispatch.swift
     type_with_methods EscKeyWatch
+    type_with_methods VoiceSession
+    sed -n '/^protocol ComposerSessionHost/,/^}/p' Sources/ComposerSession.swift
+    type_with_methods ComposerSession
     type_with_methods Coordinator
+    sed -n '/^extension Coordinator: /,/^}/p' Sources/Coordinator.swift
+    sed -n '/^enum FollowUpVoiceEvent/,/^}/p' Sources/ConversationAPI.swift
     echo 'final class AgentConversations {'
     echo '    let asks = AgentAsks()'
     grep '^    private(set) var agentCards:' Sources/AgentConversations.swift
