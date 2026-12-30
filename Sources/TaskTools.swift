@@ -1390,7 +1390,7 @@ final class TaskTools {
 
     // MARK: 过程里的标题
 
-    /// 卡片过程里这几个工具怎么写（ACPClient 拿去换掉 mcp__tapkite__… 这种名字）
+    /// 卡片过程里这几个工具怎么写（ACPToolText 拿去换掉 mcp__tapkite__… 这种名字）
     static func displayTitle(_ name: String, _ input: [String: Any]?) -> String? {
         switch name {
         case createName:
