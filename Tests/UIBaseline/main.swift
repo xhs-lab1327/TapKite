@@ -154,6 +154,8 @@ func plain(_ v: Any??) -> String {
     return ""
 }
 
+let headingDescription = plain(NSAccessibility.Role(rawValue: "AXHeading").description(with: nil))
+
 struct Dumper {
     let window: NSWindow
     /// 从这块开始算 0,0
@@ -268,12 +270,19 @@ struct Dumper {
             guard let o = e as? NSObject, o.responds(to: Selector(selector)) else { return "" }
             return plain(o.perform(Selector(selector))?.takeUnretainedValue())
         }
-        let label = ["accessibilityLabel", "accessibilityTitle", "accessibilityPlaceholderValue"].lazy.map(read).first { !$0.isEmpty }.map { symbolLabels[$0] ?? $0 } ?? ""
+        // 菜单按钮：代码里起的名字，macOS 26 放在 label；27 挪到了 title，label 里换成了图标自带的说明。title 有字就用它
+        let names = raw == "AXMenuButton" ? ["accessibilityTitle", "accessibilityLabel"] : ["accessibilityLabel", "accessibilityTitle", "accessibilityPlaceholderValue"]
+        let label = names.lazy.map(read).first { !$0.isEmpty }.map { symbolLabels[$0] ?? $0 } ?? ""
         var value = read("accessibilityValue")
         if let t = e as? NSTextView { value = plain(t.string) }
-        let written = add(depth, roleNames[raw] ?? raw, label, value, place(frame), enabled: e is NSTextView || a.isAccessibilityEnabled?() ?? false,
+        // 能选中的标题（.textSelection + .isHeader）：26 上角色是标题；27 上角色成了文字，只有角色说明还写着标题
+        let role = raw == "AXStaticText" && read("accessibilityRoleDescription") == headingDescription ? "标题" : roleNames[raw] ?? raw
+        let written = add(depth, role, label, value, place(frame), enabled: e is NSTextView || a.isAccessibilityEnabled?() ?? false,
                           selected: a.isAccessibilitySelected?() ?? false)
+        let own = items.count
         for c in (a.accessibilityChildren?() ?? nil) ?? [] { node(c, depth + (written ? 1 : 0)) }
+        // 能选中的文字，27 上外面多包一层，同一句话、同一个位置出现两遍；26 上只有一遍。写一遍
+        if written, items.count == own + 1, items[own].role == "文字", items[own].text == items[own - 1].text, items[own].frame == items[own - 1].frame { items.removeLast() }
     }
 }
 /// 导出一块界面：排到不再变了为止（连着 6 次、至少 0.12 秒一样）
