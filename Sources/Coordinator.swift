@@ -86,6 +86,16 @@ final class Coordinator: TouchLayerDelegate {
     private var speech: SpeechEngine { .shared }
     private var composer: Composer { .shared }
 
+    /// 对话（见 AgentConversations）和卡片上的「指一处」「截一块屏幕」
+    private(set) lazy var conversations = AppWiring.conversations(self)
+    private(set) lazy var carry = AppWiring.carry(self)
+
+    /// 现在用的是哪个 AI 服务（设置页在后台接着办的要认得中途换过没有）
+    typealias RecordService = AIServiceStamp
+    var recordService: RecordService {
+        RecordService(revision: aiServiceRevision, selected: currentAIService(), effective: AIAgentSelector.effective)
+    }
+
     func setup() {
         speech.onPartial = { [weak self] t in
             guard let self, self.state == .listening else { return }
@@ -138,7 +148,7 @@ final class Coordinator: TouchLayerDelegate {
             if self.composerVoice { self.cancelSession() } else { self.composer.endVoice(text: nil) }
         }
         TouchLayer.shared.delegate = self
-        wireStarredShelf()
+        conversations.wireStarredShelf()
         TouchLayer.shared.holdSessionActive = { [weak self] in self.map { $0.state == .listening && $0.holdMode } ?? false }
         // 长按落在应用内容区：是输入框就语音输入；不是输入框由调用方处理（手指 → 右键，笔 → 原样交还给应用）
         TouchLayer.shared.overlayContentLongPress = { [weak self] p, done in
@@ -406,13 +416,7 @@ final class Coordinator: TouchLayerDelegate {
 
     private func finishComposerScene(_ id: Int, _ s: AppContext?) {
         if let s { Log.info("字条 · 场景：\(s.summary)") }
-        composer.finishScene(id, facts: s.map(Self.sceneFacts), bundleID: s?.bundleID, payload: s)
-    }
-
-    private static func sceneFacts(_ s: AppContext) -> ComposerSceneFacts {
-        ComposerSceneFacts(app: s.app, window: s.windowTitle ?? s.pageTitle, selection: s.selection?.count, pointed: s.pointed?.count,
-                           image: s.image?.isImage, terminal: s.terminal != nil, url: s.url, selectionText: s.selection, pointedText: s.pointed,
-                           around: s.before != nil || s.after != nil, links: s.links.count, terminalText: s.terminal, imagePath: s.image?.path)
+        composer.finishScene(id, facts: s.map(AskPrompt.facts), bundleID: s?.bundleID, payload: s)
     }
 
     /// 字条开着时再长按别处：把那里也带上
@@ -437,30 +441,8 @@ final class Coordinator: TouchLayerDelegate {
 
     /// 字条的去向列表：现在有哪些对话、哪些正在做、自动此刻会去哪
     private func composerRoute(_ text: String, scene: AppContext?, field: Bool, extra: Bool) -> Composer.Route {
-        let running = Set(agentCards.values.filter { !$0.card.isClosed && $0.card.isRunning }.map(\.key))
-        // 按着输入框：改写还是提问、接着哪个对话要等发出时问快速模型；一看就是在问的、还带了别的东西的（一定交给 Agent，
-        // 见 submitComposer）现在就能说去哪
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let known = !field || extra || (!t.isEmpty && AgentRouter.localIntent(t) == .question)
-        // 列表里每行左边的图标：首次触发这份对话时所在的应用（在桌面上触发的画默认的对话图标）；判断去向用的还是 routeCandidates
-        let candidates = routeCandidates().map { c -> RouteCandidate in
-            var c = c
-            if let rec = UUID(uuidString: c.id).flatMap({ History.shared.conversation($0) }) { c.bundleID = rec.iconBundleID }
-            return c
-        }
-        // 星标对话：关着的也列出来（选了照记录重新打开、接着问）；开着的已经在候选里
-        let open = Set(candidates.map(\.id))
-        let starred = History.shared.starred.sorted { $0.updated > $1.updated }.filter { !open.contains($0.id.uuidString) }.map { rec in
-            RouteCandidate(id: rec.id.uuidString, topic: WorkspaceRecord.conversation(rec).title,
-                           lastQuestion: rec.turns.last { $0.role == .user }?.text ?? "", appName: rec.app, bundleID: rec.originBundleID,
-                           windowTitle: nil, lastActive: rec.updated)
-        }
-        // ⌘1、⌘2…：右上角那一排从左往右数（眼睛看到的顺序）
-        let numbered = AnswerPanel.shared.shelf.rowLeftToRight.compactMap { shell in
-            agentCards.values.first { $0.card.impl === shell && !$0.card.isClosed }?.key
-        }
-        return Composer.Route(candidates: candidates, starred: starred, running: running,
-                              preview: known ? routeDecision(text, scene: scene, hint: nil) : nil, numbered: numbered)
+        let d = conversations.asks.destinations(text, scene: scene, field: field, extra: extra)
+        return Composer.Route(candidates: d.candidates, starred: d.starred, running: d.running, preview: d.preview, numbered: d.numbered)
     }
 
     /// 字条回车：发出。返回 false = 这会儿发不了（字条留着）
@@ -491,12 +473,12 @@ final class Coordinator: TouchLayerDelegate {
         switch d.destination {
         case .new: direct = AgentRouter.picked(.new, utterance: d.text)
         case .conversation(let id): direct = AgentRouter.picked(.continue(id), utterance: d.text)
-        case .auto, .rewrite: direct = target == nil || hasCarry ? routeDecision(d.text, scene: scene, hint: nil) : nil
+        case .auto, .rewrite: direct = target == nil || hasCarry ? conversations.asks.routeDecision(d.text, scene: scene, hint: nil) : nil
         }
         if let dec = direct {
             let source = target.flatMap { VoiceRouter.shared.sourceTextForAI($0) }
             Log.info("字条：→ Agent（\(agent.displayName)）· \(dec.summary)")
-            ask(dec, AgentAsk(question: dec.utterance, context: source?.text, scene: scene, anchor: d.anchor, agent: agent, origin: target,
+            conversations.asks.ask(dec, AgentAsk(question: dec.utterance, context: source?.text, scene: scene, anchor: d.anchor, agent: agent, origin: target,
                               spoken: d.text, carry: carry))
             return true
         }
@@ -827,6 +809,11 @@ final class Coordinator: TouchLayerDelegate {
         if let f = Self.appWindow(at: p)?.frame { hud.highlight(windowFrame: f) } else { hud.glowScreen(at: p) }
     }
 
+    /// 那一点放一圈波纹、所在窗口亮一下
+    func glowUnderFinger(at point: CGPoint) {
+        hud.flashGlow(at: point, windowFrame: Self.appWindow(at: point)?.frame, ripple: true)
+    }
+
     /// 某点下最上层的普通应用窗口（CG 坐标；不含本应用和桌面）
     private static func appWindow(at p: CGPoint) -> (frame: CGRect, pid: pid_t)? {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
@@ -1053,11 +1040,11 @@ final class Coordinator: TouchLayerDelegate {
             then?()
         }
         guard let target else {
-            let d = routeDecision(text, scene: scene, hint: nil)
+            let d = conversations.asks.routeDecision(text, scene: scene, hint: nil)
             Log.info("AI #\(sid)：「\(text)」→ Agent（\(agent.displayName)）· \(d.summary)")
             hud.dismiss(animated: true)
             finish()
-            ask(d, AgentAsk(question: d.utterance, context: nil, scene: scene, anchor: anchor, agent: agent, spoken: text, carry: carry))
+            conversations.asks.ask(d, AgentAsk(question: d.utterance, context: nil, scene: scene, anchor: anchor, agent: agent, spoken: text, carry: carry))
             return
         }
         let source = VoiceRouter.shared.sourceTextForAI(target)
@@ -1093,17 +1080,17 @@ final class Coordinator: TouchLayerDelegate {
         // 一看就是在问（问句、没有改写类的说法）：不等快速模型（它要读整段输入框，长的要好几秒），本地判断去向，直接交给 Agent
         if !forceRewrite, AgentRouter.localIntent(text) == .question {
             finish()
-            let d = routeDecision(text, scene: scene, hint: nil)
+            let d = conversations.asks.routeDecision(text, scene: scene, hint: nil)
             Log.info("AI #\(sid)：「\(text)」→ 一看就是在问，不等快速判断 · \(d.summary)")
             hud.dismiss(animated: true)
-            ask(d, AgentAsk(question: d.utterance, context: source?.text, scene: scene, anchor: anchor, agent: agent, origin: target,
+            conversations.asks.ask(d, AgentAsk(question: d.utterance, context: source?.text, scene: scene, anchor: anchor, agent: agent, origin: target,
                             spoken: text, carry: carry))
             return
         }
         hud.showProcessing()
         // 规则定不了去向时，同一次调用顺便判断接着哪个对话（候选给编号、主题、最后一问、应用和窗口）；
         // 是提问就不等回答正文（反正交给完整的 Agent），mode 和 route 一到就收。输入框很长时只给开头和结尾，判断出要改写再带全文问一次
-        let judge = AgentRouter.candidatesToJudge(utterance: text, candidates: routeCandidates(), main: mainKey)
+        let judge = AgentRouter.candidatesToJudge(utterance: text, candidates: conversations.asks.routeCandidates(), main: conversations.asks.mainKey)
         let excerpt = source.flatMap { AgentRouter.classifyExcerpt($0.text) }
         guard sid == sessionID, validAIGesture() else { then?(); return }
         Log.info("AI #\(sid)：「\(text)」→ 判断改写/提问（输入框原文 \(source?.text.count ?? 0) 字\(excerpt == nil ? "" : "，只给节选")\(judge.isEmpty ? "" : "；顺便判断接着哪个对话，\(judge.count) 个候选")）")
@@ -1139,144 +1126,19 @@ final class Coordinator: TouchLayerDelegate {
                 Log.info("AI #\(sid)：快速判断没成（\(e.localizedDescription)）→ 当提问，本地判断接着问还是新开")
             }
             // 提问：交给完整能力的 Agent（能联网、读文件、多步执行），输入框内容作为上下文
-            let d = self.routeDecision(text, scene: scene, hint: hint)
+            let d = self.conversations.asks.routeDecision(text, scene: scene, hint: hint)
             Log.info("AI #\(sid)：接着问还是新开 → \(d.summary)")
             self.hud.dismiss(animated: true)
             // 长按落在输入框上：记下它（草稿卡上「插入到 <App>」插回这里）
-            self.ask(d, AgentAsk(question: d.utterance, context: source?.text, scene: scene, anchor: anchor, agent: agent, origin: target,
+            self.conversations.asks.ask(d, AgentAsk(question: d.utterance, context: source?.text, scene: scene, anchor: anchor, agent: agent, origin: target,
                                  spoken: text, carry: carry))
         }
     }
 
-    // MARK: Agent 对话卡片
-
-    private var agentCards: [ObjectIdentifier: AgentThread] = [:]
-    private let openingRecords = ConversationOpenRequests()
-    /// 关掉不久的对话（还在任务面板「最近」里）：5 分钟内的长按也能接着它问，在手边重新打开（新的在前）
-    private var closedThreads: [ClosedThread] = []
     /// 正在为这张卡片做语音追问
     private var followUpCard: AgentCard?
     /// 按住麦克风滑开时，HUD 原来的提示（滑回来恢复）
     private var heldHint: String?
-
-    /// carry：字条上另外指的几处（接在【当前场景】后面，格式一样）和贴的附件（给路径）
-    private static func agentPrompt(_ q: String, context: String?, scene: AppContext?, carry: AskCarry = AskCarry()) -> String {
-        var parts: [String] = []
-        if let s = scene { parts.append("【当前场景】\n\(s.full)") }
-        if let more = ComposerPrompt.extraScenes(carry.extras.map(\.full)) { parts.append(more) }
-        if let c = context?.trimmingCharacters(in: .whitespacesAndNewlines), !c.isEmpty { parts.append("【用户正在编辑的输入框内容】\n\(c)") }
-        if let files = ComposerPrompt.attachments(carry.files) { parts.append(files) }
-        guard !parts.isEmpty else { return q }
-        return parts.joined(separator: "\n\n") + "\n\n【用户说的话】\n\(q)"
-    }
-
-    /// 这一问直接附上的图：手指下的截图（第一处和另外指的几处）+ 贴进来 / 截下来的图片（会话收图片、文件还在时）
-    private static func askImages(scene: AppContext?, carry: AskCarry, _ session: AgentSession) -> [String] {
-        guard session.acceptsImages else { return [] }
-        let shots = ([scene] + carry.extras).compactMap { $0?.image?.path }
-        let pasted = carry.files.filter { ["png", "jpg", "jpeg"].contains(($0 as NSString).pathExtension.lowercased()) }
-        return (shots + pasted).filter { FileManager.default.fileExists(atPath: $0) }
-    }
-
-    /// 卡片的过程里列出随这一问附上的东西（展开能看到 Agent 收到的是哪几张图、哪几个文件）
-    private static func showCarried(on card: AgentCard, scene: AppContext?, carry: AskCarry, session: AgentSession, suffix: String = "") {
-        if let img = sceneImage(scene, session) {
-            card.upsertTool(id: "scene-image" + suffix, title: img.isImage ? "附上手指按住的图片" : "附上手指下的截图",
-                            kind: .read, status: "completed", detail: nil, images: [.file(img.path)])
-        }
-        let more = carry.extras.compactMap { sceneImage($0, session) }
-        if !more.isEmpty {
-            card.upsertTool(id: "scene-image-more" + suffix, title: "附上另外指的 \(more.count) 处的截图",
-                            kind: .read, status: "completed", detail: nil, images: more.map { .file($0.path) })
-        }
-        if !carry.files.isEmpty {
-            let pics = session.acceptsImages ? carry.files.filter { ["png", "jpg", "jpeg"].contains(($0 as NSString).pathExtension.lowercased()) } : []
-            card.upsertTool(id: "carried-files" + suffix, title: "附上 \(carry.files.count) 个附件", kind: .read, status: "completed",
-                            detail: carry.files.map { ($0 as NSString).lastPathComponent }.joined(separator: "\n"), images: pics.map { .file($0) })
-        }
-    }
-
-    // MARK: 插入到发起时的输入框（阶段 5b，审阅页 #insert；先后和兜底的规矩在 AgentInsertFlow，这里接到 VoiceTyping）
-
-    private static func insertTarget(_ f: TextFocus) -> AgentInsertTarget { AgentInsertTarget(app: f.appName, frame: f.frame) }
-
-    /// 插入 / 撤销在这条队列上做（AX 调用会阻塞；TextInserter 自己也有锁，和语音输入不会同时插）
-    private static let insertQueue = DispatchQueue(label: "tapkite.agent-insert", qos: .userInitiated)
-
-    private static let insertFlow = AgentInsertFlow<TextFocus>(
-        // 还在、还能编辑（窗口关了、页面跳了、变成只读 → 不在了）
-        alive: { TextInputProbe.textFocus(of: $0.element) != nil },
-        focused: { TextInputProbe.focusedText(pid: $0.pid) },
-        // 只读原生输入框的全文（网页输入框写回会弄乱编辑器状态、终端写不回去：都只能 ⌘Z）；太长的不读
-        read: { f in
-            guard !f.isWebContent, !f.isCanvas, !f.isWebTerminal,
-                  !(f.bundleID.map(TextInputProbe.terminalBundleIDs.contains) ?? false) else { return nil }
-            guard let v = f.element.string(kAXValueAttribute), v.utf16.count <= 200_000 else { return nil }
-            return v
-        },
-        insert: { text, f in TextInserter.insert(text, into: f) },
-        write: { v, f in
-            guard !f.isWebContent else { return false }
-            var settable: DarwinBoolean = false
-            guard AXUIElementIsAttributeSettable(f.element, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue,
-                  f.element.set(kAXValueAttribute, v as CFString) else { return false }
-            return f.element.string(kAXValueAttribute) == v
-        },
-        undoKey: { f in
-            guard let app = NSRunningApplication(processIdentifier: f.pid), !app.isTerminated else { return false }
-            if !app.isActive {
-                app.activate(options: [])
-                let deadline = Date().addingTimeInterval(0.6)
-                while !app.isActive && Date() < deadline { usleep(30_000) }
-                usleep(80_000)
-            }
-            // 没切过去就不按：⌘Z 会落到别的应用上
-            guard app.isActive else { return false }
-            return SystemActions.sendChordResult(keyCode: 6, flags: .maskCommand) == .sent     // ⌘Z
-        },
-        appName: { $0.appName })
-
-    /// 卡片上点了「插入到 <App>」：按 AgentInsertFlow 插回去（后台），插进去了原输入框亮一下边框（AX 给不了插进去那段字的位置，高亮整个框）
-    private static func insertFromCard(_ text: String, origin: TextFocus?, done: @escaping (AgentInsertOutcome) -> Void) {
-        let flow = insertFlow
-        insertQueue.async {
-            let r = flow.run(text, origin: origin)
-            var ring: CGRect?
-            if case .inserted(let f, _, _, _) = r { ring = (TextInputProbe.textFocus(of: f.element) ?? f).frame }
-            DispatchQueue.main.async {
-                switch r {
-                case .inserted(let f, let app, let elsewhere, let before):
-                    Log.info("插入到 \(app)：\(elsewhere ? "原来的输入框不在了 → 插到它现在聚焦的输入框" : "插回发起时的输入框")（\(f.summary)，插入前的全文\(before == nil ? "读不到，撤销用 ⌘Z" : "记下了")）")
-                    if let ring, ring.width > 2, ring.height > 2 { AgentWindowPing.flash(ring) }
-                    let inserted = TextInserter.prepare(text)
-                    done(.inserted(app: app, elsewhere: elsewhere, undo: { finish in
-                        insertQueue.async {
-                            let ok = flow.undo(inserted, field: f, before: before)
-                            DispatchQueue.main.async {
-                                Log.info("撤销插入（\(app)）：\(ok ? "✓" : "✗")")
-                                finish(ok)
-                            }
-                        }
-                    }))
-                case .notFound:
-                    Log.info("插入：\(origin == nil ? "发起时不在输入框上" : "原来的输入框不在了，那个应用也没有聚焦的输入框") → 复制")
-                    done(.copied(nil))
-                case .failed(let why):
-                    Log.info("插入没成（\(why)）→ 复制")
-                    done(.copied(why.hasSuffix("modifiers-held") ? "松开按着的键再试" : "没能插进去"))
-                }
-            }
-        }
-    }
-
-    /// Agent 的启动目录 ~/tapkite：生成的文件放 ~/tapkite/work，记忆在 ~/tapkite/memory（见 AgentMemory）；需要时它也会到别的目录工作
-    private static let agentWorkDir: URL = {
-        AgentMemory.ensureLayout()
-        return AgentMemory.root
-    }()
-
-    /// 不经语音、在屏幕下方开一个 Agent 对话（设置页的「升进已确认」等）
-    func askAgent(_ q: String) { debugAsk(q) }
 
     /// 为任务单独协商能力。只有通过检查的会话才能接收草稿、开卡和写入对话记录。
     func prepareTaskSession(agent: RewriteAgent, keep: Bool, completion: @escaping WorkspaceTaskConnection.Reply) {
@@ -1287,7 +1149,7 @@ final class Coordinator: TouchLayerDelegate {
                 && AIAgentSelector.ready(agent, AIAgentSelector.detect(force: true)) && AIAgentSelector.effective == agent
         }
         guard ready() else { completion(.failure(ACPRewriteError.cancelled)); return }
-        ACPRewriter.shared.startAgentSession(agent: agent, cwd: Self.agentWorkDir, keep: keep) { [weak self] result in
+        ACPRewriter.shared.startAgentSession(agent: agent, cwd: conversations.links.workDir(), keep: keep) { [weak self] result in
             let session: AgentSession
             do { session = try result.get() }
             catch { completion(.failure(error)); return }
@@ -1298,25 +1160,13 @@ final class Coordinator: TouchLayerDelegate {
                           let key = session.mcpKey, listed(key),
                           let screen = NSScreen.main ?? NSScreen.screens.first else { return false }
                     let f = ScreenGeometry.toCG(screen.visibleFrame)
-                    self.runAgent(question: "请提出以下自动任务，等我在任务卡上确认。\n" + text, context: nil, scene: nil,
+                    self.conversations.runAgent(question: "请提出以下自动任务，等我在任务卡上确认。\n" + text, context: nil, scene: nil,
                                   anchor: CGPoint(x: f.midX, y: f.minY + 120), agent: agent, preparedTask: session)
                     return true
-                }, discard: { Self.discardUnusedSession(session, kept: keep) })
+                }, discard: { AgentConversations.discardUnusedSession(session, kept: keep) })
                 completion(.success(connection))
             }
         }
-    }
-
-    private static func discardUnusedSession(_ session: AgentSession, kept: Bool) {
-        session.close()
-        if kept { ACPRewriter.shared.forgetSession(agent: session.agent, sessionId: session.id) }
-    }
-
-    /// 调试：直接向 Agent 提问（不经语音）
-    func debugAsk(_ q: String) {
-        let s = NSScreen.main ?? NSScreen.screens[0]
-        let f = ScreenGeometry.toCG(s.visibleFrame)
-        runAgent(question: q, context: nil, scene: nil, anchor: CGPoint(x: f.midX, y: f.minY + 120), agent: AIAgentSelector.effective)
     }
 
     /// 调试：在某点亮起 AI 手势的光环和胶囊（不录音、不按语音键），secs 秒后收起；同时记下手指下的输入框与场景判断
@@ -1333,122 +1183,11 @@ final class Coordinator: TouchLayerDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + secs) { [weak self] in self?.hud.dismiss(animated: true) }
     }
 
-    /// 对话记录里记的场景：第一处 + 另外指的几处
-    private static func sceneRecord(_ scene: AppContext?, _ carry: AskCarry) -> String? {
-        let parts = [scene?.full, ComposerPrompt.extraScenes(carry.extras.map(\.full))].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
-    }
-
-    /// origin：长按落在可编辑的输入框上时是那个输入框（草稿卡上「插入到 <App>」插回去）
-    private func runAgent(question: String, context: String?, scene: AppContext?, anchor: CGPoint, agent: RewriteAgent,
-                          origin: TextFocus? = nil, preparedTask: AgentSession? = nil, carry: AskCarry = AskCarry()) {
-        let originID = origin?.bundleID ?? scene?.bundleID
-        let card = AnswerPanel.shared.openAgentCard(question: question, near: anchor, agentName: agent.displayName, appBundleID: originID,
-                                                    originWindow: scene?.windowID)
-        card.insertTarget = origin.map(Self.insertTarget)
-        card.setRunning(true)
-        let log = ConversationLog(id: History.shared.startConversation(agent: agent.displayName, app: scene?.app ?? origin?.appName, bundleID: originID,
-                                                                       scene: Self.sceneRecord(scene, carry), fieldText: context, question: question))
-        card.conversationKey = log.id?.uuidString
-        bindStar(card, log.id)
-        // 关掉以后在任务面板「最近」里点了：用记录接着聊（在右上角展开）
-        if let id = log.id { card.onReopen = { [weak self] in self?.continueConversation(id, reopen: true, bundleID: originID) } }
-        // 卡片句柄要强引用：面板不持有句柄本身，弱引用会在回调前被释放（实测：会话刚建好就被误关）
-        // 有对话记录的：会话留着（记下它的 id），重启后重新打开能接回来
-        let started: (Result<AgentSession, Error>) -> Void = { [weak self] r in
-            guard let self, !card.isClosed else {
-                if case .success(let s) = r { Self.discardUnusedSession(s, kept: log.id != nil) }
-                return
-            }
-            switch r {
-            case .success(let session):
-                History.shared.setSession(log.id, backend: agent.rawValue, sessionId: session.id)
-                self.bind(card, session, log: log, scene: scene).origin = origin
-                card.setModelInfo(session.configLabel)
-                // 随问题附上的截图、附件也列出来：展开能看到 Agent 收到的是哪些
-                Self.showCarried(on: card, scene: scene, carry: carry, session: session)
-                session.send(Self.agentPrompt(question, context: context, scene: scene, carry: carry),
-                             images: Self.askImages(scene: scene, carry: carry, session))
-            case .failure(let e):
-                log.commit(error: e.localizedDescription)
-                card.showError(e.localizedDescription)
-                card.setRunning(false)
-            }
-        }
-        if let preparedTask { started(.success(preparedTask)) }
-        else { ACPRewriter.shared.startAgentSession(agent: agent, cwd: Self.agentWorkDir, keep: log.id != nil, completion: started) }
-    }
-
-    /// 记录、日报、菜单、任务面板共用同一入口。重复打开时保留原来的钉住状态。
-    /// 从最近面板重开的新卡展开在右上角，主窗口中重开的新卡钉在手边。
-    func continueConversation(_ id: UUID, reopen: Bool = false, bundleID: String? = nil) {
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in
-                self?.continueConversation(id, reopen: reopen, bundleID: bundleID)
-            }
-            return
-        }
-        let shelf = AnswerPanel.shared.shelf
-        let shell = shelf.convs.first { !$0.isClosing && $0.conversationKey == id.uuidString }
-        let thread = shell.flatMap { current in agentCards.values.first { $0.card.impl === current } }
-        // 新建连接、回放、从胶囊架恢复时，都可能先有卡片再有会话。
-        let connected = thread.map { !$0.session.needsReopen }
-        let outcome = openingRecords.route(id, hasCard: shell != nil, running: shell?.running == true,
-                                           connected: connected) { [weak self] in
-            self?.continueConversation(id, reopen: reopen, bundleID: bundleID)
-        }
-        switch outcome {
-        case .reveal:
-            guard let shell, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-            let f = ScreenGeometry.toCG(screen.visibleFrame)
-            shelf.bringToHand(shell, near: CGPoint(x: f.midX, y: f.minY + 120))
-        case .wait:
-            break
-        case .open:
-            // 无法恢复的旧卡已失效。关闭时先保存现有卡片状态，再从本地记录重放。
-            if let shell {
-                guard History.shared.conversation(id) != nil else { return }
-                shell.close(animated: false)
-            }
-            let replacement = continueConversation(id, reopen: reopen, bundleID: shell?.bundleID ?? bundleID, near: nil, then: nil)
-            if let shell { replacement?.impl.recoverInput(from: shell) }
-        }
-    }
-
-    /// Agent 自己开的那一轮，问题那行怎么写：「后台的「上传数据集」跑完了」（适配器给的是英文的一句）。
-    /// 记录里它是一句「用户的话」，重放时靠这几种说法认出来不算你开口说了话（AICardReplay.notSaidByUser）：改说法要两边一起改
-    static func autonomousQuestion(_ why: String) -> String {
-        if let m = why.firstMatch(of: #/^Background command "(.+)" (completed|failed|was stopped|stopped|was killed|killed)(?: \(exit code (\d+)\))?/#) {
-            let ok = m.2 == "completed" && (m.3.map { $0 == "0" } ?? true)
-            return "后台的「\(m.1)」" + (ok ? "跑完了" : m.2 == "completed" || m.2 == "failed" ? "没跑成" + (m.3.map { "（退出码 \($0)）" } ?? "") : "被停掉了")
-        }
-        return "后台任务有结果了" + (why.isEmpty ? "" : "：" + why)
-    }
-
-    /// 重新打开一个被打断的对话时放的那张卡（TapKite 自己写的 tapkite 块，和 Agent 报的卡走同一条路）：「继续」交回 Agent，「不用了」只记一笔
-    static func resumeMessage(question: String) -> String {
-        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        let card: [String: Any] = [
-            "id": "tapkite-resume", "type": "confirm", "title": "上次没做完，接着做？", "icon": "arrow.clockwise",
-            "body": q.count > 160 ? String(q.prefix(160)) + "…" : q,
-            "actions": [
-                ["title": "继续", "do": "agent", "style": "primary", "busy": "接着做…", "done": "接着做了",
-                 "say": "用户最后说的那句你还没做完就被打断了（应用中途退出过）。先看已经做到哪一步，做过的不要重做，接着把它做完；做完照常回报这张卡的 status。"],
-                ["title": "不用了", "do": "local", "style": "tertiary"],
-            ],
-        ]
-        let json = (try? JSONSerialization.data(withJSONObject: card, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        return "上一次做到一半被打断了，这句还没有做完。\n\n```tapkite\n\(json)\n```"
-    }
-
-    /// 有没有对话正在跑（后台整理据此不打扰）
-    var hasRunningAgent: Bool { agentCards.values.contains { $0.session.isRunning } }
-
     /// 定时任务的工具（TaskTools）按会话的 mcpKey 找发起的那个对话：确认走它卡片栏的确认卡（和 Agent 的权限请求同一条路），
     /// 场景取最近一次长按（应用、按住处的文字），用户后来才点的结果捎在下一句前面。
     /// 没人看着的会话（定时任务、后台整理自己开的）不在这里，卡片关了的也不算：nil
     func taskToolCaller(mcpKey: String) -> TaskToolCaller? {
-        guard let t = agentCards.values.first(where: { $0.session.mcpKey == mcpKey && !$0.card.isClosed }) else { return nil }
+        guard let t = conversations.thread(mcpKey: mcpKey) else { return nil }
         var context: TaskContext?
         if let s = t.scene {
             let pointed = s.fingerOnSelection == false ? s.pointed : (s.selection ?? s.pointed)
@@ -1477,588 +1216,46 @@ final class Coordinator: TouchLayerDelegate {
             })
     }
 
-    // MARK: 星标
-
-    /// 卡片上的星标照记录显示（没有记录不显示），点了改记录；别处（记录页、概览）改了由 recordChanged 同步回来
-    private func bindStar(_ card: AgentCard, _ id: UUID?) {
-        guard let id else { card.starred = nil; card.onStar = nil; return }
-        card.starred = History.shared.conversation(id).map { $0.starred != nil }
-        card.onStar = { [weak card] on in
-            guard History.shared.setStarred(id, on) else { return }
-            Log.info("星标：「\(card?.topic.prefix(20) ?? "")」\(on ? "加星标" : "取消星标")")
-        }
-    }
-
-    /// 某份对话记录变了：开着的那张卡的星跟着记录走（删掉了就不显示）；任务面板里的「星标」一节跟着刷新
-    private func recordChanged(_ id: UUID) {
-        let key = id.uuidString
-        for t in agentCards.values where t.card.conversationKey == key && !t.card.isClosed {
-            t.card.starred = History.shared.conversation(id).map { $0.starred != nil }
-        }
-        AnswerPanel.shared.shelf.starsChanged()
-    }
-
-    /// 任务面板「星标」一节：标了星、现在没开着的对话（最近更新的在前）
-    private func wireStarredShelf() {
-        let shelf = AnswerPanel.shared.shelf
-        shelf.starredRecords = {
-            History.shared.starred.map { AgentShelfStarred(id: $0.id, topic: WorkspaceRecord.conversation($0).title,
-                                                           bundleID: $0.originBundleID, updated: $0.updated) }
-        }
-        shelf.onOpenStarred = { [weak self] id in self?.openConversation(id) }
-        NotificationCenter.default.addObserver(forName: History.recordChanged, object: History.shared, queue: .main) { [weak self] n in
-            guard let id = n.userInfo?[History.recordKey] as? UUID else { return }
-            self?.recordChanged(id)
-        }
-    }
-
-    /// 菜单栏「最近对话」点了一个：还开着就拿到手边（收着的展开到屏幕上），关掉了就照记录重新打开（卡片、做过的事都在）。
-    /// 刚按记录重开、还在接回会话的（设置页在后台接着办、自动任务的结果）也算开着：拿到手边，不另开一张
-    func openConversation(_ id: UUID) {
-        continueConversation(id)
-    }
-
-    /// 重启 / 重新安装后：上次开着的对话照样放回胶囊架（收着；归档的还在任务面板里），接回原来的会话。
-    /// 看过的不会因为重启又闪琥珀；上次做到一半的照旧给一张「继续」的卡
-    func restoreOpenConversations() {
-        let shelf = AnswerPanel.shared.shelf
-        let list = shelf.takeOpenList()
-        guard !list.isEmpty else { return }
-        shelf.restoringOpenList = true
-        restoreNext(list[...], placed: 0, total: list.count)
-    }
-
-    /// 一个一个放：每个都要在主线程上回放整段记录、排一遍版（长对话要几百毫秒），连着放会把主线程堵上好几秒，
-    /// 全系统的点按都等着本工具的事件 tap（久了系统还会把 tap 停掉）。中间让出 0.5 秒
-    private func restoreNext(_ rest: ArraySlice<AgentOpenConversation>, placed: Int, total: Int) {
-        let shelf = AnswerPanel.shared.shelf
-        guard let e = rest.first else {
-            Log.info("重启前开着 \(total) 个对话 → 放回胶囊架 \(placed) 个")
-            shelf.restoringOpenList = false
-            shelf.saveOpenList()
-            return
-        }
-        var n = placed
-        if let id = UUID(uuidString: e.key),
-           reopenOnShelf(id, bundleID: e.bundleID, as: e.seen ? .seen : .unseen, archived: e.archived, main: e.main) != nil {
-            n += 1
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.restoreNext(rest.dropFirst(), placed: n, total: total) }
-    }
-
-    /// 后台跑完的一份对话记录（定时任务，见 UnattendedRun）放到右上角：直接收在胶囊架上（不飞、不出窗口、不抢焦点），
-    /// 接回那次的会话（接着问能接上）。放好后是「刚在后台做完、还没看」：下一拍胶囊架就按刚做完处理——没别的展开着就原地展开精简卡，
-    /// 否则在圆点上闪琥珀（接不上会话的只闪琥珀，见 AgentShelfArrival.afterFailure）
-    func presentBackgroundResult(_ id: UUID, bundleID: String? = nil) {
-        guard reopenOnShelf(id, bundleID: bundleID, as: .fresh) != nil else { return }
-        Log.info("后台跑完的对话放回右上角（\(id.uuidString.prefix(8))）")
-    }
-
-    /// 自动任务这一轮的结果要接进这份对话（UnattendedRun.holdConversation）：记录马上要多一轮、改记另一个会话，开着的那张卡得先让出来。
-    /// - 没开着：.free，接好以后照常放回右上角；
-    /// - 开着、空闲：先关掉（它手上的会话跟着关；没发出去的字留着），.released —— 接好以后调 reopen，照记录重新打开、收在胶囊架上，
-    ///   算刚做完没看（没别的展开着就原地展开精简卡）。原来在手边、归档着的也放回胶囊架：新的一轮照「接着问」的规矩不再归档；
-    /// - 正在跑一轮、还在接回会话、正对着它说话：.busy，这一次接不了（那一轮另开一份）
+    /// 自动任务这一轮的结果要接进这份对话（见 AgentConversations.holdForTaskRound）
     func holdForTaskRound(_ id: UUID) -> TaskThreadHold {
-        let shelf = AnswerPanel.shared.shelf
-        guard let shell = shelf.convs.first(where: { !$0.isClosing && $0.conversationKey == id.uuidString }) else {
-            return openingRecords.isPending(id) ? .busy : .free
+        switch conversations.holdForTaskRound(id) {
+        case .free: return .free
+        case .busy: return .busy
+        case .released(let reopen): return .released(reopen: reopen)
         }
-        guard !openingRecords.isPending(id), !shell.running, followUpCard?.impl !== shell,
-              let thread = agentCards.values.first(where: { $0.card.impl === shell }), !thread.session.isRunning else { return .busy }
-        let bundleID = shell.bundleID, main = shell.isMain
-        Log.info("自动任务的结果要接进开着的对话（\(id.uuidString.prefix(8))）：先关掉这张卡，接好再打开")
-        shell.close(animated: false)
-        return .released(reopen: { [weak self] in
-            guard let self else { return }
-            let card = self.reopenOnShelf(id, bundleID: bundleID, as: .fresh, main: main)
-            card?.impl.recoverInput(from: shell)
-        })
     }
 
-    /// 按记录重开一张卡、直接收在胶囊架上 —— 不经过手边、不飞、不抢焦点（hidden：圆点先藏着，等从发起处飞过去落地再露出来），
-    /// 接回原来的会话（接不回来照老办法新开一个、第一句话前面带上文字记录）。接好以后是什么样子由 arrival 定（AgentShelfArrival）：
-    /// 自动任务跑完的结果（presentBackgroundResult）是 .fresh「刚做完没看」，设置页在后台接着办（RecordDriver）是 .running「在跑」，
-    /// 重启放回上次开着的是 .seen「看过了」/ .unseen。接上了调 then（在这张卡上接着发；接不上不调）。
-    /// 记录不在了、这份对话已经开着（手边 / 收着 / 展开 / 归档，还在接回的也算）：不开，nil
-    @discardableResult
-    private func reopenOnShelf(_ id: UUID, bundleID: String? = nil, as arrival: AgentShelfArrival, archived: Bool = false, main: Bool = false,
-                               hidden: Bool = false, draft: RecordDraft? = nil, then: ((AgentThread) -> Void)? = nil) -> AgentCard? {
-        guard History.shared.conversation(id) != nil,
-              !AnswerPanel.shared.shelf.convs.contains(where: { !$0.isClosing && $0.conversationKey == id.uuidString }) else { return nil }
-        return continueConversation(id, reopen: true, bundleID: bundleID, near: nil, then: then,
-                                    onShelf: ShelfReopen(archived: archived, main: main, arrival: arrival, hidden: hidden, draft: draft))
-    }
+    // MARK: 语音追问（卡片上的麦克风）
 
-    /// 直接收在胶囊架上重开（reopenOnShelf）：归档着 / 主会话 / 接好以后什么样子 / 圆点先藏着等飞过去
-    private struct ShelfReopen {
-        var archived = false
-        var main = false
-        var arrival: AgentShelfArrival
-        var hidden = false
-        var draft: RecordDraft?
-    }
+    func isFollowingUp(_ shell: AgentCardShell) -> Bool { followUpCard?.impl === shell }
 
-    /// near：长按接着问一个关掉不久的对话 → 在长按处附近重新打开（不钉住），会话建好后 then 接着发那一句。
-    /// onShelf：直接收在胶囊架上（reopenOnShelf：不钉住、不展开）
-    @discardableResult
-    private func continueConversation(_ id: UUID, reopen: Bool, bundleID: String?, near: CGPoint?, then: ((AgentThread) -> Void)?,
-                                      onShelf: ShelfReopen? = nil) -> AgentCard? {
-        // 旧记录没记哪几句是插话：先认出来、记到记录上（卡片状态的轮次跟着改），放回来时插话还算同一轮
-        History.shared.adoptInterjections(id, notSaid: AICardReplay.notSaidByUser)
-        guard let rec = History.shared.conversation(id), let version = History.shared.sessionVersion(id),
-              !AnswerPanel.shared.shelf.convs.contains(where: { !$0.isClosing && $0.conversationKey == id.uuidString }),
-              openingRecords.begin(id) else { return nil }
-        // 记录里记着当时的会话、那个后端现在还能用：先接回原来的会话（它记得全部上下文）。接不回来再新开一个、把文字记录当前情给它
-        let stored: (agent: RewriteAgent, sid: String)? = rec.backend.flatMap(RewriteAgent.init(rawValue:)).flatMap { a in
-            rec.sessionId.flatMap { AIAgentSelector.ready(a) ? (a, $0) : nil }
-        }
-        // 只有带着操作排队接回的入口需要冻结本次选择。原会话不可用时也不能把待发内容带到新选择。
-        let queuedService = onShelf?.arrival == .running ? recordService : nil
-        let agent = stored?.agent ?? queuedService?.effective ?? AIAgentSelector.effective
-        let s = NSScreen.main ?? NSScreen.screens[0]
-        let f = ScreenGeometry.toCG(s.visibleFrame)
-        let originID = rec.originBundleID ?? bundleID
-        let card = AnswerPanel.shared.openAgentCard(question: rec.title, near: near ?? CGPoint(x: f.midX, y: f.minY + 120), agentName: agent.displayName,
-                                                    appBundleID: originID, docked: reopen && near == nil,
-                                                    restoring: onShelf.map { ($0.archived, $0.main) }, hidden: onShelf?.hidden ?? false)
-        if !reopen && near == nil { card.setPinned(true) }
-        card.conversationKey = id.uuidString
-        bindStar(card, id)
-        closedThreads.removeAll { $0.id == id }      // 又开着了：不再是「关掉不久」的候选
-        card.onReopen = { [weak self] in self?.continueConversation(id, reopen: true, bundleID: originID) }
-        let replayStart = CFAbsoluteTimeGetCurrent()
-        // 一轮一轮放回去（卡片、做过的事；一轮里拍过板后又被更新的照记录出更正卡）。有原文（结论 + tapkite 块）的用原文：卡片照样出来；旧记录只有正文
-        let interjected = rec.interjectionFlags(notSaid: AICardReplay.notSaidByUser)
-        card.replay(rec.turns.enumerated().map { i, t in
-            switch t.role {
-            case .user: return AgentReplayTurn(user: true, text: t.text, interject: interjected[i])
-            case .assistant:
-                let body = t.raw ?? t.text
-                return AgentReplayTurn(user: false, text: body.isEmpty ? t.error.map { "（出错：\($0)）" } ?? "" : body, date: t.date)
-            }
-        }, states: rec.cardStates ?? [:])
-        let replayMs = Int((CFAbsoluteTimeGetCurrent() - replayStart) * 1000)
-        if let draft = onShelf?.draft {
-            // 接通前尚未安装 bind 里的关闭与停止回调，先让这两个动作能够撤回追问。
-            card.onClose = { draft.cancel("对话已关闭，草稿已保留") }
-            card.onStop = { [weak card] in
-                draft.cancel("已停止连接，草稿已保留")
-                card?.close()
-            }
-        }
-        card.setRunning(true)
-        let log = ConversationLog(id: rec.id)
-        Log.info("继续对话：「\(rec.title.prefix(30))」（\(rec.turns.count) 条，放回用了 \(replayMs) 毫秒）→ \(agent.displayName)\(stored != nil ? "，先试着接回原来的会话" : "")")
-        let started: (Result<AgentSession, Error>, RewriteAgent?) -> Void = { [weak self] result, fresh in
-            defer { self?.openingRecords.finish(id) }
-            guard let self, !card.isClosed, History.shared.sessionVersion(id) == version,
-                  History.shared.conversation(id)?.updated == rec.updated else {
-                onShelf?.draft?.cancel("对话已关闭、移除或更新，请重新打开")
-                if case .success(let session) = result { session.close() }
-                if !card.isClosed { card.close() }
-                return
-            }
-            if let queuedService, queuedService != self.recordService {
-                onShelf?.draft?.cancel("AI 服务已变更，请确认后重新发送")
-                if case .success(let session) = result { session.close() }
-                card.showError("AI 服务已变更，未发送。请重新打开对话。")
-                card.setRunning(false)
-                if let onShelf { card.finishRestore(as: onShelf.arrival.afterFailure) }
-                return
-            }
-            switch result {
-            case .success(let session):
-                if let fresh {
-                    // 仅浏览、接回失败或打开后直接关闭时，下一次仍优先尝试原会话。
-                    log.prepareReplacement(version, backend: fresh.rawValue, sessionId: session.id, transcript: rec.transcript)
-                    card.impl.pendingReplacement = true
-                }
-                let t = self.bind(card, session, log: log)
-                card.setModelInfo(fresh == nil ? session.configLabel : "原会话暂未接回，将带上原记录继续。关闭后重新打开可重试。")
-                // 最后一句没有回答 = 上次做到一半断了（应用退出、会话没了）：不用再手打「继续」，给一张卡，点一下接着做。
-                // 长按接进来的、设置页在后台发的（then）马上会有新的一句，不用问；自动任务的结果是刚跑完的一轮，不是被打断的
-                if then == nil, onShelf?.arrival != .fresh, rec.turns.last?.role == .user, let q = rec.turns.last?.text {
-                    card.setMessage(Self.resumeMessage(question: q))
-                    Log.info("继续对话：最后一句没做完（上次被打断）→ 给一张「继续」的卡")
-                }
-                card.setRunning(false)
-                if let onShelf { card.finishRestore(as: onShelf.arrival) }
-                then?(t)
-            case .failure(let e):
-                onShelf?.draft?.cancel("未能接回对话，请重新打开对话后重试")
-                card.showError(e.localizedDescription)
-                card.setRunning(false)
-                if let onShelf { card.finishRestore(as: onShelf.arrival.afterFailure) }
-            }
-        }
-        func openFresh(_ backend: RewriteAgent) {
-            ACPRewriter.shared.startAgentSession(agent: backend, cwd: Self.agentWorkDir, keep: true) {
-                started($0, backend)
-            }
-        }
-        if let stored {
-            ACPRewriter.shared.startAgentSession(agent: stored.agent, cwd: Self.agentWorkDir, resume: stored.sid, keep: true) { [weak self] result in
-                if case .failure = result, !card.isClosed, History.shared.sessionVersion(id) == version,
-                   History.shared.conversation(id)?.updated == rec.updated, queuedService == nil || queuedService == self?.recordService {
-                    openFresh(queuedService?.effective ?? AIAgentSelector.effective)
-                } else {
-                    started(result, nil)
-                }
-            }
-        } else {
-            openFresh(agent)
-        }
-        return card
-    }
-
-    /// scene：首问那次长按的场景（接着问的判断要比应用、窗口）
-    @discardableResult
-    private func bind(_ card: AgentCard, _ session: AgentSession, log: ConversationLog, scene: AppContext? = nil) -> AgentThread {
-        let key = ObjectIdentifier(card)
-        let thread = AgentThread(card: card, session: session, log: log, key: log.id?.uuidString ?? "card-" + UUID().uuidString)
-        thread.scene = scene
-        agentCards[key] = thread
-        // 来源账本：这个会话改的记忆记到这份对话记录上（每一轮什么时候开始、停下由会话自己报，见 AgentSession.monitor）
-        MemorySources.shared.describe(session: session.id, origin: MemorySourceOrigin(kind: .conversation, conversation: log.id,
-                                                                                      backend: session.agent.displayName, session: session.id),
-                                      waitForSettle: false)
-        session.onEvent = { [weak thread] ev in
-            guard !card.isClosed, !log.bindingConflict else { return }
-            thread?.lastActive = Date()
-            defer {
-                // 这一轮停下了（「改成新对话」在等 cancelled）
-                if case .turnEnded = ev { thread?.stopped() } else if case .error = ev { thread?.stopped() }
-            }
-            if let bound = log.observeReplacement(ev) {
-                card.impl.pendingReplacement = false
-                guard bound else {
-                    thread?.session.close()
-                    card.onFollowUp = nil
-                    card.onCardAction = nil
-                    card.onEditMessage = nil
-                    card.setModelInfo("原会话未切换，请重新打开对话。")
-                    card.showError("原记录已变化或无法保存，未切换会话。请重新打开对话。")
-                    card.setRunning(false)
-                    return
-                }
-                let model = thread?.session.configLabel ?? ""
-                card.setModelInfo(model.isEmpty ? "已带上原记录继续" : model)
-            }
-            switch ev {
-            case .message(let m):
-                card.setMessage(m)
-                log.reply = card.recordedReply   // 给人看的：正文（去掉卡片块）+ 卡片标题
-                log.raw = card.restorableReply   // 重新打开用的：结论 + tapkite 块
-                log.stage()                      // 边跑边存：进程被直接结束（重装、崩溃）时这一段不丢
-            case .thought(let t): card.setThought(t)
-            case .toolCall(let id, let title, let kind, let status, let detail, let images, let parent):
-                if status != "in_progress" { Log.info("Agent 工具 [\(kind.rawValue)] \(title) · \(status)" + (parent == nil ? "" : "（子 Agent 里的）")) }
-                // 子 Agent 里的一步挂在发起它的那一步下面，不是主 Agent 的一步：对话记录只记主 Agent 用过的工具（发起子 Agent 的那一步照样记）；
-                // 发起它的那一步卡片上没见过（照常当一步排出来的）照样记
-                if card.upsertTool(id: id, title: title, kind: kind, status: status, detail: detail, images: images, parent: parent) {
-                    log.tool(id, title)
-                    log.stage()
-                }
-            case .toolDropped(let id):
-                log.untool(id)
-                card.dropTool(id: id)
-            case .plan(let items): card.setPlan(items)
-            case .turnEnded(let reason):
-                Log.info("Agent 一轮结束：\(reason)")
-                log.commit(error: reason == "cancelled" ? "已停止" : nil)
-                card.setRunning(false)
-                // 卡片上点的按钮、Agent 回了一整段：卡片那边升成了正式的一轮，记录里也记成一问一答（重新打开、前情都带得上）
-                if let q = card.takePromotedAction() { log.action(question: q, reply: card.recordedReply, raw: card.restorableReply) }
-            case .error(let e):
-                log.commit(error: e)
-                card.showError(e)
-                card.setRunning(false)
-            case .background(let names):
-                card.setBackgroundTasks(names)
-            case .autonomousTurn(let why):
-                // 后台的东西跑完了，Agent 自己接着做：当成新的一轮（问题那行写它为什么被叫起来），记录里也记一问一答
-                let q = Self.autonomousQuestion(why)
-                Log.info("Agent 自己开了一轮：\(q.prefix(80))")
-                card.beginAgentRound(q)
-                card.setRunning(true)
-                log.commit()
-                log.user(q)
-            }
-        }
-        session.onPermission = { req, reply in
-            Log.info("Agent 请求权限：\(req.title)")
-            card.askPermission(title: req.title, detail: req.detail, options: req.options, completion: reply)
-        }
-        card.onStop = { session.cancel() }
-        // 卡片上做过的事记进对话记录（排得再勤也最多 1 秒存一次；没变不存）
-        var statesQueued = false
-        card.onFlushed = { [weak card] in
-            guard log.id != nil, !statesQueued else { return }
-            statesQueued = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak card] in
-                statesQueued = false
-                guard let card, !card.isClosed, !log.bindingConflict else { return }
-                History.shared.setCardStates(log.id, card.cardStateRecords())
-            }
-        }
-        // Agent 用 TapKite 的工具预检过的画布：收到时不再自检
-        if let k = session.mcpKey {
-            card.canvasPreviewed = { spec in TapKiteMCPServer.shared.passedPreview(key: k, html: spec.html, height: spec.height) }
-        }
-        card.impl.sessionReady = { [weak session] in session?.needsReopen == false }
-        card.onFollowUp = { [weak self, weak thread] text in
-            guard let self, let thread else { return }
-            self.say(text, thread: thread)
-        }
-        // 输入胶囊上的「指一处」「截一块屏幕」：带上的东西跟下一句一起发（见 say）
-        card.onCarryTool = { [weak self, weak card] tool in
-            guard let self, let card else { return }
-            self.cardCarryTool(tool, card: card)
-        }
-        // 卡片上点了交回 Agent 的按钮：隐藏消息，不算用户的一句话，也不开新一轮
-        card.onCardAction = { [weak card, weak thread] message in
-            guard let card else { return }
-            // 从记录重新打开后第一下就是点卡片上的按钮：前情还没给过 Agent（新会话什么都不记得），一起带上
-            // 这次点击另开了一轮：记录里记成用户的一句，这一轮的回答照常记
-            if let q = card.takeActionRoundQuestion() {
-                thread?.log.commit()
-                thread?.log.user(q)
-                thread?.checkpoint = nil
-            }
-            let primed = thread?.log.outgoingHidden(message) ?? message
-            let out = [thread?.takeDiscardNote(), primed].compactMap { $0 }.joined(separator: "\n\n")
-            thread?.lastActive = Date()
-            if card.isRunning {
-                session.steer(out)
-            } else {
-                session.send(out)
-                card.setRunning(true)
-            }
-        }
-        card.onEditMessage = { [weak card, weak thread] index, text in
-            guard let card else { return }
-            let old = card.userText(at: index) ?? ""
-            Log.info("修改第 \(index + 1) 句后重新发给 Agent\(card.isRunning ? "（先停掉当前这一轮）" : "")")
-            card.rewind(to: index, with: text)
-            card.setRunning(true)
-            thread?.checkpoint = nil       // 接进来的那一轮被换掉了：不能再「改成新对话」
-            // 还在跑：会话先停掉这一轮，停下后再发；被换掉那一轮的余波不会再交过来
-            let out = [thread?.takeDiscardNote(), log.rewind(toUser: index, with: text, replacing: old)].compactMap { $0 }.joined(separator: "\n\n")
-            session.restart(out)
-        }
-        // 过程块第一行的「改成新对话」
-        card.onSplit = { [weak self, weak thread] in
-            guard let self, let thread else { return }
-            self.splitOut(thread)
-        }
-        // 插话那行的「改成新对话」：那句不是对这个对话说的 —— 从这里拿掉，告诉 Agent 别管它，用当时那次长按另开一个对话
-        card.onSplitInterjection = { [weak self, weak thread, weak card] in
-            guard let self, let thread, let card, let a = thread.interjectedAsk else { return }
-            thread.interjectedAsk = nil
-            card.removeLastInterjection()
-            if let v = a.record { History.shared.deleteVoice([v]) }
-            let note = "【刚才那句不是对你说的】用户刚才插进来的那句「\(a.question.prefix(120))」其实是另一件事，已经改成一个新的对话。别管那句，接着做原来的事；要是已经因为它动了什么，简短说明、能撤的撤回。"
-            if card.isRunning { session.steer(note) } else { thread.discardNote = note }
-            Log.info("插话改成新对话：「\(a.question.prefix(30))」从「\(card.topic.prefix(20))」里拿出来，另开")
-            self.runAgent(question: a.question, context: a.context, scene: a.scene, anchor: a.anchor, agent: a.agent, origin: a.origin,
-                          carry: a.carry)
-        }
-        // 「插入到 <App>」：插回发起时（最近一次长按）的输入框
-        card.onInsert = { [weak thread] text, done in
-            Self.insertFromCard(text, origin: thread?.origin, done: done)
-        }
-        card.onFollowUpVoice = { [weak self, weak card] in
-            guard let self, let card else { return }
+    func followUpVoice(_ card: AgentCard, _ event: FollowUpVoiceEvent) {
+        switch event {
+        case .tap:
             // 再点一下麦克风：结束这次追问语音；已经在收尾（等识别结果）就别再开一段，免得刚说的被丢掉
-            if self.followUpListening(card) { self.endFollowUpVoice(); return }
-            if self.followUpCard === card, self.state == .finishing { return }
-            self.beginFollowUpVoice(card, hold: false)
-        }
-        card.onFollowUpVoiceHold = { [weak self, weak card] down in
-            guard let self, let card else { return }
+            if followUpListening(card) { endFollowUpVoice(); return }
+            if followUpCard === card, state == .finishing { return }
+            beginFollowUpVoice(card, hold: false)
+        case .hold(let down):
             Log.info("语音追问：\(down ? "按住麦克风" : "松开麦克风")")
             if down {
                 // 点按开始的追问还在听：按住也当作结束
-                if self.followUpListening(card) { self.endFollowUpVoice(); return }
-                self.beginFollowUpVoice(card, hold: true)
-            } else if self.followUpListening(card), self.holdMode {
-                self.endFollowUpVoice(released: true)   // 松手：结束并发送
+                if followUpListening(card) { endFollowUpVoice(); return }
+                beginFollowUpVoice(card, hold: true)
+            } else if followUpListening(card), holdMode {
+                endFollowUpVoice(released: true)   // 松手：结束并发送
             }
-        }
-        card.onFollowUpVoiceCancel = { [weak self, weak card] in
-            guard let card else { return }
-            self?.cancelFollowUpVoice(card)
-        }
-        card.onFollowUpVoiceHoldOutside = { [weak self, weak card] out in
-            guard let self, let card, self.followUpCard === card else { return }
+        case .outside(let out):
+            guard followUpCard === card else { return }
             if out {
-                self.heldHint = self.hud.hint
-                self.hud.setHint("松开手指取消", prominent: true)
-            } else if let h = self.heldHint {
-                self.hud.setHint(h)
+                heldHint = hud.hint
+                hud.setHint("松开手指取消", prominent: true)
+            } else if let h = heldHint {
+                hud.setHint(h)
             }
+        case .cancel:
+            cancelFollowUpVoice(card)
         }
-        card.onClose = { [weak self, weak thread] in
-            if !log.bindingConflict {
-                log.commit()   // 没答完就关掉：留下已有的部分
-                History.shared.setCardStates(log.id, card.cardStateRecords())
-            }
-            session.close()
-            self?.agentCards[key] = nil
-            self?.cancelFollowUpVoice(card)
-            if self?.cardPick?.card === card { self?.endCardPick() }
-            guard let self, let thread else { return }
-            thread.stopped()     // 「改成新对话」还在等这一轮停下：关掉了就不等了
-            // 关掉不久的照样能接着问（在手边重新打开，要有记录才行）
-            if let id = log.id {
-                self.closedThreads.removeAll { $0.id == id }
-                self.closedThreads.insert(ClosedThread(id: id, topic: card.topic, lastQuestion: card.lastQuestion, scene: thread.scene,
-                                                       bundleID: card.bundleID, closedAt: Date()), at: 0)
-                if self.closedThreads.count > AgentShelfMetrics.recentMax { self.closedThreads.removeLast() }
-            }
-        }
-        return thread
-    }
-
-    /// 用户在卡片里说了一句（打字或语音），或者长按的一句接进了这个对话（prompt：带上那次长按的场景；images：手指下的截图）：
-    /// Agent 还在做就插话（马上看到，不排队；卡片上记一行，不开新一轮），否则开新一轮
-    private func say(_ text: String, thread t: AgentThread, prompt: String? = nil, images: [String] = [], splittable: Bool = false,
-                     includeCardDraft: Bool = true) {
-        let card = t.card, session = t.session, log = t.log
-        var text = text, prompt = prompt, images = images
-        // 卡片下面写了的标注：接在这句后面一起发（看得见、记进对话记录；隐藏前缀里带上那几张卡的 id），发了就清掉。
-        // 长按接进来的那句（prompt 带着场景）也接上
-        if includeCardDraft, let lines = card.takeNoteLines() {
-            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            text = t.isEmpty ? lines : t + "\n\n" + lines
-            prompt = prompt.map { $0 + "\n\n" + lines }
-        }
-        // 输入胶囊里带着的东西跟这句一起发，写法和首问一样：指的几处是【当前场景】【另外指的第 N 处】（截图直接附上），
-        // 图片 / 文件给路径（图片也直接附上；文件、太大的图、插话时都靠路径）。
-        // 长按接进来的那句（prompt 带着它自己的场景）在 continueThread 里已经把卡片里带的并进去了，到这里是空的
-        let own = includeCardDraft ? card.takeCarried() : (scenes: [], files: [])
-        let ownScenes = own.scenes.compactMap { $0 as? AppContext }
-        var ownCarry: (scene: AppContext?, carry: AskCarry)?
-        if !ownScenes.isEmpty || !own.files.isEmpty {
-            let carry = AskCarry(extras: Array(ownScenes.dropFirst()), files: own.files)
-            prompt = Self.agentPrompt(prompt ?? text, context: nil, scene: ownScenes.first, carry: carry)
-            images += Self.askImages(scene: ownScenes.first, carry: carry, session)
-            if let s = ownScenes.first { t.scene = s }
-            ownCarry = (ownScenes.first, carry)
-            Log.info("卡片里带的：\(ownScenes.count) 处、\(own.files.count) 个附件跟这句一起发（直接附上的图 \(images.count) 张）")
-        }
-        let steering = card.isRunning
-        // 用户看不见的前缀：标注了哪几张卡（id）；接着问时再带上卡片状态账本（用户对上一轮的卡做了什么）
-        let hidden = card.hiddenContext(includeLedger: !steering)
-        if steering {
-            Log.info("Agent 插话：「\(text.prefix(40))」")
-            card.declinePermissions()   // 还在等确认的操作：当作「不要这样做，听我的」
-            card.interject(text, steering: session.supportsSteering, splittable: splittable)
-        } else {
-            card.appendUser(text)
-            t.checkpoint = nil          // 新的一轮：之前接进来的那一轮进了「往前 N 轮」，不能再拆
-            // 这一轮的过程里列出随这句附上的东西（展开能看到 Agent 收到的是哪几张图、哪几个文件）
-            if let c = ownCarry { Self.showCarried(on: card, scene: c.scene, carry: c.carry, session: session, suffix: "-own\(card.roundCount)") }
-        }
-        card.setRunning(true)
-        t.lastActive = Date()
-        log.commit()   // 被插话打断的这一轮：已有的部分记作上一句的回答（没有进行中的一轮时什么也不做）
-        log.user(text, interject: steering)      // 插话记成插话：从记录重新打开时还算同一轮
-        // 「改成新对话」之后的第一句：前面带上「刚才那一轮作废」
-        let out = [t.takeDiscardNote(), hidden, log.outgoing(prompt ?? text)].compactMap { $0 }.joined(separator: "\n\n")
-        if steering { session.steer(out) } else { session.send(out, images: images) }
-    }
-
-    // MARK: 对话卡片输入胶囊上的「指一处」「截一块屏幕」（盖在屏幕上的那层、光的动效、截屏都是字条那一套）
-
-    /// 正在为哪张卡片指一处
-    private var cardPick: (card: AgentCard, picker: ComposerPicker)?
-
-    private func cardCarryTool(_ tool: AgentCardShell.CarryTool, card: AgentCard) {
-        switch tool {
-        case .pick:
-            let mine = cardPick?.card === card
-            endCardPick()
-            if !mine { beginCardPick(card) }      // 正在为这张卡指：再来一次（或 Esc）= 不指了
-        case .shot:
-            endCardPick()
-            captureForCard(card)
-        }
-    }
-
-    /// 屏幕上盖一层接点击的面板（这一下不落到下面的应用上），点的那一点取场景：和长按取到的是同一套东西
-    private func beginCardPick(_ card: AgentCard) {
-        guard Settings.shared.enabled, !card.isClosed, !card.carryFull else { return }
-        let picker = ComposerPicker()
-        picker.onPick = { [weak self, weak card] point in
-            guard let self else { return }
-            self.endCardPick()
-            guard let card, !card.isClosed else { return }
-            // 那层面板盖在卡片上面：点在卡片上（包括再点一下「指一处」）= 不指了
-            guard !AnswerPanel.shared.contains(point) else { Log.info("AI 卡片：指一处，点在了卡片上 → 不指了"); return }
-            self.addCardScene(card, at: point)
-        }
-        picker.onCancel = { [weak self] in self?.endCardPick() }
-        cardPick = (card, picker)
-        picker.begin()
-        card.setPicking(true)
-        Log.info("AI 卡片：指一处，等点一下")
-    }
-
-    private func endCardPick() {
-        guard let p = cardPick else { return }
-        cardPick = nil
-        p.picker.end()
-        p.card.setPicking(false)
-    }
-
-    /// 指的那一点：光从那里汇聚、飞进输入胶囊，落下了出一个小标签；场景取到了填上（没取到就去掉）
-    private func addCardScene(_ card: AgentCard, at point: CGPoint) {
-        let landing = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : card.carryLanding
-        guard let id = card.beginCarriedScene(flying: landing != nil) else {
-            Log.info("AI 卡片：这会儿带不了（带满了，或者正在改之前那句），这一处没带上")
-            return
-        }
-        hud.flashGlow(at: point, windowFrame: Self.appWindow(at: point)?.frame, ripple: true)
-        Log.info("AI 卡片：指一处 (\(Int(point.x)),\(Int(point.y)))")
-        if let landing {
-            ComposerFlight.play(from: .point(point), to: landing) { [weak card] in card?.revealCarried(id) }
-        }
-        TextInputProbe.queue.async { [weak card] in
-            // 和字条开着时再长按别处一样：按在终端上取画面上的字；按在别的输入框上不当输入框，取那一点的字
-            let terminal = TextInputProbe.textFocus(at: point).flatMap { t in
-                t.isWebTerminal || TextInputProbe.terminalBundleIDs.contains(t.bundleID ?? "") ? t : nil
-            }
-            let s = TextInputProbe.appContext(at: point, target: terminal)
-            DispatchQueue.main.async {
-                guard let card else { return }
-                Log.info(s.map { "AI 卡片 · 指的那一处：\($0.summary)" } ?? "AI 卡片：指的那一处没取到东西")
-                let facts = s.map(Self.sceneFacts)
-                card.finishCarriedScene(id, title: facts.map(ComposerChips.title) ?? "",
-                                        preview: facts.map(ComposerChips.preview), payload: s)
-            }
-        }
-    }
-
-    /// 系统的十字框选；截下的那一块的光收拢、飞进输入胶囊，落下了出一个「截图」小标签
-    private func captureForCard(_ card: AgentCard) {
-        guard Settings.shared.enabled, !card.isClosed, !card.carryFull else { return }
-        Log.info("AI 卡片：截一块屏幕")
-        card.setCapturing(true)
-        let started = ComposerShot.run { [weak card] file, region in
-            card?.setCapturing(false)
-            guard let card, !card.isClosed else { return }
-            guard let file else { Log.info("AI 卡片：截屏取消了"); return }
-            guard let region, let landing = card.carryLanding, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-                card.addAttachments([file.path], screenshot: true)
-                return
-            }
-            ComposerFlight.play(from: .rect(region), to: landing) { [weak card] in
-                card?.addAttachments([file.path], screenshot: true)
-            }
-        }
-        if !started { card.setCapturing(false) }
     }
 
     private func followUpListening(_ card: AgentCard) -> Bool {
@@ -2067,7 +1264,7 @@ final class Coordinator: TouchLayerDelegate {
 
     /// hold：按住麦克风说话，松开结束；否则说完自动结束或再点一下
     private func beginFollowUpVoice(_ card: AgentCard, hold: Bool) {
-        guard !card.isClosed, agentCards[ObjectIdentifier(card)] != nil,
+        guard conversations.acceptsFollowUp(card),
               !(followUpCard === card && state == .finishing) else { return }
         card.setListening(true)
         let f = card.frame
@@ -2103,171 +1300,8 @@ final class Coordinator: TouchLayerDelegate {
         guard let card = detachFollowUp() else { return false }
         hud.dismiss(animated: true)
         state = .idle; mode = .command; aiMode = false
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, !card.isClosed, let entry = agentCards[ObjectIdentifier(card)] else {
-            Log.info("语音追问：\(t.isEmpty ? "没有拿到文字" : "卡片已关闭")")
-            return true
-        }
-        if card.isEditing {
-            Log.info("语音修改：「\(t)」")
-            card.submitEdit(t)
-            return true
-        }
-        // 「插进去」「就这么回」：按最近那张草稿卡的插入，不发给 Agent
-        if card.handleLocalCommand(t) { return true }
-        Log.info("语音追问：「\(t)」→ 发给 Agent")
-        say(t, thread: entry)
+        conversations.deliverFollowUp(text, to: card)
         return true
-    }
-
-    // MARK: 接着问还是新开（阶段 4b，审阅页 #route；规矩在 AgentRouter）
-
-    /// 候选：开着的对话（手边 / 右上角收着 / 展开 / 归档），和关掉不到 5 分钟、还在「最近」里的。
-    /// 应用 / 窗口取最近一次喂给它的长按；最近活动 = 发问、Agent 的动静、用户碰卡片里最晚的那个
-    private func routeCandidates() -> [RouteCandidate] {
-        var out = agentCards.values.filter { !$0.card.isClosed }.map { t in
-            RouteCandidate(id: t.key, topic: t.card.topic, lastQuestion: t.card.lastQuestion, appName: t.scene?.app,
-                           bundleID: t.scene?.bundleID ?? t.card.bundleID, windowTitle: t.scene?.windowTitle, document: t.scene?.url,
-                           lastActive: max(t.lastActive, t.card.lastTouched), isMain: t.card.isMain)
-        }
-        let open = Set(out.map(\.id))
-        let recent = Set(AnswerPanel.shared.shelf.recent.compactMap(\.key))
-        closedThreads.removeAll { Date().timeIntervalSince($0.closedAt) > AgentRouter.window }
-        for c in closedThreads where recent.contains(c.id.uuidString) && !open.contains(c.id.uuidString) {
-            out.append(RouteCandidate(id: c.id.uuidString, topic: c.topic, lastQuestion: c.lastQuestion, appName: c.scene?.app,
-                                      bundleID: c.scene?.bundleID ?? c.bundleID, windowTitle: c.scene?.windowTitle, document: c.scene?.url,
-                                      lastActive: c.closedAt))
-        }
-        return out
-    }
-
-    /// 锁定的主会话（卡片上的锚）
-    private var mainKey: String? { agentCards.values.first { $0.card.isMain && !$0.card.isClosed }?.key }
-
-    /// hint：快速判断回的 route（nil = 没有这次判断 / 没回 / 失败 → 本地启发式）
-    private func routeDecision(_ text: String, scene: AppContext?, hint: RouteHint?) -> RouteDecision {
-        AgentRouter.decide(utterance: text, scene: Self.routeScene(scene), candidates: routeCandidates(), main: mainKey, llmHint: hint)
-    }
-
-    private static func routeScene(_ s: AppContext?) -> RouteScene? {
-        s.map { RouteScene(app: $0.app, bundleID: $0.bundleID, windowTitle: $0.windowTitle, document: $0.url, pageTitle: $0.pageTitle,
-                           text: $0.selection ?? $0.pointed) }
-    }
-
-    /// 随问题附上的手指下的截图 / 图片（会话收图片、文件还在时）
-    private static func sceneImage(_ scene: AppContext?, _ session: AgentSession) -> PointedImage? {
-        guard let img = scene?.image, session.acceptsImages, FileManager.default.fileExists(atPath: img.path) else { return nil }
-        return img
-    }
-
-    /// 按判断的去向发出这一问：接着问 → 那个对话（关掉不久的在手边重新打开）；新开 → 在长按处开一张新卡
-    /// 记录：新开的对话只记对话记录（首问、场景都在里面）；接着问进了已有的对话才另记一条「AI 手势」（recordFollowUp）
-    private func ask(_ d: RouteDecision, _ a: AgentAsk) {
-        if let id = d.continueID {
-            let p = AgentRouter.carriedParts(d, scene: Self.routeScene(a.scene))
-            let via = AgentRoundVia(label: p?.label ?? AgentRouter.continueLabel, place: p?.place,
-                                    tone: d.reason == .main || d.reason == .picked ? .main : d.isUnsure ? .unsure : .sure,
-                                    bundleID: a.scene?.bundleID)
-            if let t = agentCards.values.first(where: { $0.key == id && !$0.card.isClosed }) {
-                continueThread(t, recordFollowUp(a, into: t.log.id, main: d.reason == .main), via: via); return
-            }
-            if let c = closedThreads.first(where: { $0.id.uuidString == id }) {
-                reopenThread(c, recordFollowUp(a, into: c.id, main: d.reason == .main), via: via); return
-            }
-            // 字条上选的星标对话：现在没开着，照记录重新打开（在手边），接好再发这一句
-            if d.reason == .picked, let uuid = UUID(uuidString: id), let rec = History.shared.conversation(uuid) {
-                Log.info("接着问：选的是没开着的对话「\(rec.title.prefix(20))」→ 照记录在手边重新打开")
-                if continueConversation(uuid, reopen: true, bundleID: rec.originBundleID, near: a.anchor, then: { [weak self] t in
-                    guard let self else { return }
-                    t.reopened = true
-                    self.continueThread(t, self.recordFollowUp(a, into: uuid, main: false), via: via)
-                }) != nil { return }
-                Log.info("接着问：那份记录这会儿打不开 → 新开")
-            }
-            Log.info("接着问：要接的对话已经不在了 → 新开")
-        }
-        runAgent(question: a.question, context: a.context, scene: a.scene, anchor: a.anchor, agent: a.agent, origin: a.origin, carry: a.carry)
-    }
-
-    /// AI 手势接着问进了已有的对话：记一条「AI 手势」，连着那份对话、带上这次长按的场景和输入框内容
-    /// （对话记录只存首问的场景；在记录里能看出这句是在哪说的、交给了哪份对话）。记下的 id 跟着这次提问走：「改成新对话」时删掉
-    private func recordFollowUp(_ a: AgentAsk, into record: UUID?, main: Bool) -> AgentAsk {
-        guard let spoken = a.spoken, Settings.shared.keepHistory else { return a }
-        let v = VoiceRecord(kind: .ai, text: spoken, app: a.scene?.app ?? a.origin?.appName, bundleID: a.origin?.bundleID ?? a.scene?.bundleID,
-                            result: main ? "接着问主会话" : "接着问已有的对话", ok: true,
-                            conversation: record, scene: a.scene?.full, fieldText: a.context)
-        History.shared.addVoice(v)
-        var a = a
-        a.record = v.id
-        return a
-    }
-
-    /// 接着问：卡片拿到手边，这一句带上这次长按的场景（和首问一样的格式、截图）在原来的会话里发；
-    /// 记下检查点、过程块第一行写「接着问 · 带上了 …」。它还在跑就当插话（不开新一轮，也就不能「改成新对话」）
-    private func continueThread(_ t: AgentThread, _ a: AgentAsk, via: AgentRoundVia) {
-        t.card.bringToHand(near: a.anchor)
-        // 这张卡的输入胶囊里还带着没发的东西（指的地方、图、文件）：跟这一句一起带上，接在这次长按带的后面
-        var a = a
-        let own = t.card.takeCarried()
-        if !own.scenes.isEmpty || !own.files.isEmpty {
-            a = a.adding(scenes: own.scenes.compactMap { $0 as? AppContext }, files: own.files)
-        }
-        if let s = a.scene { t.scene = s }
-        // 这次是在另一个输入框上长按的：之后插入插到这里（不在输入框上就还插回原来的）
-        if let o = a.origin {
-            t.origin = o
-            t.card.insertTarget = Self.insertTarget(o)
-        }
-        let prompt = Self.agentPrompt(a.question, context: a.context, scene: a.scene, carry: a.carry)
-        guard !t.card.isRunning else {
-            Log.info("接着问「\(t.card.topic.prefix(20))」：它还在忙 → 当插话（可以「改成新对话」）")
-            // 这句其实可能是想另起一件事（只是被判成接着问、对话又正在跑）：记下这次长按，插话那行给「改成新对话」
-            t.interjectedAsk = a
-            say(a.question, thread: t, prompt: prompt, splittable: true)
-            return
-        }
-        let users = t.log.id.flatMap { History.shared.conversation($0) }?.turns.filter { $0.role == .user }.count ?? 0
-        let cp = RouteCheckpoint(ask: a, round: t.card.roundCount, historyUser: users)
-        say(a.question, thread: t, prompt: prompt, images: Self.askImages(scene: a.scene, carry: a.carry, t.session))
-        t.checkpoint = cp
-        t.card.markContinued(via)
-        Self.showCarried(on: t.card, scene: a.scene, carry: a.carry, session: t.session, suffix: "-\(cp.round)")
-        Log.info("接着问「\(t.card.topic.prefix(20))」：\(via.text)（检查点：第 \(cp.round) 轮、记录第 \(cp.historyUser) 句）")
-    }
-
-    /// 接着问一个关掉不久的对话：在手边重新打开（用记录接着聊），会话建好后再发这一句
-    private func reopenThread(_ c: ClosedThread, _ a: AgentAsk, via: AgentRoundVia) {
-        AnswerPanel.shared.shelf.dropRecent(key: c.id.uuidString)
-        Log.info("接着问：「\(c.topic.prefix(20))」关掉不久 → 在手边重新打开")
-        continueConversation(c.id, reopen: true, bundleID: c.bundleID, near: a.anchor) { [weak self] t in
-            t.scene = c.scene
-            t.reopened = true
-            self?.continueThread(t, a, via: via)
-        }
-    }
-
-    /// 「改成新对话」：这一轮从原对话里拆出来 —— 在跑就先停掉（等 cancelled）；卡片和记录都截回接进来之前；
-    /// 原对话下一条发给 Agent 的话前面带上「刚才那一轮作废」（ACP 没有回滚接口，只能这样告诉它）；
-    /// 这句用那次长按的场景在原处另开一个新对话（为这句重新打开的旧对话关回去）
-    private func splitOut(_ t: AgentThread) {
-        guard let cp = t.checkpoint else { return }
-        t.checkpoint = nil
-        let go = { [weak self] in
-            guard let self else { return }
-            t.card.dropRounds(from: cp.round)
-            History.shared.truncateConversation(t.log.id, fromUserTurn: cp.historyUser)
-            // 这句成了新对话的首问：那条「接着问」的 AI 手势记录不再对（新对话只记对话记录）
-            if let v = cp.ask.record { History.shared.deleteVoice([v]) }
-            t.discardNote = AgentRouter.discardNote(question: cp.ask.question)
-            Log.info("改成新对话：「\(cp.ask.question.prefix(30))」拆出去另开，原对话回到第 \(cp.round) 轮之前")
-            if t.reopened { t.card.close() }
-            self.runAgent(question: cp.ask.question, context: cp.ask.context, scene: cp.ask.scene, anchor: cp.ask.anchor, agent: cp.ask.agent,
-                          origin: cp.ask.origin, carry: cp.ask.carry)
-        }
-        guard t.card.isRunning else { go(); return }
-        Log.info("改成新对话：先停掉这一轮（session/cancel），停下后再拆")
-        t.afterStop = go
-        t.card.requestStop()
     }
 
     /// 统一管道：判断是普通内容、编辑指令还是改写
@@ -2713,181 +1747,4 @@ final class Coordinator: TouchLayerDelegate {
             }
         }
     }
-}
-
-// MARK: - 设置页在后台接着办（RecordDriver 要上层做的几样，见 RecordDriver.swift）
-
-extension Coordinator: RecordDriverHost {
-    struct RecordService: Equatable {
-        let revision: Int
-        let selected: RewriteAgent?
-        let effective: RewriteAgent
-    }
-
-    private var recordService: RecordService {
-        RecordService(revision: aiServiceRevision, selected: currentAIService(), effective: AIAgentSelector.effective)
-    }
-
-    func lookup(_ record: UUID) -> RecordLookup {
-        let keep = Settings.shared.keepHistory
-        guard let rec = History.shared.conversation(record) else { return RecordLookup(exists: false, keepHistory: keep, backendReady: false) }
-        // 和 continueConversation 一样：记着的那个后端还能用就接回原来的会话；接不回来 / 没记着就用现在生效的后端新开一个。两个都用不了才算不能用
-        let stored = rec.backend.flatMap(RewriteAgent.init(rawValue:))
-        let ready = stored.map { AIAgentSelector.ready($0) } == true || AIAgentSelector.ready(AIAgentSelector.effective)
-        let interjected = rec.interjectionFlags(notSaid: AICardReplay.notSaidByUser)
-        let turns = rec.turns.enumerated().map { i, t in
-            AICardReplay.Turn(user: t.role == .user, text: t.role == .user ? t.text : (t.raw ?? t.text), interject: interjected[i])
-        }
-        return RecordLookup(exists: true, keepHistory: keep, backendReady: ready, turns: turns, states: rec.cardStates ?? [:])
-    }
-
-    /// 直接收在胶囊架上、在跑（reopenOnShelf 的 .running）：接上会话后在这张卡上发
-    func reopenOnShelf(_ record: UUID, hidden: Bool, draft: RecordDraft?, then: @escaping (AgentCardShell) -> Void) -> AgentCardShell? {
-        reopenOnShelf(record, as: .running, hidden: hidden, draft: draft) { t in then(t.card.impl) }?.impl
-    }
-
-    /// 报告底部的追问、待办「接着办」都有自己的输入来源，绝不消费浮卡输入框里的待发内容。
-    func sendRecordText(_ text: String, to record: UUID, on shell: AgentCardShell) -> Bool {
-        guard Settings.shared.keepHistory, let source = History.shared.conversation(record),
-              !shell.isClosing, shell.conversationKey == record.uuidString,
-              let thread = agentCards.values.first(where: { $0.card.impl === shell && $0.log.id == record }),
-              !thread.session.needsReopen, thread.log.accepts(source, backend: thread.session.agent.rawValue,
-                                                           sessionId: thread.session.id) else { return false }
-        shell.acknowledgeOutstanding()
-        say(text, thread: thread, includeCardDraft: false)
-        return true
-    }
-
-    func recordSteers(_ record: UUID, on shell: AgentCardShell) -> Bool {
-        agentCards.values.first { $0.card.impl === shell && $0.log.id == record }?.session.supportsSteering ?? false
-    }
-
-    /// 自动任务发回这份对话的一轮（RecordDriver.event）：空着的开新的一轮——和后台的东西跑完、Agent 自己接着做的那种一样，
-    /// 问题那行写「自动任务有新情况：…」，不算你说了话；正在跑的当插话塞进这一轮（等你确认的权限不因此作废，那是你说话时才有的规矩）
-    func sendRecordEvent(_ event: RecordEvent, to record: UUID, on shell: AgentCardShell, interject: Bool) -> Bool {
-        guard Settings.shared.keepHistory, let source = History.shared.conversation(record),
-              !shell.isClosing, shell.conversationKey == record.uuidString,
-              let t = agentCards.values.first(where: { $0.card.impl === shell && $0.log.id == record }),
-              !t.session.needsReopen, t.log.accepts(source, backend: t.session.agent.rawValue, sessionId: t.session.id) else { return false }
-        let card = t.card, session = t.session, log = t.log
-        if card.isRunning {
-            guard interject, session.supportsSteering else { return false }
-            Log.info("自动任务插话：「\(event.question.prefix(40))」")
-            card.interject(event.question, steering: true)
-            t.lastActive = Date()
-            log.commit()
-            log.user(event.question, interject: true)
-            session.steer(log.outgoing(event.prompt))
-        } else {
-            guard !interject else { return false }
-            Log.info("自动任务开了一轮：\(event.question.prefix(40))")
-            card.beginAgentRound(event.question)
-            t.checkpoint = nil
-            card.setRunning(true)
-            t.lastActive = Date()
-            log.commit()
-            log.user(event.question)
-            let hidden = card.hiddenContext(includeLedger: true)
-            session.send([t.takeDiscardNote(), hidden, log.outgoing(event.prompt)].compactMap { $0 }.joined(separator: "\n\n"), images: [])
-        }
-        return true
-    }
-
-    func reveal(_ record: UUID) { openConversation(record) }
-}
-
-// MARK: - 接着问还是新开（阶段 4b）用到的
-
-/// 一次 Agent 对话：卡片、会话、记录，和「接着问还是新开」要用的（最近一次喂给它的长按、最近活动、检查点）
-private final class AgentThread {
-    let card: AgentCard
-    let session: AgentSession
-    let log: ConversationLog
-    /// 候选的 id：有对话记录时是记录的 id（关掉后在「最近」里也认得）
-    let key: String
-    /// 最近一次喂给它的长按（首问、接着问）：判断下一次长按是不是同一件事时比应用、窗口
-    var scene: AppContext?
-    /// 最近一次发问 / 收到 Agent 的东西（用户碰卡片另算：card.lastTouched）
-    var lastActive = Date()
-    /// 这一轮是从别的窗口长按接进来的：「改成新对话」截回这里（开了新的一轮、改了之前的话就作废）
-    var checkpoint: RouteCheckpoint?
-    /// 「改成新对话」之后，下一条发给 Agent 的话前面带的「刚才那一轮作废」（带过就清掉）
-    var discardNote: String?
-    /// 最近一次被接进来当插话的长按（这个对话正在跑时）：插话那行点「改成新对话」时用它另开
-    var interjectedAsk: AgentAsk?
-    /// 这一轮停下后要做的（「改成新对话」等 cancelled）；会话结束这一轮 / 出错 / 卡片关掉时调一次
-    var afterStop: (() -> Void)?
-    /// 关掉了、为接着问又在手边重新打开的：「改成新对话」后关回去
-    var reopened = false
-    /// 发起时 / 最近一次接着问时长按的输入框（草稿卡上「插入到 <App>」插回这里；不在输入框上长按的不换）
-    var origin: TextFocus?
-
-    init(card: AgentCard, session: AgentSession, log: ConversationLog, key: String) {
-        self.card = card
-        self.session = session
-        self.log = log
-        self.key = key
-    }
-
-    func takeDiscardNote() -> String? {
-        defer { discardNote = nil }
-        return discardNote
-    }
-
-    func stopped() {
-        guard let f = afterStop else { return }
-        afterStop = nil
-        f()
-    }
-}
-
-/// 一次长按交给 Agent 的：说的话（去掉了「新开一个」这类路由用语）、输入框内容、场景、长按的位置
-private struct AgentAsk {
-    let question: String
-    let context: String?
-    let scene: AppContext?
-    let anchor: CGPoint
-    let agent: RewriteAgent
-    /// 长按落在可编辑的输入框上：那个输入框（草稿插回去）
-    var origin: TextFocus? = nil
-    /// AI 手势说的原话（去掉「新开一个」之类之前）；接着问进已有对话时记进语音记录。nil = 不是 AI 手势来的
-    var spoken: String? = nil
-    /// 接着问记下的那条 AI 手势记录（「改成新对话」时删掉）
-    var record: UUID? = nil
-    /// 字条上另外带的东西
-    var carry = AskCarry()
-
-    /// 再带上几处、几个附件（接在已有的后面；没有当前场景时第一处顶上）
-    func adding(scenes: [AppContext], files: [String]) -> AgentAsk {
-        var more = scenes
-        let first = scene ?? (more.isEmpty ? nil : more.removeFirst())
-        var out = AgentAsk(question: question, context: context, scene: first, anchor: anchor, agent: agent, origin: origin,
-                           spoken: spoken, record: record, carry: carry)
-        out.carry.extras += more
-        out.carry.files += files.filter { !carry.files.contains($0) }
-        return out
-    }
-}
-
-/// 字条发出的一问除了第一处场景还带着的：另外指的几处、贴进来 / 截下来的图和文件
-private struct AskCarry {
-    var extras: [AppContext] = []
-    var files: [String] = []
-}
-
-/// 接着问之前的样子：卡片上有几轮、记录里有几句用户的话（「改成新对话」截回这里），和那次长按（在原处另开）
-private struct RouteCheckpoint {
-    let ask: AgentAsk
-    let round: Int
-    let historyUser: Int
-}
-
-/// 关掉不久的对话（还在任务面板「最近」里）：5 分钟内的长按也能接着它问，在手边重新打开
-private struct ClosedThread {
-    let id: UUID
-    let topic: String
-    let lastQuestion: String
-    let scene: AppContext?
-    let bundleID: String?
-    let closedAt: Date
 }

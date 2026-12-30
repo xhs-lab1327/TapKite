@@ -474,5 +474,40 @@ section("输入框里长按：本地先定「提问」") {
     check(ex.count < 2100 && ex.hasSuffix("尾巴") && ex.contains("中间省略"), "很长的输入框只给开头和结尾（\(ex.count) 字）")
 }
 
+section("交给 Agent 的一问怎么写（AskPrompt）") {
+    let prompt = AskPrompt(extraScenes: { $0.isEmpty ? nil : "另外 \($0.count) 处：" + $0.joined(separator: "/") },
+                           attachments: { $0.isEmpty ? nil : "附件：" + $0.joined(separator: "/") })
+    var first = AppContext(app: "Mail", bundleID: "com.apple.mail", windowTitle: "评审纪要")
+    first.pointed = "周五下午三点"
+    let second = AppContext(app: "日历")
+    let carry = AskCarry(extras: [second], files: ["/a/图.PNG", "/a/表.numbers"])
+    eq(prompt.text("帮我约", context: " \n", scene: nil), "帮我约", "什么都没带：就是那句话")
+    eq(prompt.text("帮我约", context: "草稿", scene: first, carry: carry),
+       "【当前场景】\n\(first.full)\n\n另外 1 处：\(second.full)\n\n【用户正在编辑的输入框内容】\n草稿\n\n附件：/a/图.PNG//a/表.numbers\n\n【用户说的话】\n帮我约",
+       "场景、另外指的、输入框、附件、说的话，先后固定")
+    check(prompt.sceneRecord(nil, AskCarry()) == nil, "没有场景：记录里不记")
+    eq(prompt.sceneRecord(first, carry), first.full + "\n\n另外 1 处：" + second.full, "记录里记第一处和另外指的")
+    first.image = PointedImage(path: "/s/1.jpg", frame: .zero, isImage: true, finger: .zero)
+    let gone: (String) -> Bool = { $0 != "/s/1.jpg" }
+    eq(AskPrompt.images(scene: first, carry: carry, acceptsImages: true, exists: { _ in true }), ["/s/1.jpg", "/a/图.PNG"], "截图在前、贴的图在后，表格不算图")
+    eq(AskPrompt.images(scene: first, carry: carry, acceptsImages: true, exists: gone), ["/a/图.PNG"], "文件不在了的不附")
+    eq(AskPrompt.images(scene: first, carry: carry, acceptsImages: false, exists: { _ in true }), [], "会话不收图片：一张都不附")
+    check(AskPrompt.shot(first, acceptsImages: true, exists: gone) == nil
+          && AskPrompt.shot(first, acceptsImages: true, exists: { _ in true })?.isImage == true, "手指下的截图：文件在才算")
+    let r = AskPrompt.routeScene(first)
+    eq(r?.text, "周五下午三点", "判断去向：没选中文字就用手指下的")
+    first.selection = "选中的"
+    eq(AskPrompt.routeScene(first)?.text, "选中的", "选中了文字就用选中的")
+    let f = AskPrompt.facts(first)
+    check(f.window == "评审纪要" && f.selection == 3 && f.image == true && f.imagePath == "/s/1.jpg" && !f.around, "小标签要的几样")
+    eq(AskPrompt.autonomousQuestion("Background command \"上传\" completed (exit code 0)"), "后台的「上传」跑完了", "后台跑完了")
+    eq(AskPrompt.autonomousQuestion("Background command \"上传\" completed (exit code 2)"), "后台的「上传」没跑成（退出码 2）", "退出码不是 0 算没跑成")
+    eq(AskPrompt.autonomousQuestion("Background command \"上传\" was killed"), "后台的「上传」被停掉了", "被停掉")
+    eq(AskPrompt.autonomousQuestion("别的"), "后台任务有结果了：别的", "认不出来的照原话")
+    let resume = AskPrompt.resumeMessage(question: String(repeating: "问", count: 200))
+    check(resume.contains("```tapkite") && resume.contains(String(repeating: "问", count: 160) + "…") && !resume.contains(String(repeating: "问", count: 161)),
+          "「继续」那张卡：问题太长只给开头")
+}
+
 print(failed == 0 ? "\n全部通过（\(passed) 项）" : "\n失败 \(failed) 项（通过 \(passed) 项）")
 exit(failed == 0 ? 0 : 1)

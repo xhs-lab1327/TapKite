@@ -9,26 +9,37 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 tmp="$(mktemp -d "$out/coordinator-XXXXXXXX")"
 mkdir -p "$tmp/home" "$tmp/tmp"
-{
-    sed -n '/^struct VoiceTrigger:/,/^}/p' Sources/Core.swift
-    sed '/^    \/\/ MARK: 输入源/,$d' Sources/ExternalVoice.swift
-    echo '}'
-    sed '/^    func setup(/,$d' Sources/Coordinator.swift
-    # Retain complete methods, including nested callbacks. The discarded parts
-    # implement real screen capture, card windows, global key taps and actions.
-    awk '
-        /^}/ { exit }   # Coordinator ends before unrelated helpers with names such as route().
-        /^    private var (agentCards|followUpCard|heldHint):/ { print }
+# Retain complete methods, including nested callbacks. The discarded parts
+# implement real screen capture, card windows, global key taps and actions.
+# methods <TypeName>: the type lives in Sources/<TypeName>.swift.
+methods() {
+    awk -v type="$1" '
+        $0 ~ "^final class " type "[:< ]" { inside = 1 }
+        !inside { next }
+        /^}/ { exit }   # The type ends before unrelated helpers with names such as route().
+        /^    private var (followUpCard|heldHint):/ { print }
         /^    private var aiTypingSwitch:/ { keep = 1 }
         /^    @discardableResult/ { annotation = $0 }
         /^    (private )?(static )?func / {
-            keep = /func (touchLayerAIBegan|touchLayerLongPressEnded|aiServiceChanged|cancelAIGesture|clearAIGesture|validAIGesture|checkAIMicrophone|cancelGlobalInput|beginDictation|submitComposer|startComposerVoice|stopComposerVoice|leaveSessionForComposer|showAITyping|switchAIToTyping|aiJoin|join|returnClickPoint|beginExternalDictation|clickPoint|endExternalDictation|finishDictation|handleAI|followUpListening|beginFollowUpVoice|endFollowUpVoice|cancelFollowUpVoice|detachFollowUp|deliverFollowUp|route|touchLayerLongPressCancelled|startWatchdog|finishListening|execute|handleKey|cancelByUser|invalidateSession|cancelSession|fail)\(/
+            keep = /func (touchLayerAIBegan|touchLayerLongPressEnded|aiServiceChanged|cancelAIGesture|clearAIGesture|validAIGesture|checkAIMicrophone|cancelGlobalInput|beginDictation|submitComposer|startComposerVoice|stopComposerVoice|leaveSessionForComposer|showAITyping|switchAIToTyping|aiJoin|join|returnClickPoint|beginExternalDictation|clickPoint|endExternalDictation|finishDictation|handleAI|followUpListening|beginFollowUpVoice|endFollowUpVoice|cancelFollowUpVoice|detachFollowUp|deliverFollowUp|acceptsFollowUp|route|touchLayerLongPressCancelled|startWatchdog|finishListening|execute|handleKey|cancelByUser|invalidateSession|cancelSession|fail)\(/
             if (keep && annotation) print annotation
             annotation = ""
         }
         keep { print }
         /^    }/ { keep = 0 }
-    ' Sources/Coordinator.swift
+    ' "Sources/$1.swift"
+}
+{
+    sed -n '/^struct VoiceTrigger:/,/^}/p' Sources/Core.swift
+    sed '/^    \/\/ MARK: 输入源/,$d' Sources/ExternalVoice.swift
+    echo '}'
+    sed '/^    func setup(/,$d' Sources/Coordinator.swift
+    methods Coordinator
+    echo '}'
+    echo 'final class AgentConversations {'
+    echo '    let asks = AgentAsks()'
+    grep '^    private(set) var agentCards:' Sources/AgentConversations.swift
+    methods AgentConversations
     echo '}'
     echo 'import Combine'
     echo 'final class OfflineApp {'

@@ -56,6 +56,17 @@ extension ExternalVoice {
     }
 }
 
+// The checks below read and set state by its short name; it now lives in the type that owns it.
+extension AgentConversations {
+    var openCards: [ObjectIdentifier: AgentThread] { get { agentCards } set { agentCards = newValue } }
+}
+extension Coordinator {
+    private var agentCards: [ObjectIdentifier: AgentThread] {
+        get { conversations.openCards }
+        set { conversations.openCards = newValue }
+    }
+}
+
 extension Coordinator {
     // Existing routing tests start after the focus result and also cover a nil click point.
     private func bindAI(typing: Bool) {

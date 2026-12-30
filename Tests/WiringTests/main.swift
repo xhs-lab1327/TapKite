@@ -29,5 +29,25 @@ SettingsModel.applyEnabled()
 check(applied == 1, "设置里的开关叫得到应用")
 check(FloatingTouchReporter.sink == nil, "触控层没开时浮窗手指不用报")
 
+// 对话要别处做的几样（AppWiring.conversations）
+let links = Coordinator.shared.conversations.links
+check(links.workDir() == AgentMemory.root && FileManager.default.fileExists(atPath: AgentMemory.root.path), "Agent 在记忆所在的目录启动")
+check(links.prompt.extraScenes(["甲"]) == ComposerPrompt.extraScenes(["甲"]) && links.prompt.attachments(["/a"]) == ComposerPrompt.attachments(["/a"]),
+      "另外指的几处、附件的写法和字条一样")
+let record = ConversationRecord(agent: "测试", turns: [ConversationTurn(role: .user, text: "第一问")])
+check(links.recordTitle(record) == WorkspaceRecord.conversation(record).title, "对话记录的标题和记录页一样")
+check(links.service() == Coordinator.shared.recordService, "在后台接着办时认得现在的 AI 服务")
+let revision = links.service().revision
+Coordinator.shared.aiServiceChanged(to: nil)
+check(links.service().revision == revision + 1, "AI 服务换过就认得出来")
+let card = AgentCard(AgentCardShell(appBundleID: nil))
+check(!links.isFollowingUp(card.impl) && !Coordinator.shared.conversations.acceptsFollowUp(card), "没在对着卡片说话；没接上会话的卡片接不住")
+var inserted: AgentInsertOutcome?
+links.insert("字", nil) { inserted = $0 }
+let deadline = Date().addingTimeInterval(3)
+while inserted == nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+if case .copied(nil)? = inserted { check(true, "插入接上了") } else { check(false, "插入接上了：发起时不在输入框上就复制") }
+check(RecordDriver.start(host: Coordinator.shared.conversations.records).host === Coordinator.shared.conversations.records, "在后台接着办交给对话那边")
+
 print(failed == 0 ? "全部通过：\(passed) 项" : "失败 \(failed) 项（通过 \(passed) 项）")
 exit(failed == 0 ? 0 : 1)

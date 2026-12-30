@@ -4,14 +4,19 @@
       "files": [
         "ACPClient.swift",
         "AIAgentSelector.swift",
+        "AgentAsks.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
+        "AgentConversations.swift",
         "AgentFolder.swift",
         "AgentFolderModel.swift",
+        "AgentInserter.swift",
         "AgentRail.swift",
         "AgentRouter.swift",
         "AgentShelf.swift",
+        "AgentThread.swift",
         "AnswerPanel.swift",
+        "AskPrompt.swift",
         "CarryModel.swift",
         "CarryPreview.swift",
         "ConversationAPI.swift",
@@ -21,6 +26,7 @@
         "RecordConversations.swift",
         "RecordDriveRules.swift",
         "RecordDriver.swift",
+        "RecordHost.swift",
         "TapKiteMCPServer.swift"
       ],
       "tests": [
@@ -106,6 +112,7 @@
       "files": [
         "AudioInputDevice.swift",
         "ExternalVoice.swift",
+        "FieldInsertion.swift",
         "MicLevelMonitor.swift",
         "SpeechEngine.swift",
         "VoiceRouter.swift",
@@ -120,6 +127,7 @@
     },
     "Composer": {
       "files": [
+        "CarryCapture.swift",
         "Composer.swift",
         "ComposerHotkey.swift",
         "ComposerModel.swift"
@@ -237,6 +245,7 @@
     "AIViewSpec.swift",
     "AgentFolderModel.swift",
     "AgentRouter.swift",
+    "AskPrompt.swift",
     "CarryModel.swift",
     "CommandParser.swift",
     "ComposerModel.swift",
@@ -258,7 +267,7 @@
     "AgentShelf.swift": 3021,
     "AnswerPanel.swift": 2677,
     "Composer.swift": 3211,
-    "Coordinator.swift": 3076,
+    "Coordinator.swift": 1750,
     "DailyPage.swift": 1848,
     "DreamReport.swift": 1963,
     "HUD.swift": 1631,

@@ -325,7 +325,6 @@ extension Coordinator {
     static var history: [String] = []
     static var sourceID: String?
     static var asked: [String] = []
-    var mainKey: Int { 0 }
     func setEscWatch(_ on: Bool) {}
     func hudApp(target: TextFocus?, at: CGPoint?, ai: Bool) -> (title: String, icon: NSImage?) { ("offline", nil) }
     func glowForAI(at: CGPoint?, target: TextFocus?) {}
@@ -340,14 +339,6 @@ extension Coordinator {
         Self.sourceID = bundleID
         Self.history.append(text)
     }
-    func say(_ text: String, thread: AgentThread) { thread.card.sent.append(text) }
-    func routeCandidates() -> [Int] { [] }
-    func routeDecision(_ text: String, scene: AppContext?, hint: RouteHint?) -> Decision { Decision(utterance: text, summary: "") }
-    /// 交给 Agent 的一问不再另记语音记录（对话记录里有首问和场景；接着问才由 recordFollowUp 记）：这里记下它带着的场景应用
-    func ask(_ decision: Decision, _ ask: AgentAsk) {
-        Self.asked.append(ask.question)
-        Self.sourceID = ask.scene?.bundleID
-    }
     /// 字条的面板不在这个目标里：只记开了一张、上面带着什么字
     func openComposer(target: TextFocus?, at: CGPoint, agent: Agent, text: String = "", capsule: CGRect? = nil,
                       scene: ComposerSceneSource, pressed: Bool = true, ripple: Bool = true) {
@@ -356,4 +347,24 @@ extension Coordinator {
         Composer.shared.opened.append(text)
     }
     func addComposerScene(at: CGPoint) { Composer.shared.scenes += 1 }
+}
+extension AgentConversations {
+    func say(_ text: String, thread: AgentThread) { thread.card.sent.append(text) }
+}
+/// 接着问还是新开（AgentAsks.swift）的替身：只记问了什么
+final class AgentAsks {
+    var mainKey: Int { 0 }
+    func routeCandidates() -> [Int] { [] }
+    func routeDecision(_ text: String, scene: AppContext?, hint: RouteHint?) -> Decision { Decision(utterance: text, summary: "") }
+    /// 交给 Agent 的一问不再另记语音记录（对话记录里有首问和场景；接着问才由 recordFollowUp 记）：这里记下它带着的场景应用
+    func ask(_ decision: Decision, _ ask: AgentAsk) {
+        Coordinator.asked.append(ask.question)
+        Coordinator.sourceID = ask.scene?.bundleID
+    }
+}
+final class CarryCapture {}
+struct AIServiceStamp { let revision: Int; let selected: Agent?; let effective: Agent }
+enum AppWiring {
+    static func conversations(_ c: Coordinator) -> AgentConversations { AgentConversations() }
+    static func carry(_ c: Coordinator) -> CarryCapture { CarryCapture() }
 }
