@@ -67,7 +67,7 @@ final class AgentCard {
     var carryLanding: CGPoint? { impl.carryLanding }
     var carryFull: Bool { impl.carryFull }
     /// 卡片下面写了的标注：「标注「标题」：…」几行（调用方接在这句后面一起发），取过就清掉；没有是 nil。隐藏前缀的 id 由 hiddenContext 带上
-    func takeNoteLines() -> String? { impl.takeNoteLines() }
+    func takeNoteLines() -> String? { impl.noteBook.takeNoteLines() }
     /// 运行中又说了一句：不开新一轮，过程块里记一行。steering = 会话能插话（不能插话时会先打断这一轮再带上这句重发）
     func interject(_ text: String, steering: Bool, splittable: Bool = false) { impl.interject(text, steering: steering, splittable: splittable) }
     /// 点了插话那行的「改成新对话」/ 把那一行从这个对话里拿掉

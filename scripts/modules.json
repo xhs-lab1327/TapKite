@@ -6,6 +6,7 @@
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
+        "AgentCardNotes.swift",
         "AgentLiveUpdates.swift",
         "AgentDeckController.swift",
         "AgentDeckRules.swift",

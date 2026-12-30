@@ -172,17 +172,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private var historyOpen = false
     private var historyExpanded: Int?
     private var historyKey = ""
-    /// 卡片下面的标注（还没发出去的，按写的先后；一张卡一条）
-    private(set) var notes: [(id: String, title: String, text: String)] = []
-    /// 正开着标注输入框的那张卡；开始改之前记下的字（Esc 回到它；新开的是 nil，Esc 就去掉）
-    private(set) var noteEditing: String?
-    private var noteBefore: String?
-    /// 刚发出去那句里标注了哪几张（takeNoteLines 记下，hiddenContext 写进隐藏前缀后清掉）
-    private var sentNotes: [(id: String, title: String)] = []
-    /// 写了字的标注
-    private var filledNotes: [(id: String, title: String, text: String)] {
-        notes.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    }
     /// round：确认卡现在在哪一轮（新开一轮时跟过去，carryConfirms）；origin：它是哪一轮问的（改掉 / 拆走那一轮时才作废）
     private var pending: [String: (round: AgentShellRound, origin: AgentShellRound, completion: (String?) -> Void, reject: String?, keep: Bool, trial: Bool)] = [:]
     private var permCount = 0
@@ -243,6 +232,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var noteBook = AgentCardNotes(self)
     private(set) lazy var live = AgentLiveUpdates(self)
     private(set) lazy var deck = AgentDeckController(self)
     private(set) lazy var opener = AgentCardOpener(self)
@@ -546,7 +536,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             guard let self else { return }
             self.touched()
             if key == "edit" { self.cancelEdit() }
-            else if key == "notes" { self.clearNotes() }
+            else if key == "notes" { self.noteBook.clearNotes() }
         }
         capsule.onPick = { [weak self] in self?.requestCarry(.pick) }
         capsule.onShot = { [weak self] in self?.requestCarry(.shot) }
@@ -1415,7 +1405,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             notifyStateChanged()
             flush(animated: true)
         case .noneHint(let id):
-            annotate(id)
+            noteBook.annotate(id)
         case .toggleCollapse(let id):
             guard let st = r.states[id], let c = r.cards[id] else { return }
             // 「收起」模式下的结果卡：点一行展开这一张（再点收回）；其它照常单张收起 / 展开
@@ -1430,7 +1420,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             r.states[id]?.markSeen()
             flush(animated: true)
         case .longPress(let id):
-            annotate(id)
+            noteBook.annotate(id)
         case .openUsed(let id):
             r.openUsed = r.openUsed == id ? nil : id
             flush(animated: true)
@@ -1470,9 +1460,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             live.hoverMoved[id] = CACurrentMediaTime()
         case .fix(let id), .deckFix(let id):
             // 「改一下」：在卡片下面写标注，下次发话一起带上
-            annotate(id)
+            noteBook.annotate(id)
         case .note(let id, let ev):
-            noteEvent(id, ev)
+            noteBook.noteEvent(id, ev)
         case .deckSpread(let on):
             guard r.deckOn else { return }
             r.deckSpread = on && r.deckQueue.count >= 2
@@ -1521,118 +1511,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     // MARK: 卡片标注（长按 / 「说一下」/「改一下」/「都不合适？」：在卡片下面写，下次发话一起带上）
 
-    /// 在这张卡下面开标注输入框（已经写过的接着改）；别的卡开着的输入框先记下
-    func annotate(_ id: String) {
-        guard !isClosing, let c = current.cards[id] else { return }
-        current.states[id]?.markSeen()
-        if editingIndex != nil { endEdit(restoreDraft: true) }
-        if let open = noteEditing, open != id { finishNote(open) }
-        touched()
-        if let i = notes.firstIndex(where: { $0.id == id }) {
-            noteBefore = notes[i].text
-        } else {
-            notes.append((id, c.title.isEmpty ? "这张卡" : c.title, ""))
-            noteBefore = nil
-        }
-        noteEditing = id
-        Log.info("AI 卡片：在「\(c.title)」下面写标注")
-        refreshCapsule()
-        flush(animated: true)
-        rail.focusNote(id)
-        // 刚排进来的那一块：窗口这一拍才排好位置，下一拍再拿一次键盘（第一次拿到了就什么也不变）
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.noteEditing == id, !self.rail.isEditingNote else { return }
-            self.rail.focusNote(id)
-        }
-    }
-
-    private func noteEvent(_ id: String, _ ev: AgentNoteEvent) {
-        guard let i = notes.firstIndex(where: { $0.id == id }) else { return }
-        touched()
-        switch ev {
-        case .changed(let t):
-            notes[i].text = t
-            refreshCapsule()
-        case .commit(let t):
-            notes[i].text = t
-            finishNote(id)
-            // 回车记下了：接着在输入胶囊里补一句（或者再去标注别的卡）
-            capsule.focus()
-        case .edit:
-            annotate(id)
-        case .remove:
-            notes.remove(at: i)
-            if noteEditing == id { noteEditing = nil; noteBefore = nil }
-            Log.info("AI 卡片：去掉了一条标注（还有 \(notes.count) 条）")
-            refreshCapsule()
-            flush(animated: true)
-        case .height:
-            scheduleFlush(animated: true)
-        }
-    }
-
-    /// 写完这一条（回车、去写别的卡）：没写字的拿掉
-    private func finishNote(_ id: String) {
-        if noteEditing == id { noteEditing = nil; noteBefore = nil }
-        if let i = notes.firstIndex(where: { $0.id == id }), notes[i].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            notes.remove(at: i)
-        } else if let n = notes.first(where: { $0.id == id }) {
-            Log.info("AI 卡片：「\(n.title)」的标注记下了（\(n.text.count) 字；一共 \(filledNotes.count) 条，下次发话一起带上）")
-        }
-        refreshCapsule()
-        flush(animated: true)
-    }
-
-    /// Esc：不写了 —— 改的是记下过的就回到原来的字，新开的就拿掉
-    private func cancelNote(_ id: String) {
-        guard let i = notes.firstIndex(where: { $0.id == id }) else { noteEditing = nil; return }
-        if let before = noteBefore, !before.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            notes[i].text = before
-        } else {
-            notes.remove(at: i)
-        }
-        noteEditing = nil
-        noteBefore = nil
-        refreshCapsule()
-        flush(animated: true)
-        capsule.focus()
-    }
-
-    /// 输入胶囊小标签上的 ✕ / Esc：标注全去掉
-    private func clearNotes() {
-        guard !notes.isEmpty else { return }
-        notes.removeAll()
-        noteEditing = nil
-        noteBefore = nil
-        Log.info("AI 卡片：标注全去掉了")
-        refreshCapsule()
-        flush(animated: true)
-    }
-
-    /// 发话之前（打字、语音、长按接进来的都走这里，见 Coordinator.say）：写了的标注变成「标注「标题」：…」几行（接在那句后面一起发），
-    /// 然后清掉；没有标注是 nil。隐藏前缀里的 id 由 hiddenContext 写
-    func takeNoteLines() -> String? {
-        let list = filledNotes
-        guard !list.isEmpty else { return nil }
-        notes.removeAll()
-        noteEditing = nil
-        noteBefore = nil
-        sentNotes = list.map { ($0.id, $0.title) }
-        Log.info("AI 卡片：\(list.count) 条标注跟这句一起发（\(list.map(\.title).joined(separator: "、"))）")
-        refreshCapsule()
-        flush(animated: true)
-        return list.map { "标注「\($0.title)」：" + $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n")
-    }
-
-
-    /// 卡片栏里的标注（正在写的那条没写字也排出来：输入框要露着）
-    private var railNotes: [AgentRailNote] {
-        notes.compactMap { n in
-            let editing = noteEditing == n.id
-            guard editing || !n.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return AgentRailNote(id: n.id, title: n.title, text: n.text, editing: editing)
-        }
-    }
 
     /// deck = false：不进一摞的 5 秒撤销期，和单张卡上点的一样马上交出去（设置页在后台点的：页面上没有一摞，撤销看不见；
     /// 只有一件时一摞交出去的也是同一句 actionMessage）
@@ -1724,7 +1602,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             st.done.insert(key)
             if picks, let p = Self.optionPair(key) { st.picked = p }
         case .edit:
-            annotate(id)
+            noteBook.annotate(id)
             return
         case .allow, .deny:
             st.done.insert(key)
@@ -2013,7 +1891,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         endEdit(restoreDraft: true)
     }
 
-    private func endEdit(restoreDraft: Bool) {
+    func endEdit(restoreDraft: Bool) {
         let wasText = editingIndex != nil && !revoicing
         editingIndex = nil
         revoicing = false
@@ -2343,14 +2221,14 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func recoverInput(from previous: AgentCardShell) {
         guard previous !== self, previous.isClosing, !isClosing,
               let conversationKey, conversationKey == previous.conversationKey,
-              capsule.draft.length == 0, carried.isEmpty, notes.isEmpty else { return }
+              capsule.draft.length == 0, carried.isEmpty, noteBook.notes.isEmpty else { return }
         let draft = previous.editingIndex == nil ? previous.capsule.draft : previous.draftBeforeEdit
         carried = previous.carried.filter { !$0.pending }
         capsule.setDraft(draft)
         nextCarryID = max(nextCarryID, (carried.map(\.id).max() ?? 0) + 1)
-        notes = previous.filledNotes
+        noteBook.notes = previous.noteBook.filledNotes
         refreshCapsule()
-        if !notes.isEmpty { scheduleFlush() }
+        if !noteBook.notes.isEmpty { scheduleFlush() }
     }
 
     /// 调用方发这句话之前取走（取过就清掉）：指的几处取到的东西（按带上的先后）和图片 / 文件的路径。
@@ -2407,10 +2285,10 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if text.isEmpty {
             // 只写了标注：照样发（标注那几行由调用方用 takeNoteLines 接在后面）；只带了东西：替你说一句
             let ready = carried.filter { !$0.pending }
-            if !ready.isEmpty && filledNotes.isEmpty {
+            if !ready.isEmpty && noteBook.filledNotes.isEmpty {
                 let files = ready.allSatisfy { $0.path != nil }
                 text = ready.count > 1 ? (files ? "看一下这几个附件" : "看一下这几样") : (files ? "看一下这个" : "看一下这里")
-            } else if filledNotes.isEmpty { return }
+            } else if noteBook.filledNotes.isEmpty { return }
         }
         capsule.setText("")
         if editingIndex != nil { if !text.isEmpty { submitEdit(text) }; return }     // 改的是之前那句：空的不发（标注留着，随下一句）
@@ -2421,9 +2299,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     func hiddenContext(includeLedger: Bool) -> String? {
         var parts: [String] = []
-        if !sentNotes.isEmpty {
-            parts.append("【卡片标注】下面这句里「标注「…」」那几行是用户写在卡片上的：" + sentNotes.map { "「\($0.title)」（id: \($0.id)）" }.joined(separator: "、") + "。")
-            sentNotes = []
+        if !noteBook.sentNotes.isEmpty {
+            parts.append("【卡片标注】下面这句里「标注「…」」那几行是用户写在卡片上的：" + noteBook.sentNotes.map { "「\($0.title)」（id: \($0.id)）" }.joined(separator: "、") + "。")
+            noteBook.sentNotes = []
         }
         if includeLedger {
             // 账本：这一轮的卡片（含带过来的；这一轮自己还没卡片时连上一轮的一起看），只报变了的
@@ -2448,9 +2326,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         onStop?()
     }
 
-    private func refreshCapsule() {
+    func refreshCapsule() {
         syncTokens()
-        let noted = filledNotes
+        let noted = noteBook.filledNotes
         let mode: AgentInputCapsule.Mode = listening ? .rec : capsule.hasText || !carried.isEmpty || !noted.isEmpty ? .send : running ? .stop : .mic
         capsule.allowsEmptySubmit = !carried.isEmpty || !noted.isEmpty
         capsule.setMode(mode, running: running, stopping: stopping, canSubmit: canSubmit)
@@ -2549,12 +2427,12 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if cancelTrialCards() { return }
         if enlarge?.isOpen == true { enlarge?.close(); return }
         if previewID != nil { closePreview(); return }      // 开着小标签的预览：先收它
-        if let id = noteEditing { cancelNote(id); return }
+        if let id = noteBook.noteEditing { noteBook.cancelNote(id); return }
         if editingIndex != nil { cancelEdit(); return }
         if listening { onFollowUpVoiceCancel?(); return }
         if picking { onCarryTool?(.pick); return }      // 正在指一处：不指了
         if capsule.hasText { capsule.setText(""); refreshCapsule(); return }
-        if !filledNotes.isEmpty { clearNotes(); return }
+        if !noteBook.filledNotes.isEmpty { noteBook.clearNotes(); return }
         if detailOpen { toggleDetail(); return }
         userShelve()
     }
@@ -2932,7 +2810,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     }
 
     /// 有没发出去的：打了一半的字、带上的东西、卡片上的标注
-    var hasUnsent: Bool { capsule.draft.length > 0 || !carried.isEmpty || !notes.isEmpty || editingIndex != nil }
+    var hasUnsent: Bool { capsule.draft.length > 0 || !carried.isEmpty || !noteBook.notes.isEmpty || editingIndex != nil }
 
     /// Agent 停下来了，但它放到后台的东西（命令、监视…）还在跑：跑完它会自己接着做
     private(set) var backgroundTasks: [String] = []
@@ -3771,7 +3649,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func folderRailModel(floor: CGFloat) -> AgentRailModel {
         var m = AgentRailModel()
         m.folder = folderModel(floor: floor)
-        m.notes = railNotes
+        m.notes = noteBook.railNotes
         return m
     }
 
@@ -3845,7 +3723,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             m.top.append(ignorable(e))       // 只剩一张：照常展开（点了照样先待发、和同一批一起交出去）；小「忽略」照样有
         }
         if !r.deckRows.isEmpty { m.processed = processedModel(r, remaining: deckIDs.count) }
-        m.notes = railNotes
+        m.notes = noteBook.railNotes
         if let o = r.openRow, r.deckRows.contains(where: { $0.id == o && $0.phase != .pending }) { m.openRow = entry(o, mode: .readOnly) }
         let resultIDs = live.filter { r.cards[$0]?.isDecision == false }
         let mode = railMode(r, results: resultIDs.count)
@@ -4325,4 +4203,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func isOnScreen(_ id: String) -> Bool { live.isOnScreen(id) }
     func isOperated(_ id: String, _ st: AICardState) -> Bool { live.isOperated(id, st) }
     func hoverHolds(_ id: String) -> Bool { live.hoverHolds(id) }
+    var notes: [(id: String, title: String, text: String)] { noteBook.notes }
+    var noteEditing: String? { noteBook.noteEditing }
+    func annotate(_ id: String) { noteBook.annotate(id) }
+    func takeNoteLines() -> String? { noteBook.takeNoteLines() }
 }

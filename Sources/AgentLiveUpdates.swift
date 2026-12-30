@@ -46,7 +46,7 @@ final class AgentLiveUpdates {
         // 在画布里拖、点（随航触摸时指针是藏着的，也算）：最近 timing.hoverHold 秒内动过
         if let t = shell.canvas.canvasInteracted[id], CACurrentMediaTime() - t < shell.timing.hoverHold { return true }
         if st.userSelected && !st.isActed { return true }
-        return shell.noteEditing == id || shell.notes.contains { $0.id == id }
+        return shell.noteBook.noteEditing == id || shell.noteBook.notes.contains { $0.id == id }
     }
 
     /// 指针停在卡上算不算在操作：随航点完指针就停在那儿（触摸时指针是藏着的）、指针放着不动超过 2 秒，都不挡更新
