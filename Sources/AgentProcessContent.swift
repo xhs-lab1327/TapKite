@@ -64,7 +64,7 @@ final class AgentProcessContent {
     private func toolSummary(_ r: AgentShellRound) -> String {
         var seen: [String] = []
         for id in r.toolOrder { if let k = r.toolInfo[id]?.kind { let n = Self.kindName(k); if !seen.contains(n) { seen.append(n) } } }
-        return seen.isEmpty ? "直接回答" : seen.joined(separator: " · ")
+        return seen.isEmpty ? AgentBlockText.direct : seen.joined(separator: " · ")
     }
 
     /// 计划里：一共几件、来了卡片的几件、来了但等你拍板的几件、没办成的几件（没办成的不算等你拍板）
@@ -175,6 +175,9 @@ final class AgentProcessContent {
         } else if let d = doneTitle(r) {
             m.title = d.title
             m.sub = d.sub
+        } else if !processQuiet(r) {
+            // 没用工具，但插过话、想过一阵：过程块还在，标题不能空着
+            m.title = AgentBlockText.direct
         }
         // 直接回答的一轮：接进来的只留「接着问 · 带上了 …」那一行（不写标题，薄薄一条）；没接进来的整块不要（showsProcess）
         m.headless = processQuiet(r)

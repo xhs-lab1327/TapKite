@@ -461,6 +461,27 @@ do {
     check(at(f) == "发送中…|…|plain", "卡上点的交回 Agent 在办")
 }
 
+section("没用工具的一轮做完：过程块还在就写着标题")
+do {
+    let d = Desk()
+    d.say("叫「周三见」。")
+    d.shell.interject("短一点", steering: true)
+    check(d.shell.processLook.title == "正在思考…", "在跑：照旧（\(d.shell.processLook.title)）")
+    d.shell.setMessage("好，那就叫「三见」。")
+    d.end()
+    check(d.shell.processContent.showsProcess && !d.shell.processLook.headless && d.shell.processLook.title == "直接回答" && !d.shell.processLook.spinning,
+          "插过话：过程块还在，标题写着字（「\(d.shell.processLook.title)」）")
+    let plain = Desk()
+    plain.round("叫「周三见」。")
+    check(!plain.shell.processContent.showsProcess && plain.shell.processLook.title.isEmpty, "没插话：照旧不要过程块")
+    let tool = Desk()
+    tool.say("我查一下。")
+    tool.shell.interject("短一点", steering: true)
+    _ = tool.shell.upsertTool(id: "t", title: "查天气", kind: .search, status: "completed", detail: nil, images: [])
+    tool.end()
+    check(tool.shell.processLook.title == "用了 1 个工具", "用过工具又插过话：照旧写用了几个（\(tool.shell.processLook.title)）")
+}
+
 section("AgentColumnRules：多宽、多高、点在哪条边上")
 do {
     typealias C = AgentColumnRules

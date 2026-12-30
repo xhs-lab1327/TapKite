@@ -214,6 +214,9 @@ struct AgentRunPaging: Equatable {
 
 /// 中间一列的块里各处写的字
 enum AgentBlockText {
+    /// 没用工具、直接答的一轮
+    static let direct = "直接回答"
+
     /// 换行、连着的空白压成一个空格（单行显示用）
     static func oneLine(_ s: String) -> String {
         guard s.contains(where: { $0.isNewline || $0 == "\t" }) else { return s }
