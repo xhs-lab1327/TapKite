@@ -98,7 +98,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     var onClosed: ((AnswerPanelCard) -> Void)?
     var onStateChanged: ((AnswerPanelCard) -> Void)?
     private(set) var isClosing = false
-    private(set) var shownAt: CFTimeInterval = 0
+    var shownAt: CFTimeInterval = 0
     private(set) var isPinned = false
     var isDismissable: Bool { !isPinned && !isActive && !isClosing }
     /// 运行中、等你确认、卡片上点的还在办、一摞里还有待发的 / 交回 Agent 的还没结果：点别处不收起
@@ -132,10 +132,10 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     // 窗口和块
     let window = AnswerWindow(clear: true)
     let rail = AgentRail()
-    private let root = AgentShellFlipped()
+    let root = AgentShellFlipped()
     /// 中间几块的滚动区（测试里也滚它）
     let midScroll = NSScrollView()
-    private let midDoc = AgentShellFlipped()
+    let midDoc = AgentShellFlipped()
     let pill: AgentQuestionPill
     /// 锚 / 钉 / 收 / 关：问题胶囊右边四个独立圆钮（锚 = 主会话；收 = 收到右上角，没有胶囊架时不出现）
     let mainBlock = AgentCircleButton(symbol: "circle", label: "设为主会话")
@@ -147,9 +147,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     let process = AgentProcessBlock()
     /// 展开着的过程 / 往前 N 轮滚过了标题那行：中间那段顶上钉的「收起」
     let stickyBar = AgentStickyCollapseBar()
-    enum StickyKind { case process, history }
-    /// 那条「收起」现在管的是哪一块（nil = 没露出来）
-    private(set) var stickyKind: StickyKind?
     let conclusion = AgentConclusionBlock()
     let capsule = AgentInputCapsule()
 
@@ -162,8 +159,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     var stopping = false
     var listening = false
     private var detailOpen = false
-    private var historyOpen = false
-    private var historyExpanded: Int?
+    var historyOpen = false
+    var historyExpanded: Int?
     private var historyKey = ""
     private var modelInfo = ""
     private var placement: Placement = .below(.zero)
@@ -174,7 +171,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 两列之前中间一列在哪（收回一列时回去，除非这期间拖过）
     private var spreadL0: CGFloat?
     private var spreadDragged = false
-    private var drag: (start: NSPoint, origin: NSPoint)?
+    var drag: (start: NSPoint, origin: NSPoint)?
     /// 中间一列多宽（拖左右边框改；新开的卡用上次拖到的宽度）
     private(set) var columnWidth = AgentCardShell.preferredColumnWidth
     /// 中间一列最高多高（拖底边改；nil = 默认，屏幕可见高度的 76%；新开的卡用上次拖到的）
@@ -189,13 +186,13 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private var closeNotified = false
     private var finalized = false
     private var swapQuestion = false
-    private var midBlocks: [AIGlassBlock] = []
-    private var lastRail: (x: CGFloat, top: CGFloat, height: CGFloat)?
+    var midBlocks: [AIGlassBlock] = []
+    var lastRail: (x: CGFloat, top: CGFloat, height: CGFloat)?
     private var heldButton: AnswerIconButton?
     var colFrame: CGRect = .zero
-    private var conclusionKey = ""
+    var conclusionKey = ""
     private var animUntil: CFTimeInterval = 0
-    private var nextRowShown = false
+    var nextRowShown = false
     private var scrollObserver: NSObjectProtocol?
     // 一摞 / 交回 Agent
     /// 一摞和交回 Agent 的几个时间（测试里调短）
@@ -213,6 +210,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var sticky = AgentStickyCollapse(self)
+    private(set) lazy var stage = AgentBlockStage(self)
     private(set) lazy var attention = AgentAttention(self)
     private(set) lazy var roundText = AgentRoundText(self)
     private(set) lazy var processContent = AgentProcessContent(self)
@@ -337,13 +336,13 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: midScroll.contentView, queue: .main) { [weak self] _ in
             guard let self else { return }
             AgentRail.applyFades(self.midBlocks, in: self.midScroll, padTop: M.gap, padBottom: M.gap)
-            self.updateStickyBar()
+            self.sticky.updateStickyBar()
             self.window.refreshShadow()
         }
         root.addSubview(midScroll)
         // 盖在滚动区上面（顶上那条「收起」）
         stickyBar.isHidden = true
-        stickyBar.onTap = { [weak self] in self?.collapseSticky() }
+        stickyBar.onTap = { [weak self] in self?.sticky.collapseSticky() }
         root.addSubview(stickyBar)
         root.addSubview(nextRow)
         nextRow.isHidden = true
@@ -546,7 +545,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         current.question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         placeNear(p)
         flush(animated: false)
-        animateIn()
+        stage.animateIn()
     }
 
     /// 放到触点附近：中间一列顶边在触点下方 24pt，下面放不下放上方；之前拖到、放过的位置都不要了
@@ -567,32 +566,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// hideBlocks：各块先藏着，等飞过来的胶囊落地再出来（AgentShelf.bringToHand）
     func showNear(_ p: CGPoint, hideBlocks: Bool) {
         placeNear(p)
-        showWindows(hideBlocks: hideBlocks)
-    }
-
-    private func animateIn() {
-        window.alphaValue = 0
-        window.orderFrontRegardless()
-        SpaceGuard.ensureVisible(window, "对话卡片")
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = AgentShellStyle.reduceMotion ? AIMotion.reducedFade : AIMotion.switchFast
-            ctx.timingFunction = AIMotion.easeOut
-            window.animator().alphaValue = 1
-        }
-        // 兜底：动画若没推进（显示器休眠 / 锁屏），到时间直接显示
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self, !self.isClosing, self.window.alphaValue < 1 else { return }
-            self.window.alphaValue = 1
-        }
-        shownAt = CACurrentMediaTime()
-        guard !AgentShellStyle.reduceMotion, let layer = root.layer else { return }
-        let spring = CASpringAnimation(keyPath: "transform")
-        spring.fromValue = NSValue(caTransform3D: Self.centeredScale(0.94, in: layer))
-        spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        spring.stiffness = 340
-        spring.damping = 26
-        spring.duration = spring.settlingDuration
-        layer.add(spring, forKey: "pop")
+        stage.showWindows(hideBlocks: hideBlocks)
     }
 
     // 规则在 AgentReplyText / AgentRoundCarry / AgentInsertPhrases；这几个名字留着给测试和别处用
@@ -1034,7 +1008,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if !on { promoteActionSegment(r); repair.flushRepairs() }
         if changed { notifyStateChanged() }
         flush(animated: true)
-        if !on { scheduleBlockAudit("一轮结束") }
+        if !on { stage.scheduleBlockAudit("一轮结束") }
     }
 
     /// 刚因为点卡片按钮开了新的一轮（问题那句）：调用方取走、在对话记录里记成用户的一句（这一轮的回答照常 commit）
@@ -2085,7 +2059,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 点（CG）在哪条边框上：问题那一行下面，中间一列左右边各 edgeTouch 以内；输入胶囊下沿上下 edgeTouch 以内（两头让开圆角）。
     /// 右上角展开着的只有左边能拖（右边贴着屏幕）
     func resizeEdge(at p: CGPoint) -> ResizeEdge? {
-        guard window.isVisible, !isClosing, !blocksHidden, colFrame.width > 0, drag == nil else { return nil }
+        guard window.isVisible, !isClosing, !stage.blocksHidden, colFrame.width > 0, drag == nil else { return nil }
         let col = colFrame, slop = Self.edgeTouch
         if abs(p.y - col.maxY) <= slop, p.x >= col.minX + Self.bottomEdgeInset, p.x <= col.maxX - Self.bottomEdgeInset { return .bottom }
         guard p.y >= col.minY + M.row + M.gap, p.y <= col.maxY else { return nil }
@@ -2275,7 +2249,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func showDocked(on screen: NSScreen, hideBlocks: Bool) {
         placement = .docked(ScreenGeometry.visibleFrameCG(screen))
         railSide = .left
-        showWindows(hideBlocks: hideBlocks)
+        stage.showWindows(hideBlocks: hideBlocks)
     }
 
     /// 拖出来：块区左上角放在 tl（CG）
@@ -2283,234 +2257,11 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         placement = .free(tl)
         columnLeft = tl.x
         userMoved = true
-        showWindows(hideBlocks: hideBlocks)
-    }
-
-    private func showWindows(hideBlocks: Bool) {
-        guard !isClosing else { return }
-        resetDockAnimations()
-        window.alphaValue = 0
-        window.orderFrontRegardless()       // 不抢焦点（不成为 key）
-        SpaceGuard.ensureVisible(window, "对话卡片")
-        flush(animated: false)
-        // 中间四块不管现在在不在列里都一起藏 / 露（见 blocksHidden）
-        for b in allBlocks { b.alphaValue = hideBlocks ? 0 : 1 }
-        blocksHidden = hideBlocks
-        rail.window.alphaValue = hideBlocks ? 0 : 1
-        window.alphaValue = 1
-        shownAt = CACurrentMediaTime()
-        // 藏着等落地：落地的回调没来（飞行被打断之类）也不能一直藏着
-        if hideBlocks {
-            let at = shownAt
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                guard let self, !self.isClosing, self.blocksHidden, self.shownAt == at, self.window.isVisible else { return }
-                Log.info("AI 卡片：各块藏着等胶囊落地，2 秒了还没露出来 → 直接露出来")
-                self.revealBlocks(fast: true)
-            }
-        }
-        window.refreshShadow(settle: 0.3)
-    }
-
-    /// 减弱动态效果：不飞，150ms 淡入
-    func fadeIn() {
-        guard !isClosing else { return }
-        window.alphaValue = 0
-        rail.window.alphaValue = 0
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = AIMotion.reducedFade
-            window.animator().alphaValue = 1
-            rail.window.animator().alphaValue = 1
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self, !self.isClosing else { return }
-            self.window.alphaValue = 1
-            self.rail.window.alphaValue = 1
-        }
-    }
-
-    /// 飞过来的胶囊落地了：问题胶囊露出来，其余各块依次出现（错开 45ms；换「下一个」时 28ms）
-    func revealBlocks(fast: Bool) {
-        guard !isClosing, window.isVisible else { return }
-        blocksHidden = false
-        pill.alphaValue = 1
-        // 藏着的这一会儿被拿出列的块（刚开了新一轮、回答块暂时不在）也要露出来：不然它重新排进来时还是透明的
-        for b in [detail, history, process, conclusion] as [NSView] where !midBlocks.contains(where: { $0 === b }) { b.alphaValue = 1 }
-        let parts = ([mainBlock, pinBlock, minBlock, closeBlock] as [NSView]) + midBlocks + ([nextRow, capsule] as [NSView])
-        var i = 0
-        for b in parts where !b.isHidden {
-            b.alphaValue = 1
-            AgentShellStyle.appear(b, delay: Double(i) * (fast ? 0.028 : AIMotion.stagger))
-            i += 1
-        }
-        for b in parts where b.isHidden { b.alphaValue = 1 }
-        if rail.window.parent != nil {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = AIMotion.switchFast
-                rail.window.animator().alphaValue = 1
-            }
-        } else {
-            rail.window.alphaValue = 1
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self, !self.isClosing, self.rail.window.alphaValue < 1 else { return }
-            self.rail.window.alphaValue = 1
-        }
-        window.refreshShadow(settle: 0.5)
-        scheduleBlockAudit("展开后")
-    }
-
-    /// 收拢：各块往问题胶囊收（从下往上错开 26ms，200ms ease-in），卡片栏淡出；收完回调（窗口还在，调用方拿下来）
-    func converge(_ done: @escaping () -> Void) {
-        guard window.isVisible, !isClosing else { done(); return }
-        var called = false
-        let finish = { if !called { called = true; done() } }
-        if AgentShellStyle.reduceMotion {
-            NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = AIMotion.reducedFade
-                window.animator().alphaValue = 0
-                rail.window.animator().alphaValue = 0
-            }, completionHandler: finish)
-            // 兜底：显示器休眠时动画不推进、完成回调不来
-            DispatchQueue.main.asyncAfter(deadline: .now() + AIMotion.reducedFade + 0.1, execute: finish)
-            return
-        }
-        convergedAt = CACurrentMediaTime()
-        let pc = window.convertToScreen(pill.convert(pill.bounds, to: nil))
-        let order = ([capsule, nextRow] as [NSView]) + midBlocks.reversed().map { $0 as NSView } + ([closeBlock, minBlock, pinBlock, mainBlock] as [NSView])
-        var i = 0
-        for b in order where !b.isHidden && b.window != nil {
-            guard let l = AIMotion.layer(b) else { continue }
-            let r = window.convertToScreen(b.convert(b.bounds, to: nil))
-            let dy = pc.midY - r.midY        // 屏幕坐标朝上；翻转的图层负数 = 往上
-            let t = CABasicAnimation(keyPath: "transform.translation.y")
-            t.toValue = -dy
-            let o = CABasicAnimation(keyPath: "opacity")
-            o.toValue = 0
-            let sc = CABasicAnimation(keyPath: "transform.scale")
-            sc.toValue = 0.92
-            let g = CAAnimationGroup()
-            g.animations = [t, o, sc]
-            g.beginTime = CACurrentMediaTime() + Double(i) * AIMotion.collapseStagger
-            g.duration = AIMotion.collapse
-            g.timingFunction = AIMotion.easeIn
-            g.fillMode = .both
-            g.isRemovedOnCompletion = false
-            l.add(g, forKey: "converge")
-            i += 1
-        }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = AIMotion.collapse
-            rail.window.animator().alphaValue = 0
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + AIMotion.collapse + Double(i) * AIMotion.collapseStagger + 0.02, execute: finish)
-    }
-
-    /// 收起来（收到右上角 / 归档 / 换「下一个」）：两个窗口都拿下来，各块的收拢动画清掉
-    func hideWindows() {
-        window.removeChildWindow(rail.window)
-        rail.window.orderOut(nil)
-        window.orderOut(nil)
-        lastRail = nil
-        resetDockAnimations()
-        window.alphaValue = 1
-        rail.window.alphaValue = 1
-    }
-
-    private func resetDockAnimations() {
-        // 中间那几块都清（不只是现在排着的 midBlocks）：收拢动画停在「透明」上不会自己拿掉，收起来以后换了一轮、
-        // 结论块暂时不在列里的话就清不到它 —— 新回答到了它重新排进来，位置留着、人却是透明的（回答不见了）
-        for b in allBlocks {
-            b.layer?.removeAnimation(forKey: "converge")
-            b.alphaValue = 1
-        }
-        blocksHidden = false
-    }
-
-    /// 各块先藏着、等飞过来的胶囊落地（showWindows(hideBlocks:) → revealBlocks）。这期间排进来的块跟着藏，落地时一起露
-    private var blocksHidden = false
-    private var convergedAt: CFTimeInterval = 0
-    private var auditQueued = false
-
-    /// 中间一列所有的块（问题全文 / 往前几轮 / 过程 / 结论不管现在在不在列里都算）
-    private var allBlocks: [NSView] {
-        var seen = Set<ObjectIdentifier>()
-        let all = ([pill, mainBlock, pinBlock, minBlock, closeBlock, nextRow, capsule, detail, history, process, conclusion] as [NSView]) + midBlocks
-        return all.filter { seen.insert(ObjectIdentifier($0)).inserted }
-    }
-
-    private static func blockName(_ b: NSView, in s: AgentCardShell) -> String {
-        if b === s.pill { return "问题胶囊" }
-        if b === s.detail { return "问题全文" }
-        if b === s.history { return "往前几轮" }
-        if b === s.process { return "过程" }
-        if b === s.conclusion { return "回答" }
-        if b === s.capsule { return "输入胶囊" }
-        if b === s.nextRow { return "下一个等你的" }
-        return "圆钮"
-    }
-
-    /// 查一遍：排着的块有没有哪块是看不见的（透明、收拢动画停在透明上、没大小）。有就记一行日志并修好。
-    /// 「回答不见了、位置还留着」这类问题出过两回，都是某条路把块留在了透明上；下次再有别的路，日志里能看到是哪块、什么状态
-    private func scheduleBlockAudit(_ why: String) {
-        guard !auditQueued else { return }
-        auditQueued = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
-            guard let self else { return }
-            self.auditQueued = false
-            self.auditBlocks(why)
-        }
-    }
-
-    private func auditBlocks(_ why: String) {
-        // 藏着等落地、正在收拢、收着、在拖：这些时候透明是对的
-        guard !isClosing, window.isVisible, !hiddenOnShelf, !blocksHidden, drag == nil,
-              CACurrentMediaTime() - convergedAt > 1.2 else { return }
-        var bad: [String] = []
-        let shown = ([pill, capsule] as [NSView]) + midBlocks.map { $0 as NSView } + (nextRowShown ? [nextRow as NSView] : [])
-        for b in shown where !b.isHidden {
-            var why: [String] = []
-            let stuck = b.layer?.animation(forKey: "converge") != nil
-            if b.alphaValue < 0.99 { why.append("透明度 \(String(format: "%.2f", b.alphaValue))") }
-            if stuck { why.append("收拢动画没清") }
-            if let o = b.layer?.presentation()?.opacity, o < 0.5, b.alphaValue >= 0.99, !stuck, b.layer?.animation(forKey: "appear") == nil { why.append("图层透明度 \(String(format: "%.2f", o))") }
-            if b.superview == nil { why.append("没在窗口里") }
-            if b.frame.width < 4 || b.frame.height < 4 { why.append("大小 \(Int(b.frame.width))×\(Int(b.frame.height))") }
-            guard !why.isEmpty else { continue }
-            bad.append(Self.blockName(b, in: self) + "（" + why.joined(separator: "、") + "）")
-            b.layer?.removeAnimation(forKey: "converge")
-            b.layer?.removeAnimation(forKey: "appear")
-            b.alphaValue = 1
-            b.layer?.opacity = 1
-        }
-        let r = current
-        // 有回答、回答块却没排进来
-        if !r.conclusion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, conclusion.isHidden {
-            bad.append("回答（有 \(r.conclusion.count) 字，块是隐藏的）")
-            conclusionKey = ""
-        }
-        guard !bad.isEmpty else { return }
-        Log.info("AI 卡片：块看不见（\(why)；第 \(rounds.count) 轮，\(running ? "在跑" : "停着")，\(compact ? "精简卡" : "完整卡")，\(isDocked ? "右上角" : "手边")）→ \(bad.joined(separator: "；")) → 已露出来")
-        flush(animated: false)
-    }
-
-    /// 中间一列现在的样子（换「下一个」时这张缩回圆点用；毛玻璃离屏画不出来，换成深色底）
-    func columnSnapshot() -> NSImage? {
-        guard window.isVisible else { return nil }
-        let parts = ([pill, mainBlock, pinBlock, minBlock, closeBlock] as [AIGlassBlock]) + midBlocks + ([nextRow, capsule] as [AIGlassBlock])
-        let shots: [(NSImage, NSRect)] = parts.compactMap { b in
-            guard !b.isHidden, let img = b.snapshotImage() else { return nil }
-            return (img, window.convertToScreen(b.convert(b.bounds, to: nil)))
-        }
-        let col = ScreenGeometry.toNS(colFrame)
-        guard col.width > 0, col.height > 0 else { return nil }
-        return NSImage(size: col.size, flipped: false) { _ in
-            for (img, r) in shots { img.draw(in: r.offsetBy(dx: -col.minX, dy: -col.minY)) }
-            return true
-        }
+        stage.showWindows(hideBlocks: hideBlocks)
     }
 
     /// 收着 / 归档：两个窗口不在屏幕上，不排位置（回来时 flush 重排）
-    private var hiddenOnShelf: Bool { dock == .shelf || dock == .archived }
+    var hiddenOnShelf: Bool { dock == .shelf || dock == .archived }
 
     // MARK: 刷新与布局
 
@@ -2763,7 +2514,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                 // 重新排进来的块：上次收拢留下的动画（停在透明）一并拿掉；透明度照现在的规矩来 —— 各块藏着等胶囊落地时跟着藏，
                 // 平时一定是看得见的（藏着的那一会儿被拿出列、落地后才回来的块，以前就一直透明着：回答不见了、位置还留着）
                 b.layer?.removeAnimation(forKey: "converge")
-                b.alphaValue = blocksHidden ? 0 : 1
+                b.alphaValue = stage.blocksHidden ? 0 : 1
             }
             place(b, NSRect(x: left, y: my, width: W, height: heights[i]), fresh: fresh && !midBlocks.isEmpty)
             my += heights[i] + M.gap
@@ -2787,7 +2538,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         place(capsule, NSRect(x: left, y: by, width: W, height: capH), fresh: false)
         placeResizeEdges()
         AgentRail.applyFades(midBlocks, in: midScroll, padTop: M.gap, padBottom: M.gap)
-        updateStickyBar()
+        sticky.updateStickyBar()
         swapQuestion = false
 
         // 5. 卡片栏的窗口
@@ -2850,71 +2601,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     // MARK: 顶上那条「收起」
 
-    /// 过程 / 往前 N 轮的标题那行多高（滚过了这么多就算看不见标题了）
-    static let stickyHeaderHeight: CGFloat = 40
-
-    /// 按现在滚到哪决定露不露、管哪一块：展开着的过程 / 往前 N 轮，标题那行已经滚出了顶边、下面还有一大截在眼前
-    private func updateStickyBar() {
-        var pick: (StickyKind, NSView, String)?
-        if !isClosing, !blocksHidden, drag == nil, window.isVisible {
-            let top = midScroll.contentView.bounds.minY + M.gap
-            func scrolledPast(_ b: NSView) -> Bool {
-                b.frame.minY + Self.stickyHeaderHeight < top && b.frame.maxY > top + AgentStickyCollapseBar.height + 12
-            }
-            if processContent.processShown(current), midBlocks.contains(where: { $0 === process }), scrolledPast(process) {
-                pick = (.process, process, process.currentTitle.isEmpty ? "过程" : process.currentTitle)
-            } else if historyOpen, midBlocks.contains(where: { $0 === history }), scrolledPast(history) {
-                pick = (.history, history, "往前 \(rounds.count - 1) 轮")
-            }
-        }
-        guard let (kind, b, text) = pick else {
-            if stickyKind != nil { stickyKind = nil; fadeSticky(in: false) }
-            return
-        }
-        stickyBar.setText(text)
-        stickyBar.frame = NSRect(x: midScroll.frame.minX + b.frame.minX, y: midScroll.frame.minY + M.gap,
-                                 width: b.frame.width, height: AgentStickyCollapseBar.height)
-        if stickyKind == nil { fadeSticky(in: true) }
-        stickyKind = kind
-    }
-
-    private var stickyFade = 0
-    private func fadeSticky(in show: Bool) {
-        stickyFade += 1
-        let g = stickyFade
-        if show {
-            stickyBar.alphaValue = 0
-            stickyBar.isHidden = false
-        }
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = AgentShellStyle.reduceMotion ? AIMotion.reducedFade : 0.15
-            stickyBar.animator().alphaValue = show ? 1 : 0
-        }, completionHandler: { [weak self] in
-            guard let self, self.stickyFade == g, !show else { return }
-            self.stickyBar.isHidden = true
-        })
-        window.refreshShadow(settle: 0.2)
-    }
-
-    /// 点了顶上那条：收起那一块，滚回它的标题那行（块的顶边不会因为收起挪动：上面的块没变）
-    func collapseSticky() {
-        guard let kind = stickyKind else { return }
-        touched()
-        let b: NSView = kind == .process ? process : history
-        let blockTop = b.frame.minY
-        switch kind {
-        case .process: current.processOpen = false
-        case .history: historyOpen = false; historyExpanded = nil
-        }
-        Log.info("AI 卡片：顶上那条「收起」→ 收起\(kind == .process ? "过程" : "往前 \(rounds.count - 1) 轮")")
-        stickyKind = nil
-        fadeSticky(in: false)
-        flush(animated: true)
-        let maxScroll = max(0, midDoc.frame.height - midScroll.contentView.bounds.height)
-        midScroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, blockTop - M.gap), maxScroll)))
-        midScroll.reflectScrolledClipView(midScroll.contentView)
-    }
-
     /// 窗口从临时的大框缩回真正的大小：块的屏幕位置不变
     private func settle(to winCG: CGRect, from shownCG: CGRect) {
         let dx = winCG.minX - shownCG.minX, dy = winCG.minY - shownCG.minY
@@ -2930,7 +2616,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         AgentRail.applyFades(midBlocks, in: midScroll, padTop: M.gap, padBottom: M.gap)
         if let r = lastRail { rail.layout(x: r.x, top: r.top, height: r.height, animated: false) }
         placeResizeEdges()
-        updateStickyBar()
+        sticky.updateStickyBar()
         window.refreshShadow()
     }
 
@@ -3026,4 +2712,11 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     var hasUnseen: Bool { attention.hasUnseen }
     func acknowledgeOutstanding() { attention.acknowledgeOutstanding() }
     func shelfStatus() -> AgentShelfStatus { attention.shelfStatus() }
+    func fadeIn() { stage.fadeIn() }
+    func revealBlocks(fast: Bool) { stage.revealBlocks(fast: fast) }
+    func converge(_ done: @escaping () -> Void) { stage.converge(done) }
+    func hideWindows() { stage.hideWindows() }
+    func columnSnapshot() -> NSImage? { stage.columnSnapshot() }
+    var stickyKind: AgentStickyCollapse.StickyKind? { sticky.stickyKind }
+    func collapseSticky() { sticky.collapseSticky() }
 }

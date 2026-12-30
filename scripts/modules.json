@@ -6,6 +6,8 @@
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
+        "AgentStickyCollapse.swift",
+        "AgentBlockStage.swift",
         "AgentAttention.swift",
         "AgentShelfStatusRules.swift",
         "AgentRoundText.swift",
