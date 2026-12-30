@@ -127,8 +127,19 @@
     "Composer": {
       "files": [
         "Composer.swift",
+        "ComposerCapture.swift",
+        "ComposerCarry.swift",
+        "ComposerFlight.swift",
         "ComposerHotkey.swift",
-        "ComposerModel.swift"
+        "ComposerInput.swift",
+        "ComposerLayout.swift",
+        "ComposerMenuView.swift",
+        "ComposerModel.swift",
+        "ComposerRouting.swift",
+        "ComposerSnapshots.swift",
+        "ComposerStyle.swift",
+        "ComposerViews.swift",
+        "ComposerWindow.swift"
       ],
       "tests": [
         "ComposerTests",
@@ -246,6 +257,8 @@
     "AppContext.swift",
     "CarryModel.swift",
     "CommandParser.swift",
+    "ComposerCarry.swift",
+    "ComposerLayout.swift",
     "ComposerModel.swift",
     "PermissionGuideModel.swift",
     "PointerHit.swift",
@@ -265,7 +278,6 @@
     "AgentSessions.swift": 1600,
     "AgentShelf.swift": 3021,
     "AnswerPanel.swift": 2677,
-    "Composer.swift": 3211,
     "Coordinator.swift": 3076,
     "DailyPage.swift": 1848,
     "DreamReport.swift": 1963,

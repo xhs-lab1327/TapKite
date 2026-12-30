@@ -2,7 +2,7 @@
 ACPTests 11
 AgentSessionsTests 251
 CardProtocolTests 784
-ComposerTests 191
+ComposerTests 236
 DailyPageTests 627
 DreamProtocol 263
 DreamTests 2223
