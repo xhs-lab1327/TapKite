@@ -3,7 +3,8 @@
 
   scripts/guard.py                     查结构：功能归属、跨功能依赖、全局单例、文件大小
   scripts/guard.py --against <提交>    再查行为：和那个提交比，删改了已有测试、放宽了限制，做这件事的那个提交要在说明里单独写一行：
-                                       「行为变更：原来怎样，现在怎样」，或者行为没变、只动测试写法时「测试调整：为什么」；只动 modules.json 的登记时「护栏调整：为什么」
+                                       「行为变更：原来怎样，现在怎样」，或者行为没变、只动测试写法时「测试调整：为什么」；只动 modules.json 的登记时「护栏调整：为什么」；
+                                       界面基准（Tests/UIBaseline/Baseline）变了，改它的每个提交都要写「界面调整：改了什么」
   scripts/guard.py --tighten           依赖和大小变好以后，把 modules.json 里的旧例外收紧（只会收紧）
   scripts/guard.py --tests <提交>      打印改动涉及的功能对应哪几项测试（scripts/test.sh --changed 用）
 
@@ -15,6 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "scripts/modules.json"
 DECL = re.compile(r"^(?:@\w+(?:\([^)]*\))?\s+)*((?:\w+ )*)(?:class|struct|enum|protocol|actor|typealias|func|let|var)\s+(\w+)", re.M)
 DECLARED = re.compile(r"^(行为变更|测试调整|护栏调整)[：:]\s*\S", re.M)
+BASELINE, REDRAWN = "Tests/UIBaseline/Baseline/", re.compile(r"^界面调整[：:]\s*\S", re.M)
 SYSTEM_SHARED = {"NSWorkspace", "NSApplication", "URLSession", "NSDocumentController", "NSFontManager", "NSColorPanel"}
 # 功能里面的分层：每层能用哪几层
 INNER = {"Domain": (), "Application": ("Domain",), "Infrastructure": ("Application", "Domain"), "Presentation": ("Application", "Domain")}
@@ -258,7 +260,7 @@ def weakened(a, b):
             file = line[6:] if line.startswith("--- a/") else ""
         elif line.startswith("+++ "):
             continue
-        elif file and line[:1] in "+-" and not file.endswith(("counts.txt", ".md")) and not TRIVIAL.match(line[1:]):
+        elif file and line[:1] in "+-" and not file.startswith(BASELINE) and not file.endswith(("counts.txt", ".md")) and not TRIVIAL.match(line[1:]):
             out[(file, line[1:].strip())] += 1 if line[0] == "-" else -1   # 同一个文件里原样挪位置的抵掉
     out = collections.Counter({k: n for k, n in out.items() if n > 0})
     old, new = read(a, "Tests/counts.txt"), read(b, "Tests/counts.txt")
@@ -271,13 +273,30 @@ def weakened(a, b):
     return out
 
 
-def behaviour(base):
-    """返回（没人声明的，声明过的）。谁改的谁声明：别的提交里写的不算数。"""
+def fork(base):
+    """从哪个提交分出来的。"""
     try:
-        base = git("merge-base", base, "HEAD").strip()
+        return git("merge-base", base, "HEAD").strip()
     except subprocess.CalledProcessError:   # 新分支第一次推送、强推之后，原来那个提交找不到
         print("▸ 找不到要比的提交，改成和上一个提交比")
-        base = git("rev-parse", "HEAD^").strip()
+        return git("rev-parse", "HEAD^").strip()
+
+
+def redrawn(base):
+    """变了的界面基准，返回（没声明的，声明过的）。改过它的每个提交都要有「界面调整：」，别的声明不算。"""
+    changed = lambda *revs: {f for f in git("diff", "--no-renames", "--name-only", *revs, "--", BASELINE).split("\n") if f}
+    said, silent = set(), {f: "改了还没提交" for f in changed("HEAD")}
+    for rev in git("rev-list", "--no-merges", f"{base}..HEAD").split():
+        if REDRAWN.search(git("show", "-s", "--format=%B", rev)):
+            said |= changed(f"{rev}^", rev)
+        else:
+            silent |= {f: f"提交 {rev[:7]} 没写" for f in changed(f"{rev}^", rev)}
+    net = changed(base)
+    return [f"{f}：{silent.get(f, '没有哪个提交写了')}" for f in sorted(net) if f in silent or f not in said], sorted(net & said - silent.keys())
+
+
+def behaviour(base):
+    """返回（没人声明的，声明过的）。谁改的谁声明：别的提交里写的不算数。"""
     net, declared = weakened(base, None), collections.Counter()
     for rev in git("rev-list", "--no-merges", f"{base}..HEAD").split():
         if DECLARED.search(git("show", "-s", "--format=%B", rev)):
@@ -317,12 +336,18 @@ def main():
     raw, code, edges, paths = scan()
     bad, cross, ring, singles = structure(cfg, raw, code, edges, paths, "--tighten" in args)
     if args[:1] == ["--against"]:
-        missing, declared = behaviour(args[1])
+        base = fork(args[1])
+        missing, declared = behaviour(base)
+        quiet, redone = redrawn(base)
         show = lambda c: [f"{f}：{what[:100]}" for f, what in sorted(c)[:12]] + ([f"……一共 {len(c)} 处"] if len(c) > 12 else [])
         if declared:
             print("▸ 声明过的改动，评审时重点看：", *show(declared), sep="\n    ")
         if missing:
             bad += show(missing) + ["以上删改了已有测试或放宽了限制，做这件事的提交没有声明。有意的：在那个提交的说明里单独写一行「行为变更：原来怎样，现在怎样」（行为没变就写「测试调整：为什么」或「护栏调整：为什么」）。不是有意的：改回去"]
+        if redone:
+            print(f"▸ 界面基准变了 {len(redone)} 份，评审时看 git diff {BASELINE} 是不是说明里写的那样")
+        if quiet:
+            bad += quiet[:12] + ([f"……一共 {len(quiet)} 份"] if len(quiet) > 12 else []) + ["以上界面基准变了，改它的提交没有声明。有意改界面：在那个提交的说明里单独写一行「界面调整：改了什么」。不是有意的：把界面改回去，别更新基准"]
     if bad:
         print(f"✗ 护栏没过（{len(bad)} 处）", *bad, sep="\n    ", file=sys.stderr)
         return 1
