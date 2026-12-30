@@ -92,7 +92,11 @@ TAPKITE_UPDATES=1 ./build.sh fast     # 开发构建里也带上，用来试
 | `Sources/VoiceTyping.swift` | 输入框探测、焦点跟踪、麦克风按钮、文字插入（AX / 键入 / 粘贴） |
 | `Sources/ExternalVoice.swift` | 外部听写引擎预设、快捷键模拟、输入源切换、快捷键录制；按语音键前等多久（`keyDelay`）、松手后语音键晚多久松（`releaseTail`） |
 | `Sources/VoiceRouter.swift` | 统一管道：暂存输入框、意图判断、本地编辑、终端光标行替换、改写 |
-| `Sources/ACPClient.swift` | ACP 客户端：常驻 Codex / Claude Code 适配器进程，改写与 AI 回答（意图由模型判断，顺便判断接着哪个对话问）；后台判断（条件任务的筛选，排在用户的调用后面） |
+| `Sources/ACPRewriter.swift` | ACP 客户端的入口：常驻 Codex / Claude Code 适配器进程，改写与 AI 回答（意图由模型判断，顺便判断接着哪个对话问）；后台判断（条件任务的筛选，排在用户的调用后面） |
+| `Sources/ACPConnection.swift`、`ACPSpareSession.swift`、`ACPEnvironment.swift` | 一个适配器进程的启动、读写、退出和自动重启，备用 session；找 node、找和下载适配器 |
+| `Sources/ACPSession.swift`、`ACPProcessExit.swift` | 完整能力的 Agent 会话：一轮轮地问、插话、停下、问权限，进程没了接回来 |
+| `Sources/ACPMessages.swift`、`ACPConfigOptions.swift`、`ACPToolCalls.swift`、`ACPToolText.swift`、`ACPReplyText.swift`、`ACPOptionCatalog.swift` | 纯规则：协议消息的解析和拼装、配置项、工具调用的合并和可读化、提示词和输出清理、可选的模型 |
+| `Sources/ACPModelOptions.swift`、`ACPOptionLearner.swift` | 模型、推理强度、权限档位的偏好；记住和提前学好可选的模型 |
 | `Sources/AnswerPanel.swift` | 卡片管理（点别处、触摸转发、胶囊架）与简单回答卡片 |
 | `Sources/CarryPreview.swift` | 带上的一样东西的预览（这一样到底带了什么：是哪儿、原文开头一段 / 终端最后几行 / 截下来的图，没给全的写明还有多少）。字条和对话卡片共用同一份内容（`ComposerPreview`）和同一个视图（`CarryPreviewView`）：字条摆在自己旁边；对话卡片输入框里的小标签，鼠标停 0.35 秒或点一下，在输入胶囊上方开一个小浮窗（`CarryPreviewPanel`，上面放不下就开在下方，太长在里面滚；点出来的留着，再点、接着打字、Esc、那一样不带了、开始指一处都收起；不拿键盘） |
 | `Sources/AgentCardShell.swift`、`AgentCardBlocks.swift`、`AgentRail.swift` | Agent 对话卡片：中间一列（问题胶囊 + 锚 / 钉 / 关、往前 N 轮、过程、结论、输入；拖左右边改宽度、拖输入胶囊下沿改高度上限，⇧回车换行；展开的过程 / 往前 N 轮滚过标题那行时顶上钉一条「收起」）+ 卡片栏（摊开 / 收起 / 摞起 / 两列、一摞要拍板的、用过的）、换轮带卡（点卡片按钮另开的、Agent 自己开的一轮全部带过去；你打字开的最多 8 张，留下的结果卡下面一行「还有 N 张留在上一轮 · 拿回来」，拿回来记进卡片状态、重新打开照样在那一轮，规矩在 `AICardReplay.carryPick` / `leftBehind` / `backInto`）、边做边报、交回 Agent 与自动重试、插入到发起时的输入框、卡片下面的标注（长按 / 「说一下」在卡下写，输入胶囊列出写了哪几张，随下次发话带上）、输入胶囊上带的东西（话筒左边「＋」和「指一处」两个钮，图标 / 快捷键和字条共用 `CarryTools`；指的地方、截的图、⌘V 贴的图片和文件各是插在句子里光标处的一个小标签（和字条一样：附件字符 `AgentCapsuleToken`，位置就是说到它的地方，在输入框里删掉 = 不带，发出时换成〔第 2 处：…〕〔附件 1：…〕，`CarryTools.mention`；折行时胶囊跟着长高）；标注、「修改这句」仍是输入框上面一排 `AgentCapsuleChip`；正在指 / 截屏时在别处点的那一下不算「点了别处」，卡片不收起（`isCarrying`）；外壳只管标签和状态，盖在屏幕上接点击的那层、光的动效、截屏、取场景都在 `Coordinator` 里用字条那一套 `ComposerPicker` / `ComposerFlight` / `ComposerShot`，发话时 `say` 取走，指的几处照首问的写法写成【当前场景】【另外指的第 N 处】） |
