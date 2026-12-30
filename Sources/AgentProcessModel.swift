@@ -3,34 +3,10 @@ import Cocoa
 
 // MARK: - 过程块：这一轮在做什么（工具小图标 + 粗标题 + 灰字 + 转圈 / 箭头），点开看每一步
 
-/// 这一轮是在别的窗口长按、接进这个对话的（审阅页 #route）：过程块第一行「接着问 · 带上了 Numbers「Q4 预算」的内容」+「改成新对话」
-struct AgentRoundVia: Equatable {
-    /// 标签第一段的颜色：接着问 绿 / 拿不准 琥珀 / 主会话 白（照稿里 .viar em.vj / .vg / .vm）
-    enum Tone: Equatable { case sure, unsure, main }
-    /// 「接着问」「拿不准 · 先接着问」「主会话 · 接着问」（AgentRouter.carriedParts）
-    var label: String
-    /// 带上的地方（「Numbers「Q4 预算」」「访达 窗口」）；nil = 不知道长按在哪
-    var place: String?
-    var tone: Tone = .sure
-    /// 那次长按的应用（行首的小图标）
-    var bundleID: String?
-
-    /// 整行字
-    var text: String { place.map { label + Self.lead + $0 + Self.tail } ?? label }
-    /// 和 AgentRouter.carriedText 一样（外壳不依赖判断逻辑）
-    static let lead = " · 带上了 ", tail = "的内容"
-}
-
 struct AgentProcessModel {
-    /// 计划里一件：还没卡片 / 有结果了 ✓ / 等你拍板（琥珀点）/ 你点的交回 Agent 在做（转圈）/ 没办成（琥珀 !）
-    enum ChipState { case done, wait, todo, running, failed }
-    struct Chip: Equatable {
-        var title: String
-        var state: ChipState
-        /// 它那张卡没看过：后面一个蓝点
-        var unseen = false
-    }
-    struct Interjection: Equatable { var text: String; var reply: String?; var cut: Bool }
+    typealias Chip = AgentPlanChip
+    typealias ChipState = AgentPlanChip.State
+    typealias Interjection = AgentInterjection
     /// 最近那句插话是长按说的、被接进了这个正在跑的对话：给一个「改成新对话」（其实是想另起一件事）
     var interjectionSplit = false
     var icons: [String] = []

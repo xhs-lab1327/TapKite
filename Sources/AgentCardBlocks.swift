@@ -38,11 +38,7 @@ enum AgentShellStyle {
     }
 
     /// 换行、连着的空白压成一个空格（单行显示用）
-    static func oneLine(_ s: String) -> String {
-        guard s.contains(where: { $0.isNewline || $0 == "\t" }) else { return s }
-        return s.split(whereSeparator: { $0.isNewline || $0 == "\t" }).map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }.joined(separator: " ")
-    }
+    static func oneLine(_ s: String) -> String { AgentBlockText.oneLine(s) }
 
     /// 文字里插一个 SF Symbol（按 color 上色、和文字基线对齐）；wrap / lineHeight 同 text(…)，好和后面的字接成一段
     static func symbolText(_ name: String, _ size: CGFloat, _ color: NSColor, weight: NSFont.Weight = .semibold,

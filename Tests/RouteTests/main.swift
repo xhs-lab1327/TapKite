@@ -1,6 +1,7 @@
 // RouteTests — 「接着问还是新开」的纯逻辑测试：本地规则（「新开一个」「接着刚才的」）、候选筛选、规则表的先后、
 // 本地启发式（审阅页 #route 的例子）、快速判断的 route 字段解析、提示词里的候选列表、卡片上的字、提前收（流式 JSON 写到哪能收）
 //   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AgentRouter.swift Tests/RouteTests/main.swift -o build/route-tests && ./build/route-tests
+// 后面几节是对话卡片各块的纯规则（AgentProcessRules…）：要和 Sources 里别的文件一起编，用 scripts/test.sh RouteTests 跑
 // 例子照审阅页 v3.3 #route：先在 Mail 里说「帮我写这次的纪要」，再去别的窗口长按
 import Foundation
 
@@ -507,6 +508,93 @@ section("交给 Agent 的一问怎么写（AskPrompt）") {
     let resume = AskPrompt.resumeMessage(question: String(repeating: "问", count: 200))
     check(resume.contains("```tapkite") && resume.contains(String(repeating: "问", count: 160) + "…") && !resume.contains(String(repeating: "问", count: 161)),
           "「继续」那张卡：问题太长只给开头")
+}
+
+// MARK: - 过程块（AgentProcessRules）
+
+section("过程块：标题那行写什么") {
+    func head(expanded: Bool = false, live: Bool = false, spinning: Bool = false, waiting: Bool = false, open: String? = "进行中") -> AgentProcessHead {
+        AgentProcessHead(title: "读取 表.xlsx", sub: "第 3 步", openTitle: open, expanded: expanded, live: live, spinning: spinning, waiting: waiting, progress: "做了 3 步")
+    }
+    let run = head(live: true, spinning: true)
+    check(run.title == "读取 表.xlsx" && run.sub == "第 3 步" && run.spinner && !run.chevron && !run.waitDot, "收着在跑：写眼前这一步，右边转圈")
+    let open = head(expanded: true, live: true, spinning: true)
+    check(open.title == "进行中" && open.sub == "做了 3 步" && !open.spinner && open.chevron, "点开在跑：眼前这一步在最下面那行，标题只写进行中，转圈也在那行")
+    eq(head(expanded: true, live: true, open: nil).title, "读取 表.xlsx", "没给点开时的标题：照旧")
+    check(head(expanded: true).title == "读取 表.xlsx" && head(expanded: true).sub == "第 3 步", "点开没在跑：照旧")
+    let wait = head(waiting: true)
+    check(wait.waitDot && !wait.chevron && !wait.spinner, "等你确认：琥珀点，不露箭头")
+    let both = head(spinning: true, waiting: true)
+    check(both.spinner && !both.waitDot, "又转又等：只转圈")
+    eq(AgentBlockText.progress(said: 2, steps: 7, groups: 1), "说了 2 句 · 做了 7 步 · 1 个子任务", "说了几句、做了几步")
+    eq(AgentBlockText.progress(said: 2, steps: 0, groups: 0), "说了 2 句", "只说了话")
+    eq(AgentBlockText.progress(said: 0, steps: 4, groups: 0), "做了 4 步", "只做了事")
+    eq(AgentBlockText.progress(said: 0, steps: 0, groups: 0), "刚开始", "什么都还没有")
+    eq([AgentPlanChip.State.done, .wait, .todo, .running, .failed].map { AgentPlanChip(title: "", state: $0).tip }, ["做好了", "等你拍板", "还没做", "在办", "没办成"], "计划里一件的状态")
+}
+
+section("过程块：点开以后怎么排") {
+    typealias P = AgentProcessPlan
+    let t = P.Step.tool(kids: false)
+    func plan(_ s: [P.Step], live: Bool = false, from: Int? = nil, ints: [AgentInterjection] = []) -> P { P(steps: s, live: live, from: from, interjections: ints) }
+    let a = plan([.pinned, t, t, .message("看完了"), t, .item, t])
+    eq(a.rows, [.item(0), .run(.init(steps: 1..<3, live: false)), .message(3, latest: true, caption: nil), .run(.init(steps: 4..<5, live: false)), .item(5), .run(.init(steps: 6..<7, live: false))],
+       "两句话之间连着的几步折成一段，出错那几行也隔开")
+    check(a.said == 1 && a.toolCount == 4 && a.groupCount == 0 && !a.sole && a.hidden == 0, "说了几句、做了几步")
+    eq(plan([t, t], live: true).rows, [.run(.init(steps: 0..<2, live: true))], "在跑：最后这一段就是最下面那行")
+    eq(plan([t, .message("好")], live: true).rows.last, .run(.init(steps: 2..<2, live: true)), "在跑、刚说完话：最下面那行还没有步")
+    eq(plan([]).rows, [], "什么都没有")
+    check(plan([t, t]).sole && !plan([t, .item, t]).sole && !plan([t, .message("好")]).sole, "整轮只有一段、没说话：默认开着")
+    let kids = plan([.tool(kids: true), t])
+    check(kids.groupCount == 1 && !kids.sole, "有子任务：不算只有一段")
+
+    // 只放最后一批话
+    let many: [P.Step] = [.pinned, t] + (0..<25).flatMap { [P.Step.message("第 \($0) 句"), t] }
+    let m = plan(many)
+    check(m.hidden == 5 && m.said == 25 && m.runs.count == 26, "25 句：前 5 句先不放，段数照全部的数")
+    check(m.rows.count == 1 + 1 + 40 && m.rows[0] == .item(0) && m.rows[1] == .earlier && m.rows[2] == .message(12, latest: false, caption: nil), "思考在最上面，下面是「更早的 N 句话」")
+    eq(plan(many, from: 0).rows.count, many.count, "从头放：全在，没有那一行")
+    check(plan(many, from: 3).hidden == 3 && plan(many, from: 3).rows[2] == .message(8, latest: false, caption: nil), "定下从第几句放：新来的不把前面的挤走")
+
+    // 插话的回复
+    let ints = [AgentInterjection(text: "先别\n发", reply: " 好，先不发。\n", cut: false), AgentInterjection(text: "改到周五", reply: "改好了", cut: false), AgentInterjection(text: "还有", reply: nil, cut: false)]
+    let r = plan([.message("好，先不发。"), t, .message("改好了"), .message("改好了")], ints: ints)
+    eq(r.replies, [0, 1], "两句回复都已经排在里面")
+    check(r.rows[0] == .message(0, latest: false, caption: "回你插的「先别 发」") && r.rows[2] == .message(2, latest: false, caption: "回你插的「改到周五」")
+          && r.rows[3] == .message(3, latest: true, caption: nil), "写出回的是哪一句；一样的话只认一次")
+    eq(plan([.message("改好了")], ints: [ints[1]]).rows, [.message(0, latest: true, caption: "回你插的话")], "最近那句：原话就在上面，不重复")
+    let far = plan(many, ints: [AgentInterjection(text: "问", reply: "第 2 句", cut: false)])
+    eq(far.replies, [], "回复在没放进来的那一批里：插话那行照样写")
+}
+
+section("过程块：一段放哪几步") {
+    var p = AgentRunPaging()
+    eq(p.firstStep("a", total: 30), 0, "不到一批：全放")
+    eq(p.firstStep("b", total: 100), 60, "只放最后 40 步")
+    eq(p.firstStep("b", total: 120), 60, "跑着时新来的接在后面，前面的不动")
+    eq(p.firstStep("b", total: 141), 101, "多出一整批：从前面收掉")
+    p.showMore("b")
+    eq(p.firstStep("b", total: 141), 61, "往前再放一批")
+    p.showMore("b"); p.showMore("b")
+    eq(p.firstStep("b", total: 141), 0, "都放出来了")
+    p.toggle("b", to: false)
+    check(p.open["b"] == false && p.from["b"] == nil, "收起")
+    p.toggle("b", to: true)
+    eq(p.firstStep("b", total: 141), 101, "再点开：又只放最后一批")
+    p.keep(["a"])
+    check(p.open.isEmpty && p.from == ["a": 0], "不再有的段不留着")
+}
+
+section("过程块：各处的字") {
+    eq(AgentBlockText.oneLine("第一段\n\n\t 第二段 \n"), "第一段 第二段", "换行压成一个空格")
+    eq(AgentBlockText.oneLine(" 本来就一行 "), " 本来就一行 ", "没有换行：原样")
+    eq(AgentBlockText.hint(["读取 a", "读取 a", " ", "搜索\nb", "3", "4", "5", "6", "7"]), "读取 a、搜索 b、3、4、5、6", "去重、按先后，最多 6 样")
+    eq(AgentBlockText.children(now: "跑\n测试", steps: 3), "子任务在做：跑 测试 · 做了 3 步", "子任务在做什么")
+    eq(AgentBlockText.children(now: nil, steps: 3), "子任务做了 3 步", "子任务停着")
+    eq([40, 41].map(AgentBlockText.moreSteps), ["前面还有 40 步 · 都放出来", "前面还有 41 步 · 再看 40 步"], "前面还有几步")
+    eq([20, 21].map(AgentBlockText.earlierMessages), ["更早的 20 句话 · 都放出来", "更早的 21 句话 · 再看 20 句"], "更早的几句")
+    let auto = "自动任务有新情况：会议室空出来了"
+    eq([["好"], [auto], ["好", auto]].map(AgentBlockText.interjectionsTitle), ["你插了 1 句", "自动任务插了 1 句", "插进来 2 句"], "谁插的话")
 }
 
 print(failed == 0 ? "\n全部通过（\(passed) 项）" : "\n失败 \(failed) 项（通过 \(passed) 项）")
