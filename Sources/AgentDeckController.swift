@@ -82,7 +82,7 @@ final class AgentDeckController {
         r.deckQueue.removeAll { $0 == row.id }
         if !r.deckRows.contains(where: { $0 === row }) { r.deckRows.append(row) }
         if r.deckQueue.count < 2 { r.deckSpread = false }
-        if let next = r.deckQueue.first { shell.pendingReveal = next }
+        if let next = r.deckQueue.first { shell.live.pendingReveal = next }
         guard refresh else { return }
         shell.notifyStateChanged()
         shell.flush(animated: true)
@@ -105,7 +105,7 @@ final class AgentDeckController {
         r.deckQueue.insert(id, at: 0)
         r.deckSpread = false
         if r.openRow == id { r.openRow = nil }
-        shell.pendingReveal = id
+        shell.live.pendingReveal = id
         Log.info("AI 卡片：撤销「\(r.cards[id]?.title ?? id)」→ 回到一摞最上面" + (batch == nil ? "，什么都没发出去" : "，同一批的其余几件照常计时"))
         shell.notifyStateChanged()
         shell.flush(animated: true)
@@ -119,7 +119,7 @@ final class AgentDeckController {
         r.deckQueue.removeFirst()
         r.deckQueue.append(top)
         st.deferred = true
-        shell.pendingReveal = r.deckQueue.first
+        shell.live.pendingReveal = r.deckQueue.first
         Log.info("AI 卡片：一摞「稍后」→「\(r.cards[top]?.title ?? top)」放到最后")
         shell.flush(animated: true)
     }

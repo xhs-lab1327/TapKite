@@ -50,7 +50,7 @@ final class AgentBlockRepair {
         r.states[id]?.updatedAt = Date()
         r.cards[id] = stub
         repairStubs.insert(id)
-        shell.liveArrived(id, in: r)
+        shell.live.liveArrived(id, in: r)
         return true
     }
 

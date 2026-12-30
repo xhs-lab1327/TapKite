@@ -220,26 +220,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 上次排的时候输入胶囊多高（字多了折行长高；变了就重排）
     private var capsuleHeight = M.capsule
     private var scrollObserver: NSObjectProtocol?
-    // 边做边报
-    /// 底边那条「新到 N 条」/「更新了 N 张」里的几张（先来的在前；点一下带你去看第一张）
-    private(set) var notices: [(id: String, line: String, update: Bool)] = []
-    /// 下次排完位置要滚到的卡（新到的一阵里第一张、点了底边那条 / 进度里那件）
-    var pendingReveal: String?
-    /// 换了内容、等它露出来再亮一下的卡
-    private var flashPending: Set<String> = []
-    /// 亮过的卡、滚过去给你看的卡（按先后，测试用）
-    private(set) var flashLog: [String] = []
-    private(set) var revealLog: [String] = []
-    /// 指针什么时候离开的这张（离开 1 秒内还算在操作）
-    private var hoverLeft: [String: CFTimeInterval] = [:]
-    /// 新到的一阵（每张离上一张不到 1.5 秒）：只滚一次、摞起时只换一次最上面
-    private var lastArrival: CFTimeInterval = -10
-    private var burstRevealed = false
-    private var burstTopSet = false
-    /// 有「有更新 · 换上」挂着时每 0.25 秒看一眼：你不操作了就换上
-    private var liveTimer: Timer?
-    /// 指针最近一次在某张卡上动（进、出、挪）的时间：停着不动超过 timing.hoverHold 就不算在操作
-    private var hoverMoved: [String: CFTimeInterval] = [:]
     // 一摞 / 交回 Agent
     /// 一摞和交回 Agent 的几个时间（测试里调短）
     var timing = AgentShellTiming()
@@ -263,6 +243,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var live = AgentLiveUpdates(self)
     private(set) lazy var deck = AgentDeckController(self)
     private(set) lazy var opener = AgentCardOpener(self)
     private(set) lazy var repair = AgentBlockRepair(self)
@@ -301,7 +282,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     var cardClock: Date?
     var replaying = false { didSet { if oldValue && !replaying { flush(animated: false) } } }
     /// 从记录重新打开、一轮一轮放回的这段时间（replay）：同一个 id 又报了一版、眼前还没拍过板时，问记录当时出没出更正卡（AICardReplay.recordedFix）
-    private var replayFix: ((String, AICardState, AgentShellRound) -> String?)?
+    var replayFix: ((String, AICardState, AgentShellRound) -> String?)?
     /// 用户最近一次碰它（接着问的候选按它和 Agent 的动静算「最近活动」）
     private(set) var lastTouched = Date()
     /// 看过了：做完了 / 要你确认之后点了它、滑了它才算（收着时做完、精简卡自己展开都不算）
@@ -343,7 +324,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     deinit {
         if let o = scrollObserver { NotificationCenter.default.removeObserver(o) }
         if let o = linkObserver { NotificationCenter.default.removeObserver(o) }
-        liveTimer?.invalidate()
     }
 
     /// 同一份对话记录在别处点了 tapkite:// 按钮的通知（见 AICardLinkEvent）
@@ -508,7 +488,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             self.current.interjectionsOpen.toggle()
             self.flush(animated: true)
         }
-        process.onChip = { [weak self] i in self?.planChipTapped(i) }
+        process.onChip = { [weak self] i in self?.live.planChipTapped(i) }
         process.onEarlierSteps = { [weak self] dy in
             guard let self else { return }
             self.touched()
@@ -576,7 +556,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         capsule.onTokenClick = { [weak self] id in self?.clickToken(id) }
 
         rail.onEvent = { [weak self] e in self?.railEvent(e) }
-        rail.onScrolled = { [weak self] in self?.railScrolled() }
+        rail.onScrolled = { [weak self] in self?.live.railScrolled() }
     }
 
     // MARK: 出现
@@ -683,14 +663,14 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if byUser { markTalked() }
         // 这一轮掉进「往前 N 轮」；它的卡片和状态留在轮次记录里；还在栏里的结果卡和没拍的决策卡带到新一轮
         let r = AgentShellRound(question: t)
-        settlePending(current)
+        live.settlePending(current)
         // 卡片上点按钮另开的、Agent 自己开的一轮：没换话题，卡全部带过去（你打字开的最多 8 张）
         AgentRoundCarry.carry(from: rounds, into: r, all: !byUser)
         rounds.append(r)
         carryConfirms(into: r)
         // 阅读区里正读着、这一轮没带过来的那张（你打字开的一轮最多带 8 张）：拿到这一轮，不然它的按钮按不动
         if folderMode, let id = folderReading, r.cards[id] == nil { bringBack([id]) }
-        resetLive()
+        live.resetLive()
         stream.reset()
         lastMessage = nil
         detailOpen = false
@@ -800,10 +780,10 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         // 拿回到被换掉的那几轮的不再算（新的这一轮从头带）
         for x in rounds { for st in x.states.values where st.broughtBack.contains(where: { $0 >= index }) { st.broughtBack = st.broughtBack.filter { $0 < index } } }
         let r = AgentShellRound(question: t)
-        if let prev = rounds.last { settlePending(prev); AgentRoundCarry.carry(from: rounds, into: r, all: false) }
+        if let prev = rounds.last { live.settlePending(prev); AgentRoundCarry.carry(from: rounds, into: r, all: false) }
         rounds.append(r)
         carryConfirms(into: r)
-        resetLive()
+        live.resetLive()
         stream.reset()
         lastMessage = nil
         detailOpen = false
@@ -821,7 +801,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         voidConfirms(from: index)
         deck.cancelBatch()
         rounds.removeSubrange(index...)
-        resetLive()
+        live.resetLive()
         stream.reset()
         lastMessage = nil
         detailOpen = false
@@ -1213,12 +1193,12 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                     if !limited, let cv = c.view?.canvas, canvasPreviewed?(cv) == true { r.states[c.id]?.canvasPassed.insert(cv.checkKey) }
                     r.cards[c.id] = c
                     if limited { Log.info("AI 卡片：「\(c.title)」是这次回复的第 2 张画布 → 一次最多 1 张，只显示 alt") }
-                    liveArrived(c.id, in: r)
+                    live.liveArrived(c.id, in: r)
                     landed = c.id
                 } else if let routed = canvas.canvasPut(c, in: r) {
                     landed = routed
                 } else {
-                    landed = liveUpdate(c, in: r)
+                    landed = live.liveUpdate(c, in: r)
                 }
                 r.states[landed]?.puts += 1       // 和从记录重放数的是同一样东西（AICardReplay）：更正卡记下「第几次之后」
                 if !r.segments[r.segments.count - 1].cardIDs.contains(landed) { r.segments[r.segments.count - 1].cardIDs.append(landed) }
@@ -1231,7 +1211,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             case .drop(let asked, let why):
                 let id = r.resolve(asked)
                 if let st = r.states[id] {
-                    liveDrop(id, st, why: why.flatMap { $0.isEmpty ? nil : $0 } ?? "不再需要", in: r)
+                    live.liveDrop(id, st, why: why.flatMap { $0.isEmpty ? nil : $0 } ?? "不再需要", in: r)
                     changed = true
                 }
             case .plan(let tasks):
@@ -1394,358 +1374,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     var lastPressed: [String: String] = [:]
 
-    // MARK: 边做边报（照稿里 lvNew / lvUpd / lvDrop / lvNotify / lvState / lvOnScreen）
-
-    /// 你这边对这张卡做到哪一步了：拍过板（按过会执行的按钮、在办、用过了；过时的也算）/ 在操作 / 看过 / 没看过
-    enum LiveState { case acted, touch, seen, new }
-
-    func liveState(_ id: String, in r: AgentShellRound) -> LiveState {
-        guard let st = r.states[id] else { return .new }
-        if AICardReplay.acted(st) { return .acted }
-        if isOperated(id, st) { return .touch }
-        return st.seenVersion > 0 ? .seen : .new
-    }
-
-    /// 在操作：指针在这张上（离开 1 秒内也算）而且最近 2 秒在它上面动过、指针不是被触摸藏起来的；
-    /// 最近 2 秒在画布里拖过、点过；自己点开了某个选项还没执行；正在给它写标注 / 写了还没发
-    func isOperated(_ id: String, _ st: AICardState) -> Bool {
-        // 卡片夹：阅读区里正读的那张一直算在操作 —— 新版不在你眼前换，顶上提示「有更新 · 换上」
-        if folderMode && folderReading == id && rail.shown(id) != nil { return true }
-        if hoverHolds(id) { return true }
-        // 在画布里拖、点（随航触摸时指针是藏着的，也算）：最近 timing.hoverHold 秒内动过
-        if let t = canvas.canvasInteracted[id], CACurrentMediaTime() - t < timing.hoverHold { return true }
-        if st.userSelected && !st.isActed { return true }
-        return noteEditing == id || notes.contains { $0.id == id }
-    }
-
-    /// 指针停在卡上算不算在操作：随航点完指针就停在那儿（触摸时指针是藏着的）、指针放着不动超过 2 秒，都不挡更新
-    func hoverHolds(_ id: String) -> Bool {
-        guard !Self.pointerHiddenByTouch() else { return false }
-        let now = CACurrentMediaTime()
-        let over = rail.view(for: id)?.hovering == true || (hoverLeft[id].map { now - $0 < 1.0 } ?? false)
-        guard over, let moved = hoverMoved[id] else { return false }
-        return now - moved < timing.hoverHold
-    }
-
-    /// 正露在眼前：卡片栏显示着、它在滚动区里露出来（≥ 60pt 或它的 60%）、没收成一行、不在一摞下面
-    func isOnScreen(_ id: String) -> Bool {
-        guard window.isVisible, !isClosing, let s = rail.shown(id) else { return false }
-        return s.visible && !s.collapsed
-    }
-
-    /// 新到一张：有没有在翻卡片栏（3 秒内滚过）→ 底边记一条「新到 N 条」，不抢滚动；没有 → 滚过去给你看（一阵里只滚一次），
-    /// 摞起时结果卡放到最上面（决策卡不摞）。蓝点：这一轮跑着时到的
-    func liveArrived(_ id: String, in r: AgentShellRound) {
-        guard let st = r.states[id], let c = r.cards[id] else { return }
-        st.arrivedLive = running
-        let now = CACurrentMediaTime()
-        if now - lastArrival >= 1.5 { burstRevealed = false; burstTopSet = false }
-        lastArrival = now
-        if now - rail.lastUserScroll < 3 {
-            addNotice(id, line: (c.isDecision ? "要你拍板：" : "") + Self.cardName(c), update: false)
-            Log.info("AI 卡片：新到「\(c.title)」，你在翻卡片栏 → 不抢滚动，底边记一条")
-            return
-        }
-        if !burstRevealed { burstRevealed = true; pendingReveal = id }
-        if !c.isDecision && !burstTopSet { burstTopSet = true; r.pileTop = id }
-    }
-
-    /// 同一个 id 又报了一版：按你对旧版做到哪一步了换（照稿里 lvUpd）。返回新版落在哪张卡上（拍过板的是新的更正卡）
-    func liveUpdate(_ c: AICard, in r: AgentShellRound) -> String {
-        let id = c.id
-        guard let old = r.cards[id], let st = r.states[id] else { return id }
-        if st.pendingCard == c { return id }                    // 挂着的那版原样又报一遍
-        if st.ignored && !old.isDecision && st.dropped == nil && !st.stale {
-            // 你关掉了的结果卡 Agent 又报上来（原样或更新了）：当新到的一张重新出来
-            st.ignored = false
-            st.usedAt = nil
-            st.usedLine = nil
-            swapIn(c, st, in: r, mark: false)
-            liveArrived(id, in: r)
-            Log.info("AI 卡片：关掉了的「\(c.title)」Agent 又报上来 → 重新摆出来")
-            return id
-        }
-        if old == c && st.dropped == nil {
-            // 现在这版原样又报一遍：没变；挂着的新版作废（Agent 改回来了）
-            st.pendingCard = nil
-            st.pendingChanges = []
-            // 你在对话里说过话、这张不再催了，Agent 又把它原样报了一遍 = 这件事还没定，还要你拍板：重新算等你
-            if st.talked {
-                st.talked = false
-                Log.info("AI 卡片：「\(c.title)」Agent 又报了一遍 → 还没定，重新等你拍板")
-            }
-            return id
-        }
-        if st.dropped != nil && !st.stale {
-            // 撤回了的又报上来：当新到的一张重新出来
-            st.dropped = nil
-            st.removed = false
-            st.pendingDrop = nil
-            swapIn(c, st, in: r, mark: false)
-            liveArrived(id, in: r)
-            return id
-        }
-        let state = liveState(id, in: r)
-        // 从记录重新打开、一轮一轮放回时：你在卡上点的按钮要到进下一轮之前才放回去，这一版到的时候当时是不是已经拍过板、出了更正卡，问记录
-        let recorded = state == .acted ? nil : replayFix?(id, st, r)
-        if state == .acted || recorded != nil {
-            // 拍过板：不改历史 —— 旧的标「已过时」，后面追加一张更正卡（Agent 忘了写 replaces 也这样）
-            st.stale = true
-            st.pendingCard = nil
-            st.pendingChanges = []
-            st.pendingDrop = nil
-            var fix = c
-            fix.id = recorded ?? AICardReplay.fixID(id, taken: { r.cards[$0] != nil })
-            fix.replaces = id
-            st.fixedBy = (fix.id, st.puts)       // 记进对话记录：重新打开时重放到这里照样出更正卡
-            r.alias[id] = fix.id
-            r.order.append(fix.id)
-            r.states[fix.id] = AICardState()
-            r.states[fix.id]?.updatedAt = cardClock ?? Date()
-            // 更正卡也翻得回去：拍板时那一版（和它之前的几版）记在它的历史里
-            r.states[fix.id]?.history = st.history
-            r.states[fix.id]?.archive(old, at: st.updatedAt)
-            r.cards[fix.id] = fix
-            Log.info("AI 卡片：「\(old.title)」\(recorded != nil ? "当时已经拍过板（照记录）" : "你已经拍过板") → 不改历史，旧的标「已过时」，追加一张更正卡")
-            liveArrived(fix.id, in: r)
-            return fix.id
-        }
-        switch state {
-        case .acted:
-            break       // 上面出了更正卡
-        case .touch:
-            // 正在操作：不在手指底下换，顶上一条「有更新 · 换上」
-            st.pendingCard = c
-            st.pendingChanges = c.changes(from: old)
-            st.pendingDrop = nil
-            ensureLiveTimer()
-            Log.info("AI 卡片：「\(old.title)」你正在操作 → 先不换，顶上一条「有更新 · 换上」")
-        case .seen:
-            // 看过：原地换掉，亮一下，标「刚更新」；滚在外面 / 收成一行 / 摞在下面 → 底边记一条「更新了 1 张」
-            let shown = isOnScreen(id)
-            swapIn(c, st, in: r, mark: true)
-            if !shown { addNotice(id, line: Self.cardName(c), update: true) }
-        case .new:
-            // 没看过：正露在眼前的也亮一下、标「刚更新」（回执里还是没看过）；不在眼前的悄悄换
-            swapIn(c, st, in: r, mark: isOnScreen(id))
-        }
-        return id
-    }
-
-    /// 换上新版：版本 +1；mark = 亮一下（等它露出来）+「刚更新 · 改了啥」
-    private func swapIn(_ c: AICard, _ st: AICardState, in r: AgentShellRound, mark: Bool, changes: [(key: String, old: String, new: String)]? = nil) {
-        let old = r.cards[c.id]
-        if let old, old != c { st.archive(old, at: st.updatedAt) }     // 旧的这版留着，卡片底下翻得回去
-        r.cards[c.id] = c
-        st.version += 1
-        st.talked = false            // 换了新版：重新等你拍板
-        st.updatedAt = cardClock ?? Date()
-        st.pendingCard = nil
-        st.pendingChanges = []
-        st.recheck = false
-        if mark {
-            st.changes = changes ?? old.map { c.changes(from: $0) } ?? []
-            flashPending.insert(c.id)
-        } else {
-            st.changes = []
-        }
-    }
-
-    /// 撤回一张（照稿里 lvDrop）：拍过板 → 留着标「已过时」（Agent 会另报一张说明）；在操作 → 顶上「这张撤回了 · 收起」；
-    /// 看过或正露在眼前 → 收进「用过的」：撤回了 · 原因；没看过也不在眼前 → 直接拿掉
-    private func liveDrop(_ id: String, _ st: AICardState, why: String, in r: AgentShellRound) {
-        guard st.dropped == nil else { return }
-        switch liveState(id, in: r) {
-        case .acted:
-            if !st.stale { st.stale = true; st.staleNote = why }
-            st.pendingCard = nil
-            st.pendingDrop = nil
-        case .touch:
-            st.pendingDrop = why
-            st.pendingCard = nil
-            st.pendingChanges = []
-            ensureLiveTimer()
-        case .seen:
-            st.dropped = why
-        case .new:
-            st.dropped = why
-            // 卡片夹里哪张都不凭空消失：没看过就撤回的也留在「已完成 · 撤回的」
-            st.removed = !folderMode && !isOnScreen(id)
-        }
-        notices.removeAll { $0.id == id }
-        flashPending.remove(id)
-        Log.info("AI 卡片：撤回「\(r.cards[id]?.title ?? id)」→ \(st.stale ? "拍过板，标已过时" : st.pendingDrop != nil ? "你正在看，顶上提示" : st.removed ? "没看过，直接拿掉" : "收进「用过的」")")
-    }
-
-    /// 挂着的新版 / 撤回换上去：点了「换上」/「收起」、按了旧版的按钮、或者你不操作了
-    private func applyPending(_ id: String, in r: AgentShellRound, seen: Bool) {
-        guard let st = r.states[id] else { return }
-        if let why = st.pendingDrop {
-            st.pendingDrop = nil
-            st.dropped = why
-            notices.removeAll { $0.id == id }
-        } else if let c = st.pendingCard {
-            swapIn(c, st, in: r, mark: true, changes: st.pendingChanges)
-            if seen { st.markSeen() }
-        }
-    }
-
-    /// 换轮之前：上一轮还挂着的新版直接换上、撤回直接收起（不亮）
-    private func settlePending(_ r: AgentShellRound) {
-        for (id, st) in r.states where st.hasPending {
-            if let why = st.pendingDrop {
-                st.dropped = why
-            } else if let c = st.pendingCard {
-                if let old = r.cards[id], old != c { st.archive(old, at: st.updatedAt) }
-                r.cards[id] = c
-                st.version += 1
-                st.updatedAt = cardClock ?? Date()
-                st.changes = []
-            }
-            st.pendingDrop = nil
-            st.pendingCard = nil
-            st.pendingChanges = []
-        }
-    }
-
-    private func resetLive() {
-        notices.removeAll()
-        pendingReveal = nil
-        flashPending.removeAll()
-        hoverLeft.removeAll()
-        hoverMoved.removeAll()
-        canvas.canvasInteracted.removeAll()
-        lastArrival = -10
-    }
-
-    func ensureLiveTimer() {
-        guard liveTimer == nil, !isClosing else { return }
-        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.liveTick() }
-        RunLoop.main.add(t, forMode: .common)
-        liveTimer = t
-    }
-
-    /// 挂着「有更新 · 换上」的卡：你松手（指针离开 1 秒、选项收起、引用发出去）了就换上
-    private func liveTick() {
-        let r = current
-        var changed = false
-        for id in r.allIDs + r.permIDs {
-            guard let st = r.states[id], st.hasPending, !isOperated(id, st) else { continue }
-            Log.info("AI 卡片：「\(r.cards[id]?.title ?? id)」你不操作了 → 换上挂着的\(st.pendingDrop != nil ? "撤回" : "新版")")
-            applyPending(id, in: r, seen: false)
-            changed = true
-        }
-        if !r.states.values.contains(where: { $0.hasPending }) {
-            liveTimer?.invalidate()
-            liveTimer = nil
-        }
-        if changed { notifyStateChanged(); flush(animated: true) }
-    }
-
-    private func addNotice(_ id: String, line: String, update: Bool) {
-        notices.removeAll { $0.id == id }
-        notices.append((id, line, update))
-    }
-
-    /// 已经露出来的、不在了的从底边那条里去掉；返回有没有变
-    @discardableResult
-    private func pruneNotices() -> Bool {
-        let r = current
-        let n0 = notices.count
-        notices.removeAll { n in
-            guard let st = r.states[n.id], st.dropped == nil, !st.stale else { return true }
-            return isOnScreen(n.id)
-        }
-        return notices.count != n0
-    }
-
-    /// 你滚了卡片栏：滚的时候露出来的卡算看过；底边那条里滚到了的去掉；该亮的亮
-    private func userScrolled() {
-        let r = current
-        var changed = false
-        for id in r.allIDs + r.permIDs {
-            guard let st = r.states[id], st.dropped == nil, st.seenVersion < st.version, isOnScreen(id) else { continue }
-            st.markSeen()
-            changed = true
-        }
-        if pruneNotices() { changed = true }
-        checkFlashes()
-        if changed { notifyStateChanged(); scheduleFlush() }
-    }
-
-    /// 滚动位置变了（程序滚的也算）
-    private func railScrolled() {
-        checkFlashes()
-        if pruneNotices() { scheduleFlush(); return }
-        // 底边那条的箭头跟着变方向（第一张从下面滚到了上面）
-        if let first = notices.first, let shown = rail.notice.model, rail.shown(first.id)?.above ?? shown.up != shown.up { scheduleFlush() }
-    }
-
-    /// 换了内容的卡露出来了就亮一下（减弱动态效果时不亮，照样记）
-    private func checkFlashes() {
-        for id in flashPending where isOnScreen(id) {
-            flashPending.remove(id)
-            flashLog.append(id)
-            if !AgentShellStyle.reduceMotion { rail.flash(id) }
-        }
-    }
-
-    /// 带你去看某一张（底边那条、进度里那件）：收成一行的展开、摞在下面的翻上来、用过的点开，滚过去、亮一下，算看过
-    func revealCard(_ id: String) {
-        let r = current
-        if folderMode {
-            guard r.states[id] != nil else { return }
-            openInFolder(id)
-            return
-        }
-        guard let st = r.states[id], let c = r.cards[id], !st.removed else { return }
-        if r.deckRows.contains(where: { $0.id == id }) {
-            // 在「处理过」里：点开那一行看原卡
-            r.openRow = id
-            pendingReveal = nil
-        } else if st.dropped != nil || st.stale || (c.isDecision && st.usedAt != nil) {
-            if st.dropped == nil { r.openUsed = id }
-        } else if r.deckOn, let i = r.deckQueue.firstIndex(of: id), r.deckQueue.count >= 2, !r.deckSpread {
-            // 压在一摞下面：翻到最上面
-            if i > 0 { r.deckQueue.remove(at: i); r.deckQueue.insert(id, at: 0) }
-            flashPending.insert(id)
-            pendingReveal = id
-        } else {
-            let n = r.allIDs.filter { r.cards[$0]?.isDecision == false && r.states[$0]?.dropped == nil && r.states[$0]?.stale == false }.count
-            let mode = railMode(r, results: n)
-            if !c.isDecision && mode == .rows { st.expanded = true } else { st.collapsed = false }
-            if !c.isDecision && mode == .pile { r.pileTop = id }
-            flashPending.insert(id)
-            pendingReveal = id
-        }
-        notices.removeAll { $0.id == id }
-        if st.markSeen() { notifyStateChanged() }
-        flush(animated: true)
-    }
-
-    /// 点了过程块里计划的第 i 件
-    private func planChipTapped(_ i: Int) {
-        let r = current
-        guard r.cardPlan.indices.contains(i) else { return }
-        let id = r.resolve(r.cardPlan[i].id)
-        guard r.cards[id] != nil else { return }      // 还在做，做完就出来
-        revealCard(id)
-    }
-
-    /// 排完位置：滚到要看的那张、露出来的亮一下、滚到了的从底边那条去掉
-    private func finishLiveLayout(animated: Bool) {
-        if let id = pendingReveal {
-            pendingReveal = nil
-            revealLog.append(id)
-            rail.reveal(id, animated: animated)
-        }
-        checkFlashes()
-        if pruneNotices() { scheduleFlush() }
-    }
-
-    /// 底边那条、提示里叫它什么
-    private static func cardName(_ c: AICard) -> String { c.title.isEmpty ? "一张卡" : c.title }
-
     // MARK: 卡片按钮
 
     private func railEvent(_ e: AgentRailEvent) {
@@ -1830,16 +1458,16 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         case .touched(let id):
             // 点了这张（卡片上任何地方）= 看过
             guard let st = r.states[id] else { return }
-            let had = notices.count
-            notices.removeAll { $0.id == id }
-            if st.markSeen() { notifyStateChanged(); flush(animated: true) } else if notices.count != had { scheduleFlush() }
+            let had = live.notices.count
+            live.notices.removeAll { $0.id == id }
+            if st.markSeen() { notifyStateChanged(); flush(animated: true) } else if live.notices.count != had { scheduleFlush() }
         case .hover(let id, let inside):
             let now = CACurrentMediaTime()
-            hoverMoved[id] = now        // 进来、出去都是指针动了
-            if !inside { hoverLeft[id] = now }
-            if r.states[id]?.hasPending == true { ensureLiveTimer() }
+            live.hoverMoved[id] = now        // 进来、出去都是指针动了
+            if !inside { live.hoverLeft[id] = now }
+            if r.states[id]?.hasPending == true { live.ensureLiveTimer() }
         case .pointerMoved(let id):
-            hoverMoved[id] = CACurrentMediaTime()
+            live.hoverMoved[id] = CACurrentMediaTime()
         case .fix(let id), .deckFix(let id):
             // 「改一下」：在卡片下面写标注，下次发话一起带上
             annotate(id)
@@ -1865,18 +1493,18 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             if r.openRow != nil { r.states[id]?.markSeen() }
             flush(animated: true)
         case .applyPending(let id):
-            applyPending(id, in: r, seen: true)
+            live.applyPending(id, in: r, seen: true)
             notifyStateChanged()
             flush(animated: true)
         case .userScrolled:
-            userScrolled()
+            live.userScrolled()
         case .noticeTap:
-            guard let n = notices.first else { return }
-            notices.removeFirst()
-            revealCard(n.id)
+            guard let n = live.notices.first else { return }
+            live.notices.removeFirst()
+            live.revealCard(n.id)
         case .bringBack:
             // 拿回来的排在这一轮的卡后面：带你去看第一张（摞起时翻到它）
-            if let first = bringBack(leftBehindIDs).first { revealCard(first) }
+            if let first = bringBack(leftBehindIDs).first { live.revealCard(first) }
         case .canvas(let id, let ev):
             canvas.canvasEvent(id, ev)
         }
@@ -1887,7 +1515,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let r = current
         r.pileTop = id
         r.states[id]?.markSeen()
-        notices.removeAll { $0.id == id }
+        live.notices.removeAll { $0.id == id }
         flush(animated: true)
     }
 
@@ -2026,7 +1654,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if st.deckPending != nil, a.kind != .open, a.kind != .copy { return }
         // 你按的是旧版本的按钮（新版挂在顶上还没换）：先换上新版、把改了啥摊开，请你再按一次；撤回了的不再执行
         if st.pendingCard != nil {
-            applyPending(id, in: r, seen: true)
+            live.applyPending(id, in: r, seen: true)
             st.recheck = true
             Log.info("AI 卡片：「\(card.title)」按的是旧版本的按钮 → 先换上新版，再按一次才执行")
             notifyStateChanged()
@@ -2034,7 +1662,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             return
         }
         if st.pendingDrop != nil {
-            applyPending(id, in: r, seen: true)
+            live.applyPending(id, in: r, seen: true)
             Log.info("AI 卡片：「\(card.title)」已经撤回了 → 收起，不执行")
             notifyStateChanged()
             flush(animated: true)
@@ -2221,7 +1849,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if let i = r.deckQueue.firstIndex(of: id) {
             r.deckQueue.remove(at: i)
             if r.deckQueue.count < 2 { r.deckSpread = false }
-            if i == 0, let next = r.deckQueue.first { pendingReveal = next }
+            if i == 0, let next = r.deckQueue.first { live.pendingReveal = next }
         }
         Log.info("AI 卡片：「\(c.title)」点了忽略 → 不拍板，进「用过的」")
         notifyStateChanged()
@@ -2867,8 +2495,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             isMain = false      // 关掉主会话 = 解除：之后长按又按判断接着问 / 新开
             Log.info("AI 卡片：关掉了主会话 → 解除锁定")
         }
-        liveTimer?.invalidate()
-        liveTimer = nil
+        live.liveTimer?.invalidate()
+        live.liveTimer = nil
         handoff.send(.closed)
         if let o = linkObserver { NotificationCenter.default.removeObserver(o); linkObserver = nil }
         deck.batch = nil         // 关掉了：还在撤销期里的不交出去（会话也跟着关）
@@ -4154,7 +3782,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         folderReading = id
         folderWasWaiting = false
         folderDismissed.remove(id)
-        notices.removeAll { $0.id == id }
+        live.notices.removeAll { $0.id == id }
         if found.state.markSeen() { notifyStateChanged() }
         flush(animated: true)
     }
@@ -4272,7 +3900,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         // 精简卡：只开一张（要你拍板的优先），没有栏头、用过的、底边那条
         // （自己展开的卡以前只开一张；现在和完整卡一样全摆出来）
         // 底边那条：新到的 / 看过的卡在看不见的地方更新了
-        let ns = notices.filter { n in r.states[n.id].map { $0.dropped == nil && !$0.stale } ?? false }
+        let ns = self.live.notices.filter { n in r.states[n.id].map { $0.dropped == nil && !$0.stale } ?? false }
         if let first = ns.first, let last = ns.last {
             let up = rail.shown(first.id)?.above ?? rail.pileTopID.flatMap { rail.shown($0)?.above } ?? false
             m.notice = AgentRailModel.Notice(text: ns.allSatisfy(\.update) ? "更新了 \(ns.count) 张" : "新到 \(ns.count) 条", line: last.line, up: up)
@@ -4555,7 +4183,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             rail.window.orderOut(nil)
             lastRail = nil
         }
-        if showRail { finishLiveLayout(animated: anim) }
+        if showRail { live.finishLiveLayout(animated: anim) }
 
         // 窗口的阴影按新的内容重算（动画走完再算一次）
         window.refreshShadow(settle: anim ? AIMotion.resize + 0.08 : 0)
@@ -4691,4 +4319,10 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     var enlarge: AgentCanvasEnlarge? { canvas.enlarge }
     func toggleEnlarge(_ id: String) { canvas.toggleEnlarge(id) }
     var batchTimes: (first: CFTimeInterval, due: CFTimeInterval, count: Int)? { deck.batchTimes }
+    var notices: [(id: String, line: String, update: Bool)] { live.notices }
+    var flashLog: [String] { live.flashLog }
+    var revealLog: [String] { live.revealLog }
+    func isOnScreen(_ id: String) -> Bool { live.isOnScreen(id) }
+    func isOperated(_ id: String, _ st: AICardState) -> Bool { live.isOperated(id, st) }
+    func hoverHolds(_ id: String) -> Bool { live.hoverHolds(id) }
 }

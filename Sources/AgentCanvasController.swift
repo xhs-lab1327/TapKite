@@ -48,6 +48,7 @@ final class AgentCanvasController {
     /// 新版画布在离屏查完了：过了 → 记成查过、按边做边报的规矩换上（在操作时挂「有更新 · 换上」）；没过 → 交回改（最多 2 轮），
     /// 还不行就留着旧的（账本里说一声）
     private func canvasPrechecked(_ c: AICard, _ report: AICanvasReport) {
+        let shell = shell     // 办的过程中别让外壳先没了
         guard !shell.isClosing, canvasPrechecks[c.id] == c, let nc = c.view?.canvas else { return }   // 又来了更新的一版：以那版为准
         canvasPrechecks[c.id] = nil
         guard let r = shell.rounds.last(where: { $0.states[c.id] != nil }), let st = r.states[c.id], st.dropped == nil, !st.stale else { return }
@@ -55,7 +56,7 @@ final class AgentCanvasController {
             st.canvasPassed.insert(nc.checkKey)
             st.canvasNote = nil
             canvasUpdateRounds[c.id] = nil
-            let landed = shell.liveUpdate(c, in: r)
+            let landed = shell.live.liveUpdate(c, in: r)
             r.states[landed]?.canvasPassed.insert(nc.checkKey)     // 拍过板的：更正卡用的也是这一版
             Log.info("AI 卡片：「\(c.title)」新版画布查过了 → 换上")
             shell.notifyStateChanged()
@@ -112,7 +113,7 @@ final class AgentCanvasController {
             toggleEnlarge(id)
         case .interact:
             canvasInteracted[id] = CACurrentMediaTime()
-            if st.hasPending { shell.ensureLiveTimer() }
+            if st.hasPending { shell.live.ensureLiveTimer() }
         }
     }
 
