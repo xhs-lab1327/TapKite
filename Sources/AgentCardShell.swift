@@ -263,6 +263,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var opener = AgentCardOpener(self)
     private(set) lazy var repair = AgentBlockRepair(self)
     private(set) lazy var canvas = AgentCanvasController(self)
     private(set) lazy var insert = AgentInsertController(self)
@@ -360,7 +361,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         window.contentHit = { [weak self] p in self?.hits(p) ?? false }
         rail.window.contentHit = { [weak self] p in self?.hits(p) ?? false }
         linkObserver = AICardLinks.observe(conversation: { [weak self] in self?.conversationKey }, origin: self) { [weak self] e in
-            self?.linkChangedElsewhere(e)
+            self?.opener.linkChangedElsewhere(e)
         }
         root.wantsLayer = true
         window.contentView = root
@@ -2082,7 +2083,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             Log.info("AI 卡片：「\(card.title)」点了「\(a.title)」→ 交回 Agent")
             send(AICardProtocol.actionMessage(card: card, key: key, action: a, extra: toneExtra(card, st)), label: Self.actionLabel(card, a))
         case .open:
-            open(a, card: id, key: key)
+            opener.open(a, card: id, key: key)
         case .copy:
             Self.copy(a.text ?? card.draftText(tone: st.tone))       // 草稿卡复制的是现在选中的语气那段
             st.done.insert(key)
@@ -2456,185 +2457,12 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     // MARK: 打开（只开白名单里的，见设计稿「安全」）与 TapKite 自己办的（tapkite://）
 
-    /// 「打开」按钮的目标归哪类：系统去打开的（网址、文件、应用）、TapKite 自己办的（tapkite://）、不打开的
-    enum OpenTarget: Equatable {
-        /// http / https 网址、mailto:、message:（邮件里的一封信）
-        case web(URL)
-        /// 存在的文件 / 文件夹
-        case file(URL)
-        /// 「应用程序」（/Applications、/System/Applications、~/Applications）里的应用
-        case app(URL)
-        /// 脚本、可执行文件、别处的应用、安装包等：不打开，只在访达里显示出来
-        case reveal(URL)
-        /// 文件已经不在了
-        case missing(String)
-        /// tapkite://…：不交给系统，是 TapKite 自己办的一件事（回到那份对话、不再提醒、停用任务…），交给 AICardLinks 登记的那个去办，
-        /// 办完按结果改那一行（见 AICardLinks.press）
-        case tapkite(String)
-        /// 别的协议 / 看不懂：不打开
-        case refused(String)
-    }
-
-    /// 真去办，办完报结果（演示 / 测试换成记一笔）：系统打开的报 .navigated（外壳不看）；tapkite:// 交给 AICardLinks.shared ——
-    /// 上层（main.swift）在那里登记了每种地址怎么办，外壳不认识后台整理、任务调度这些
-    static var performOpen: (OpenTarget, @escaping (AICardLinkOutcome) -> Void) -> Void = { t, done in
-        switch t {
-        case .web(let u), .file(let u), .app(let u): NSWorkspace.shared.open(u); done(.navigated)
-        case .reveal(let u): NSWorkspace.shared.activateFileViewerSelecting([u]); done(.navigated)
-        case .missing: done(.failed("找不到了"))
-        case .refused: done(.failed("不打开这个地址"))
-        case .tapkite(let link): AICardLinks.shared.perform(link, done)
-        }
-    }
-
-    /// 是文件路径（/…、~/…、file://…）就给展开后的路径
-    static func filePath(_ raw: String?) -> String? {
-        guard let t = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
-        if t.hasPrefix("/") || t.hasPrefix("~") { return (t as NSString).expandingTildeInPath }
-        if t.lowercased().hasPrefix("file:") { return URL(string: t).map(\.path).flatMap { $0.isEmpty ? nil : $0 } ?? "" }
-        return nil
-    }
-
-    static func classifyOpen(_ raw: String?) -> OpenTarget {
-        guard let t = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return .refused("") }
-        if let p = filePath(t) {
-            guard !p.isEmpty else { return .refused(t) }
-            let url = URL(fileURLWithPath: p).standardizedFileURL
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { return .missing(url.path) }
-            return classifyFile(url, isDir: isDir.boolValue)
-        }
-        guard let u = URL(string: t), let scheme = u.scheme?.lowercased() else {
-            // 没写协议的网址（example.com/a）当 https
-            if !t.contains(" "), let u = URL(string: "https://" + t), let h = u.host, h.contains(".") { return .web(u) }
-            return .refused(t)
-        }
-        switch scheme {
-        case "http", "https": return (u.host ?? "").isEmpty ? .refused(t) : .web(u)
-        case "mailto", "message": return .web(u)
-        case _ where AICardLinks.isLink(t): return .tapkite(t)
-        default: return .refused(t)
-        }
-    }
-
-    /// 能跑起来的东西（按扩展名）：脚本、终端 / 自动操作 / 快捷指令、安装包、插件、描述文件、指向别处的链接文件……
-    private static let runnableExtensions: Set<String> = [
-        "sh", "bash", "zsh", "csh", "tcsh", "ksh", "fish", "command", "tool", "terminal", "workflow", "action", "shortcut",
-        "scpt", "scptd", "applescript", "py", "rb", "pl", "php", "js", "jar", "pkg", "mpkg", "prefpane", "saver",
-        "qlgenerator", "mdimporter", "kext", "systemextension", "plugin", "bundle", "osax", "xpc", "dylib", "so",
-        "mobileconfig", "configprofile", "webloc", "inetloc", "fileloc", "exe", "bat", "cmd", "ps1", "vbs",
-    ]
-
-    static func classifyFile(_ url: URL, isDir: Bool) -> OpenTarget {
-        let real = url.resolvingSymlinksInPath()
-        let p = real.path
-        let ext = real.pathExtension.lowercased()
-        let parents = real.pathComponents.dropLast().map { $0.lowercased() }
-        if parents.contains(where: { $0.hasSuffix(".app") }) { return .reveal(real) }      // 应用包里面的东西
-        if ext == "app" {
-            let roots = ["/Applications/", "/System/Applications/", NSHomeDirectory() + "/Applications/"]
-            return roots.contains { p.hasPrefix($0) } ? .app(real) : .reveal(real)
-        }
-        if runnableExtensions.contains(ext) { return .reveal(real) }
-        if let type = try? real.resourceValues(forKeys: [.contentTypeKey]).contentType,
-           [UTType.executable, .script, .shellScript, .unixExecutable, .applicationBundle].contains(where: { type.conforms(to: $0) }) {
-            return .reveal(real)
-        }
-        if !isDir && ext.isEmpty && FileManager.default.isExecutableFile(atPath: p) { return .reveal(real) }
-        return .file(real)
-    }
-
-    private func open(_ a: AICardAction, card id: String, key: String) {
-        let t = Self.classifyOpen(a.url)
-        switch t {
-        case .tapkite:
-            pressLink(id, key: key, action: a)
-            return
-        case .web, .file, .app:
-            break
-        case .reveal(let u):
-            Log.info("AI 卡片：「打开」的是能运行的东西，不打开，只在访达里显示：\(u.lastPathComponent)")
-        case .missing(let p):
-            Log.info("AI 卡片：要打开的文件不在了：\(p)")
-            existsCache[p] = (false, Date())
-            current.states[id]?.missing.insert(key)
-            flush(animated: true)
-        case .refused(let s):
-            Log.info("AI 卡片：不打开这个地址（只开网址、mailto:、message:、文件和「应用程序」里的应用）：\(s.prefix(120))")
-        }
-        Self.performOpen(t) { _ in }
-    }
-
-    /// TapKite 自己办的按钮（tapkite://）和它办成以后的「撤销」：交给同一个入口（performOpen → AICardLinks），按结果改这张卡的状态
-    /// （AICardLinks.press：在办的、办成了的不再办）。卡片属于一份对话记录时办完发通知，设置页里开着同一份的跟上
-    private func pressLink(_ id: String, key: String, action a: AICardAction) {
-        let r = current
-        guard let card = r.cards[id], let st = r.states[id] else { return }
-        let undo = a.tapkite == .undoLink
-        let wasUsed = st.usedAt != nil
-        let sync = conversationKey.map { (conversation: $0, origin: ObjectIdentifier(self)) }
-        let handled = AICardLinks.press(card: card, state: st, key: key, action: a, sync: sync,
-                                        perform: { link, done in Self.performOpen(.tapkite(link), done) }) { [weak self, weak st] outcome in
-            guard let self, let st, !self.isClosing else { return }
-            if let o = outcome {
-                Log.info("AI 卡片：「\(card.title)」\(undo ? "撤销" : "点了")「\(a.title)」→ " + Self.describe(o))
-                // 决策卡上了结了（停用任务这类）= 拍了板：和按了用完它的按钮一样，0.4 秒后收进「用过的」
-                if !wasUsed, st.usedAt != nil {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + M.usedDelay + 0.02) { [weak self] in self?.flush(animated: true) }
-                }
-            }
-            self.notifyStateChanged()
-            self.flush(animated: true)
-        }
-        if handled, st.busy.contains(key) { Log.info("AI 卡片：「\(card.title)」\(undo ? "撤销" : "点了")「\(a.title)」→ 交给 TapKite 自己办") }
-    }
-
-    /// 日志里那半句
-    private static func describe(_ o: AICardLinkOutcome) -> String {
-        switch o {
-        case .navigated: return "去了别处，这一行不变"
-        case .done(let line, let settles, let undo): return "办成了（\(line)）" + (settles ? "，这件了结" : "") + (undo != nil ? "，能撤销" : "")
-        case .failed(let why): return "没办成：\(why)"
-        }
-    }
-
-    /// 同一份对话记录在别处（设置页）点了 tapkite:// 按钮：同一个结果记进这里那张卡的状态，重画；之后照旧存回记录
-    private func linkChangedElsewhere(_ e: AICardLinkEvent) {
-        guard !isClosing, let r = rounds.last(where: { $0.states[e.card] != nil }), let c = r.cards[e.card], let st = r.states[e.card] else { return }
-        let wasUsed = st.usedAt != nil
-        e.apply(to: st, card: c)
-        Log.info("AI 卡片：「\(c.title)」在别处\(e.undo ? "撤销了" : "点了")一个按钮 → 这里跟上（" + Self.describe(e.outcome) + "）")
-        if !wasUsed, st.usedAt != nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + M.usedDelay + 0.02) { [weak self] in self?.flush(animated: true) }
-        }
-        notifyStateChanged()
-        flush(animated: true)
-    }
-
     /// 卡片上的按钮和 key（"a<i>" / "o<i>:<j>" / "r<i>:<j>"）
     static func keyedActions(_ c: AICard) -> [(key: String, action: AICardAction)] {
         var out = c.actions.enumerated().map { (key: "a\($0.offset)", action: $0.element) }
         for (i, o) in c.options.enumerated() { for (j, a) in o.actions.enumerated() { out.append((key: "o\(i):\(j)", action: a)) } }
         for (i, r) in c.rows.enumerated() { for (j, a) in r.actions.enumerated() { out.append((key: "r\(i):\(j)", action: a)) } }
         return out
-    }
-
-    private var existsCache: [String: (ok: Bool, at: Date)] = [:]
-
-    /// 画卡片时查一下「打开」的文件还在不在（2 秒内查过的不再查）
-    private func checkMissing(_ c: AICard, _ st: AICardState) {
-        var miss = Set<String>()
-        for (key, a) in Self.keyedActions(c) where a.kind == .open {
-            guard let p = Self.filePath(a.url), !p.isEmpty else { continue }
-            let now = Date()
-            let ok: Bool
-            if let e = existsCache[p], now.timeIntervalSince(e.at) < 2 { ok = e.ok } else {
-                ok = FileManager.default.fileExists(atPath: p)
-                existsCache[p] = (ok, now)
-            }
-            if !ok { miss.insert(key) }
-        }
-        if miss != st.missing { st.missing = miss }
     }
 
     static func copy(_ text: String) {
@@ -4476,7 +4304,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         m.floor = floor
         m.list = AgentFolderSort.list(picked: r.folderTab, tasks: folderTasks(), planned: r.cardPlan.count, items: items, reading: folderReading)
         if let id = folderReading, let (c, st, mine) = folderLookup(id) {
-            checkMissing(c, st)
+            opener.checkMissing(c, st)
             let perm = r.permIDs.contains(id)
             let place = AgentFolderSort.place(c, st, used: folderUsed(st, now), permission: perm)
             var mode: AICardView.Mode = .full
@@ -4550,7 +4378,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         func used(_ st: AICardState) -> Bool { st.busy.isEmpty && (st.usedAt.map { now.timeIntervalSince($0) >= M.usedDelay } ?? false) }
         func entry(_ id: String, mode: AICardView.Mode) -> AgentRailEntry? {
             guard let c = r.cards[id], let st = r.states[id] else { return nil }
-            checkMissing(c, st)
+            opener.checkMissing(c, st)
             return AgentRailEntry(id: id, card: c, state: st, mode: mode, previousRound: carried.contains(id),
                                   unseen: mode != .readOnly && st.isUnseen)
         }
@@ -5050,6 +4878,12 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     // MARK: 给测试和别处留着的名字（真身在各自的类型里）
 
+    typealias OpenTarget = AgentOpenRules.OpenTarget
+    static var performOpen: (OpenTarget, @escaping (AICardLinkOutcome) -> Void) -> Void {
+        get { AgentOpenRules.performOpen }
+        set { AgentOpenRules.performOpen = newValue }
+    }
+    static func classifyOpen(_ raw: String?) -> OpenTarget { AgentOpenRules.classifyOpen(raw) }
     func handleLocalCommand(_ text: String) -> Bool { insert.handleLocalCommand(text) }
     var enlarge: AgentCanvasEnlarge? { canvas.enlarge }
     func toggleEnlarge(_ id: String) { canvas.toggleEnlarge(id) }
