@@ -172,4 +172,8 @@ extension MemoryDream {
                                    undo: undo, session: session, agent: agent, state: state, history: history, store: store, budget: budget,
                                    withoutAgent: withoutAgent, now: now, repairs: repairs, remarks: remarks, beforeSave: beforeSave)
     }
+
+    static func scope(privateDirectory: ACPPrivateDirectory, offLimits: [String] = []) -> DreamScope {
+        DreamRound.scope(privateDirectory: privateDirectory, offLimits: offLimits)
+    }
 }

@@ -43,4 +43,22 @@ enum DreamFinishRules {
         "还没做完，接着做（读过的不用重读）：\n" + gaps.map { "- \($0)\n" }.joined()
             + "补完把 daily.json 里对应的部分写上（已经写好的留着），最后只回一句「写好了」。"
     }
+
+    /// 停下来的时候要不要数一遍、缺了再追一句：正常说完的才追，最多追 DreamBudget.maxNudges 句
+    static func mayNudge(_ why: String, nudges: Int, budget: DreamBudget) -> Bool { why == "end_turn" && nudges < budget.maxNudges }
+
+    /// 这一轮怎么结束的。日报没交回（没写 daily.json、写坏了）也算没正常结束：以前照样拿记录拼一份「你说：… / 助手最后说：…」的日报、把这一轮记成做完，
+    /// 那几份对话再没人整理，那段时间找过你的消息也再没人看
+    static func ending(_ why: String, delivered: Bool, said: String) -> String {
+        if why == "end_turn", !delivered, !said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "no_report" }
+        return why
+    }
+
+    /// 正常结束：它说完了，日报也交回来了
+    static func succeeded(_ why: String, delivered: Bool) -> Bool { why == "end_turn" && delivered }
+
+    /// 没做成的一轮，临时目录里的材料清不清：被撤回的、没保存记录的、后端不许的、会话都没建起来的清掉；别的留着排查
+    static func dropsMaterials(revoked: Bool, keepHistory: Bool, blocked: Bool, hasSession: Bool) -> Bool {
+        revoked || !keepHistory || blocked || !hasSession
+    }
 }

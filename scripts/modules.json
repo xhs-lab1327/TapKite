@@ -79,6 +79,7 @@
         "DreamPrompt.swift",
         "DreamPublisher.swift",
         "DreamReport.swift",
+        "DreamRound.swift",
         "DreamRunNotes.swift",
         "DreamRunRules.swift",
         "DreamSayRules.swift",

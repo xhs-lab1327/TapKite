@@ -1,28 +1,5 @@
 import Cocoa
 
-/// 后台整理只需要单轮会话的这部分能力。测试可注入不接触后端的本地会话。
-protocol DreamSession: AnyObject {
-    var id: String { get }
-    var onEvent: ((AgentEvent) -> Void)? { get set }
-    var onPermission: ((AgentPermissionRequest, @escaping (String?) -> Void) -> Void)? { get set }
-    func send(_ text: String, images: [String])
-    func cancel()
-    func close()
-    func forgetDream()
-}
-
-extension AgentSession: DreamSession {
-    func forgetDream() { ACPRewriter.shared.forgetSession(agent: agent, sessionId: id, unattended: true) }
-}
-
-private extension DreamSession {
-    /// 不留的会话在 close 时已经按后端能力请求清理。只有原定保留、却没留下对话的才另外请求一次。
-    func closeDream(kept: Bool, recorded: Bool = false) {
-        close()
-        if kept && !recorded { forgetDream() }
-    }
-}
-
 /// 后台整理：每天在设定的钟点之后、用户第一次空闲 10 分钟且没有对话在跑时，开一个无人值守的 Agent 会话，分六步：
 /// 1. 记忆：把值得留下的写进 ~/tapkite/memory（分层见 AgentMemory），重复走过、用户认可的流程打包成技能草稿；
 /// 2. 事项：把新对话归到 ~/tapkite/matters 里已有的事项上或新建，改写四段讲法（遇到的问题 → 想做到什么样 → 怎么做 → 结果和收益）、追加进度、
@@ -112,14 +89,14 @@ final class MemoryDream: ObservableObject {
     var lastRun: Date? { state.lastRun }
     private var timer: Timer?
     /// 中途关闭再开启记录保存时，当前手动轮次不补建对话。覆盖收尾期间，且不延长观察者的生命周期。
-    private weak var currentAccess: RunAccess?
+    private weak var currentAccess: DreamRunAccess?
     var manualHistoryPaused: Bool {
         guard running, let access = currentAccess else { return false }
         return access.manual && !access.keepHistory
     }
     /// 尚在等待扫描或预检的轮次。取消后迟到的回调不能释放新一轮的运行标志。
-    private var waiting: RunAccess?
-    private var active: Active?
+    private var waiting: DreamRunAccess?
+    private var active: DreamRound?
 
     private var state: DreamState {
         get { DreamStateStore.readState() }
@@ -209,7 +186,7 @@ final class MemoryDream: ObservableObject {
     /// catchUp：补跑（错过了钟点、回来就整理的那一次）：开始了会话就记下今天补过；跑完时你正在用电脑，汇报先以圆点放在右上角
     func run(manual: Bool, catchUp: Bool = false) {
         guard !running else { Log.info("后台整理：已经在跑了"); return }
-        let access = RunAccess(manual: manual)
+        let access = DreamRunAccess(manual: manual, keepHistory: Settings.shared.keepHistory)
         guard permitted(access) else { return }
         manualRunStoppedForScope = false
         currentAccess = access
@@ -245,7 +222,7 @@ final class MemoryDream: ObservableObject {
     }
 
     /// 算这一轮做什么、开会话（或不开）。external：其它项目这段时间的摘录（关着为 nil）
-    private func proceed(_ access: RunAccess, catchUp: Bool, now: Date, external: AgentActivity?) {
+    private func proceed(_ access: DreamRunAccess, catchUp: Bool, now: Date, external: AgentActivity?) {
         let manual = access.manual
         guard permitted(access) else { return }
         let st = state
@@ -321,123 +298,34 @@ final class MemoryDream: ObservableObject {
     private func recordBlock(_ reason: String, manual: Bool, preflight: Bool) {
         let last = state.attempts
         recordFailure(reason, preflight: preflight, now: clock())
-        if manual || last?.lastError != reason || last?.day != state.attempts?.day {
+        if DreamRunRules.tellsBlock(reason, manual: manual, last: last, day: state.attempts?.day) {
             notify("后台整理：\(reason)")
         }
     }
 
     // MARK: 一轮会话
 
-    /// 每轮持有独立的准入状态。扫描或预检期间即使先关再开，也不能把旧轮次继续发出去。
-    private final class RunAccess {
-        let manual: Bool
-        /// 手动整理可以继续写日报。保存记录一旦关闭，重新开启只对下一轮生效。
-        var keepHistory = Settings.shared.keepHistory
-        var scanProgress: Progress?
-        var scanning: AgentSessionsConfig?
-        var activity: AgentActivity?
-        var revoked = false
-        var stopReason: String { manual ? MemoryDream.scopeChanged : MemoryDream.automaticDisabled }
-        var observers: [NSObjectProtocol] = []
-
-        init(manual: Bool) { self.manual = manual }
-        func stopObserving() {
-            observers.forEach(NotificationCenter.default.removeObserver)
-            observers.removeAll()
-        }
-        deinit { stopObserving() }
-    }
-
-    private final class Active {
-        let plan: DreamRoundPlan
-        let stamp: String
-        let dir: URL
-        let agent: RewriteAgent
-        let access: RunAccess
-        var manual: Bool { access.manual }
-        /// 补跑的那一次（跑完时你正在用电脑，汇报先放在右上角）
-        var catchUp = false
-        /// 记忆整理前的提交
-        var base = ""
-        var drafts: [String: Date] = [:]
-        var before: [String: Matter] = [:]
-        var written = 0
-        var earlier = 0
-        var scope: DreamScope
-        var session: DreamSession?
-        /// 建会话时传给 ACP 的值。收尾时设置可能已经变了。
-        var keepSession = false
-        var text = ""
-        var tools: [String: DreamToolUse] = [:]
-        var toolOrder: [String] = []
-        var requests: [DreamToolUse] = []
-        var meter = CheckMeter()
-        var watch: DreamWatch
-        var stopReason: String?
-        var timer: Timer?
-        var done = false
-        /// 设置里选的后端（和 agent 不一样 = 这一轮换了一个：日报里说一句是谁整理的）
-        var preferred: RewriteAgent?
-        /// 做完一轮还缺东西、追了几句让它接着做（DreamBudget.maxNudges）；每次缺的是什么（进运行明细）
-        var nudges = 0
-        var nudgeNotes: [String] = []
-
-        init(plan: DreamRoundPlan, stamp: String, dir: URL, agent: RewriteAgent, access: RunAccess, scope: DreamScope, now: Date) {
-            self.plan = plan; self.stamp = stamp; self.dir = dir; self.agent = agent; self.access = access; self.scope = scope
-            watch = DreamWatch(started: now)
-        }
-
-        func discardExcerpt() {
-            if plan.external?.isEmpty == false, scope.privateDirectory?.isValid == true {
-                DreamMaterials.discardAgentsFile(in: dir)
-            }
-        }
-
-        func discardMaterials() {
-            if scope.privateDirectory?.isValid == true { try? FileManager.default.removeItem(at: dir) }
-        }
-    }
-
-    /// 允许写的范围：记忆、事项、技能草稿、日报 / 周报、这一轮的临时目录；offLimits：不许看的（「其它项目的进展」里没勾的项目）
-    static func scope(privateDirectory: ACPPrivateDirectory, offLimits: [String] = []) -> DreamScope {
-        let r = ReportStore.shared
-        return DreamScope(allowed: [AgentMemory.memoryDir.path, MatterStore.shared.dir.path, AgentMemory.draftsDir.path,
-                                    r.dailyDir.path, r.weeklyDir.path],
-                          root: AgentMemory.root.path, offLimits: offLimits, privateDirectory: privateDirectory)
-    }
-
     /// 创建会话也是异步的。回到主线程后，发送前用当前设置核对整份摘录。
     func sendIfAllowed(_ external: AgentActivity?, manual: Bool, send: () -> Void) -> Bool {
-        if let external, !external.isEmpty, !external.permitted(by: AgentSessionsConfig.load()) { return false }
-        guard manual || canRunAutomatic() else { return false }
+        guard DreamRunRules.maySend(external, manual: manual, canRunAutomatic: canRunAutomatic, config: AgentSessionsConfig.load) else { return false }
         send()
         return true
     }
-    private static let automaticDisabled = "自动整理范围已改变，已停止本轮整理"
-    private static let scopeChanged = "其它项目的范围已更改，已停止本轮整理"
 
     /// 已发出的内容无法收回。这里只停止后续工作，不把被撤销的一轮当成失败重试。
-    private func permitted(_ access: RunAccess) -> Bool {
+    private func permitted(_ access: DreamRunAccess) -> Bool {
         guard !access.revoked else { return false }
         if !Settings.shared.keepHistory { access.keepHistory = false }
-        if !access.manual && !canRunAutomatic() {
-            revoke(access)
-        } else if let scan = access.scanning, scan.enabled {
-            // 扫描还没交回摘录时，只要原范围有缩小就丢弃这一轮。单纯新增或标记已看不影响。
-            let current = AgentSessionsConfig.load()
-            if !current.enabled || !Set(scan.agents).isSubset(of: current.agents) || !Set(scan.projects).isSubset(of: current.projects) {
-                revoke(access)
-            } else if scan.firstOn == nil, current.firstOn != nil {
-                // 首次发现刚选入的项目也要覆盖，哪怕扫描启动时还没有名单。
-                access.scanning = current
-            }
-        } else if let activity = access.activity, !activity.isEmpty, !activity.permitted(by: AgentSessionsConfig.load()) {
-            revoke(access)
+        switch DreamRunRules.review(manual: access.manual, canRunAutomatic: canRunAutomatic, scanning: access.scanning, activity: access.activity,
+                                    config: AgentSessionsConfig.load) {
+        case .allowed: break
+        case .rescoped(let current): access.scanning = current
+        case .revoked: revoke(access)
         }
         return !access.revoked
     }
 
-    private func revoke(_ access: RunAccess) {
+    private func revoke(_ access: DreamRunAccess) {
         guard !access.revoked else { return }
         // 先使本轮失效，再通知。快速重新勾选或重复通知不会复活它，也不会重复提示。
         access.revoked = true
@@ -446,11 +334,11 @@ final class MemoryDream: ObservableObject {
         if let a = active, a.access === access { a.discardExcerpt() }
         if access.manual {
             manualRunStoppedForScope = true
-            notify(Self.scopeChanged)
+            notify(DreamRunAccess.scopeChanged)
         }
     }
 
-    private func observeAccess(_ access: RunAccess) {
+    private func observeAccess(_ access: DreamRunAccess) {
         // 设置变更在主线程立即处理；其它线程的通知不跨线程读取设置或操作会话。
         for name in [UserDefaults.didChangeNotification, AgentSessionsConfig.changed] {
             let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self, weak access] _ in
@@ -459,8 +347,8 @@ final class MemoryDream: ObservableObject {
                     if self.waiting === access {
                         self.waiting = nil
                         self.running = false
-                    } else if let a = self.active, a.access === access, a.timer != nil {
-                        self.stop(a, why: access.stopReason)
+                    } else if let a = self.active, a.access === access, a.isWatching {
+                        a.stop(why: access.stopReason)
                     }
                 }
                 if Thread.isMainThread { review() } else { DispatchQueue.main.async(execute: review) }
@@ -469,18 +357,7 @@ final class MemoryDream: ObservableObject {
         }
     }
 
-    /// 和看门狗共用一个停止流程。先取消，等当前轮安静下来再提交已经发生的改动。
-    private func stop(_ a: Active, why: String) {
-        guard !a.done, a.stopReason == nil else { return }
-        a.stopReason = why
-        guard let session = a.session else { finish(a, why: why); return }
-        session.cancel()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self, weak a] in
-            if let self, let a { self.finish(a, why: why) }
-        }
-    }
-
-    private func startSession(_ plan: DreamRoundPlan, agent: RewriteAgent, preferred: RewriteAgent, access: RunAccess, catchUp: Bool) {
+    private func startSession(_ plan: DreamRoundPlan, agent: RewriteAgent, preferred: RewriteAgent, access: DreamRunAccess, catchUp: Bool) {
         let manual = access.manual
         let all = history().conversations
         guard permitted(access) else { running = false; return }
@@ -492,36 +369,25 @@ final class MemoryDream: ObservableObject {
             if manual { notify("这次整理没开始，无法创建临时目录。") }
             return
         }
-        let a = Active(plan: plan, stamp: stamp, dir: dir, agent: agent, access: access,
-                       scope: Self.scope(privateDirectory: privateDirectory, offLimits: DreamProjectRules.projectOffLimits(AgentSessionsConfig.load(), skipped: plan.external?.skipped.map(\.root) ?? [],
-                                                                         matters: plan.matters)), now: Date())
+        let host = DreamRound.Host(
+            budget: { [weak self] in self?.budget ?? DreamBudget() },
+            permitted: { [weak self] in self?.permitted(access) ?? false },
+            revoke: { [weak self] in self?.revoke(access) },
+            send: { [weak self] in self?.sendIfAllowed(plan.external, manual: manual, send: $0) ?? false },
+            started: { [weak self] in self?.markCatchUp(catchUp, now: plan.now) },
+            finish: { [weak self] in self?.finish($0, why: $1, blocked: $2) })
+        let a = DreamRound(plan: plan, stamp: stamp, dir: dir, agent: agent, access: access,
+                           scope: DreamRound.scope(privateDirectory: privateDirectory, offLimits: DreamProjectRules.projectOffLimits(AgentSessionsConfig.load(), skipped: plan.external?.skipped.map(\.root) ?? [],
+                                                                                                                                     matters: plan.matters)), now: Date(), host: host)
         a.catchUp = catchUp
         a.preferred = preferred
-        // 摘录里标了「可以查证」的项目：只读核实的预算按个数另加一点（整轮的总时长不变）
-        a.meter = CheckMeter(projects: plan.verifiable, budget: budget)
         active = a
-        // 平时每一轮对话有改动就各自提交（来源账本）：先把手上还没提交的提交掉，整理结束前不再插别的提交
-        MemorySourceHooks.dreamWillStart()
-        let snapshot = AgentMemory.commit("整理前快照 \(stamp)")
-        a.base = snapshot ?? AgentMemory.git("rev-parse", "--short", "HEAD").out
-        a.drafts = DreamInspector.draftSnapshot()
-        // 事项也先提交一次（用户可能手改过），再记下整理前的样子：日报里「今天有进展的事项」、哪几段今天改写了都按前后比
-        let matters = MatterStore.shared
-        matters.writeIndex()
-        matters.commit("整理前快照 \(stamp)")
-        a.before = matters.snapshot()
+        a.snapshot()
         Log.info("后台整理：开始（\(plan.fresh.count) 份新对话，没办完的细看 \(plan.reviewed.count) 件、按记录列 \(plan.overflow.count) 件，"
                  + "要核实的事项 \(plan.due.count) 件，\(agent.displayName)，材料在 \(dir.path)）")
         // 上面的 git 调用会转动主线程的 RunLoop，期间可能关掉自动整理或缩小项目范围。
         guard permitted(access) else { finish(a, why: access.stopReason); return }
-        // 看门狗：墙上时间，每 30 秒看一次（电脑睡醒后第一次看就知道超时了）
-        a.timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self, weak a] _ in
-            guard let self, let a, !a.done, a.stopReason == nil else { return }
-            guard self.permitted(a.access) else { self.stop(a, why: a.access.stopReason); return }
-            guard let why = a.watch.check(Date(), budget: self.budget) else { return }
-            Log.info("后台整理：\(DreamSchedule.reason(why, budget: self.budget))")
-            self.stop(a, why: why)
-        }
+        a.startWatching()
         let keep = access.keepHistory
         a.keepSession = keep
         openSession(agent, privateDirectory, keep) { [weak self, weak a] r in
@@ -529,136 +395,28 @@ final class MemoryDream: ObservableObject {
                 if case .success(let s) = r { s.closeDream(kept: keep) }
                 return
             }
-            guard self.permitted(a.access) else {
-                // 会话已建立时仍由 finish 统一关闭、解绑并释放来源账本。
-                if case .success(let session) = r { a.session = session }
-                self.finish(a, why: a.access.stopReason)
-                return
-            }
-            switch r {
-            case .failure(let e):
-                Log.info("后台整理：会话没建起来（\(e.localizedDescription)）")
-                self.finish(a, why: "会话没建起来（\(e.localizedDescription)）", blocked: (e as? ACPRewriteError)?.unattendedBlock)
-            case .success(let s):
-                a.session = s
-                // 初次协商只能看到空目录。确认权限和本轮目录身份后，才在里面写入对话和项目摘录。
-                guard privateDirectory.isValid, (try? FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty) == true else {
-                    self.finish(a, why: "本轮临时目录已改变")
-                    return
-                }
-                let prep = DreamMaterials.prepare(plan, dir: dir, all: all, skip: Self.skipApps)
-                guard prep.agentsReady else {
-                    self.finish(a, why: "无法写入其它项目摘录")
-                    return
-                }
-                a.written = prep.written
-                a.earlier = prep.earlier
-                // 来源账本：这个会话写的记作后台整理；整理记录收尾时才建，到时再补上记录 id
-                MemorySourceHooks.describe(s.id, MemorySourceOrigin(kind: .dream, backend: agent.displayName, session: s.id,
-                                                                    excerpt: DreamText.title(now: plan.now)), true)
-                // 没人看着：权限请求按 DreamPolicy 自动答（只放行写允许的目录；可能对外的拒；看别处要过预算）
-                s.onPermission = { [weak self, weak a] req, reply in
-                    guard let self, let a, !a.done, a.stopReason == nil else { reply(nil); return }
-                    guard self.permitted(a.access) else {
-                        reply(nil)
-                        self.stop(a, why: a.access.stopReason)
-                        return
-                    }
-                    let ans = DreamPolicy.decide(kind: req.kind, title: req.title, detail: req.detail, targets: req.dreamTargets,
-                                                 scope: a.scope, meter: &a.meter,
-                                                 now: Date(), budget: self.budget)
-                    a.requests.append(DreamToolUse(kind: req.kind, title: req.title, detail: req.detail, denied: ans != .allow))
-                    if case .deny(let why) = ans { Log.info("后台整理：拦下「\(req.title)」（\(why)）") }
-                    reply(DreamPolicy.option(ans, options: req.options))
-                }
-                s.onEvent = { [weak self, weak a] ev in
-                    guard let self, let a, !a.done else { return }
-                    if let reason = a.stopReason {
-                        switch ev {
-                        case .turnEnded, .error: self.finish(a, why: reason)
-                        default: break
-                        }
-                        return
-                    }
-                    a.watch.progressed(Date())
-                    switch ev {
-                    case .message(let t): a.text = t
-                    case .toolCall(let id, let title, let kind, let status, let detail, _, _):
-                        // 还没出结果时 detail 是输入（完整命令、文件路径），出了结果就换成输出：只留前者
-                        if a.tools[id] == nil { a.toolOrder.append(id) }
-                        var u = a.tools[id] ?? DreamToolUse(kind: kind, title: title)
-                        u.kind = kind
-                        u.title = title
-                        if u.detail == nil, status == "pending" || status == "in_progress" { u.detail = detail }
-                        a.tools[id] = u
-                    case .toolDropped(let id):
-                        a.tools[id] = nil
-                        a.toolOrder.removeAll { $0 == id }
-                    case .turnEnded(let why):
-                        // 说「写好了」不算数：日报交了没有、到期的事项核实了没有、看没看谁找过你，TapKite 数一遍；缺了追一句让它接着做
-                        if why == "end_turn", a.nudges < self.budget.maxNudges, self.permitted(a.access), let session = a.session {
-                            let output = try? String(contentsOf: a.dir.appendingPathComponent("daily.json"), encoding: .utf8)
-                            let gaps = DreamFinishRules.gaps(plan: a.plan, output: output, after: MatterStore.shared.snapshot(), budget: self.budget,
-                                                             chars: DreamMemoryFiles.counter())
-                            if !gaps.isEmpty {
-                                a.nudges += 1
-                                a.nudgeNotes.append("做完第 \(a.nudges) 遍还缺：" + gaps.joined(separator: "；") + "，追了一句让它接着做")
-                                Log.info("后台整理：还没做完（\(gaps.joined(separator: "；"))），追一句让它接着做（第 \(a.nudges) 次）")
-                                session.send(DreamFinishRules.nudge(gaps), images: [])
-                                return
-                            }
-                        }
-                        self.finish(a, why: why)
-                    case .error(let e):
-                        Log.info("后台整理：出错（\(e)）")
-                        self.finish(a, why: e, blocked: e == agent.unattendedBlockedReason ? e : nil)
-                    default: break
-                    }
-                }
-                let prompt = AgentMemory.located(DreamPrompt.prompt(dir: dir.path, plan: plan, budget: self.budget))
-                guard privateDirectory.isValid else {
-                    self.finish(a, why: "本轮临时目录已改变")
-                    return
-                }
-                guard self.permitted(a.access), self.sendIfAllowed(plan.external, manual: manual, send: { s.send(prompt, images: []) }) else {
-                    self.revoke(a.access)
-                    self.finish(a, why: a.access.stopReason)
-                    return
-                }
-                self.markCatchUp(catchUp, now: plan.now)
-            }
+            a.opened(r, all: all, skip: Self.skipApps)
         }
     }
 
-    private func finish(_ a: Active, why: String, blocked: String? = nil) {
+    private func finish(_ a: DreamRound, why: String, blocked: String? = nil) {
         guard !a.done, active === a else { return }
-        a.done = true
         active = nil
         // 收尾全做完（提交、日报落盘、记账）才算不在跑：中途跑 git 会转 run loop，早早标成不在跑的话页面读到一半的东西，定时那一下也可能再开一轮
         defer { running = false }
-        a.timer?.invalidate()
-        a.discardExcerpt()
+        a.end()
         let matters = MatterStore.shared
         let sid = a.session?.id
-        let outputFile = a.dir.appendingPathComponent("daily.json")
-        func discard(head: String) {
-            MemorySourceHooks.dreamDidEnd(sid, nil, a.base.isEmpty ? nil : a.base, head.isEmpty ? nil : head, [:])
-            a.session?.closeDream(kept: a.keepSession)
-            if a.access.revoked || !a.access.keepHistory || blocked != nil || a.session == nil { a.discardMaterials() }
-        }
-        // 日报没交回（没写 daily.json、写坏了）也算没正常结束：以前照样拿记录拼一份「你说：… / 助手最后说：…」的日报、把这一轮记成做完，
-        // 那几份对话再没人整理，那段时间找过你的消息也再没人看
-        let handed = a.scope.isAllowed(outputFile.path) ? DreamHandback.parse(try? String(contentsOf: outputFile, encoding: .utf8)) : nil
+        let handed = a.scope.isAllowed(a.outputFile.path) ? DreamHandback.parse(try? String(contentsOf: a.outputFile, encoding: .utf8)) : nil
         let delivered = handed?.delivered == true
-        var why = why
-        if why == "end_turn", !delivered, !a.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { why = "no_report" }
-        guard permitted(a.access), why == "end_turn", delivered else {
+        let why = DreamFinishRules.ending(why, delivered: delivered, said: a.text)
+        guard permitted(a.access), DreamFinishRules.succeeded(why, delivered: delivered) else {
             // 没正常结束：不出日报、不弹出来。它已经改了的留着（各自有证据，下一轮接着整理），提交了好退回
             AgentMemory.commit("后台整理 \(a.stamp)：没正常结束，留下的改动")
             matters.writeIndex()
             matters.commit("后台整理 \(a.stamp)：没正常结束，留下的改动")
             let head = AgentMemory.git("rev-parse", "--short", "HEAD").out
-            discard(head: head)
+            a.discard(head: head, blocked: blocked != nil)
             guard permitted(a.access) else { Log.info("后台整理：范围或自动整理设置已变更，不发布本轮报告"); return }
             if let blocked {
                 recordBlock(blocked, manual: a.manual, preflight: false)
@@ -676,14 +434,14 @@ final class MemoryDream: ObservableObject {
         DreamInspector.markChecked(handed?.checks.map(\.matter) ?? [], today: DreamDates.day(a.plan.now), store: matters)
         let after = matters.snapshot()
         let m = DreamInspector.measure(stamp: a.stamp, base: a.base, drafts: a.drafts, before: a.before, after: after, matters: matters,
-                             uses: a.toolOrder.compactMap { a.tools[$0] } + a.requests, scope: a.scope, digests: a.written, earlier: a.earlier)
+                             uses: a.uses, scope: a.scope, digests: a.written, earlier: a.earlier)
         // measure 会运行 git 并处理主线程事件。范围收窄后不再读取这轮输出。
-        guard permitted(a.access) else { discard(head: m.head); return }
-        let output = try? String(contentsOf: outputFile, encoding: .utf8)
+        guard permitted(a.access) else { a.discard(head: m.head, blocked: blocked != nil); return }
+        let output = try? String(contentsOf: a.outputFile, encoding: .utf8)
         guard let done = conclude(plan: a.plan, output: output, before: a.before, after: after, stats: m.stats, memoryFiles: m.memoryFiles,
                                   drafts: m.drafts, undo: m.undo, session: sid, agent: a.agent, access: a.access, repairs: repairs + a.nudgeNotes,
                                   remarks: DreamRunRules.switchRemark(used: a.agent, preferred: a.preferred).map { [$0] } ?? [], catchUp: a.catchUp) else {
-            discard(head: m.head)
+            a.discard(head: m.head, blocked: blocked != nil)
             return
         }
         // 账本里这一轮写下的那几条补记「依据的对话」（记忆页的来源一行：后台整理 · 依据哪次对话，能点开）
@@ -694,7 +452,7 @@ final class MemoryDream: ObservableObject {
     }
 
     /// 没开会话的那种：只按事项文件写一份「这几件现在什么情况」
-    private func concludeWithoutAgent(_ plan: DreamRoundPlan, access: RunAccess, catchUp: Bool) -> Bool {
+    private func concludeWithoutAgent(_ plan: DreamRoundPlan, access: DreamRunAccess, catchUp: Bool) -> Bool {
         let m = MatterStore.shared.snapshot()
         return conclude(plan: plan, output: nil, before: m, after: m, stats: DreamStats(memories: 0), memoryFiles: [], drafts: [:], undo: nil,
                      session: nil, agent: nil, access: access, withoutAgent: true, catchUp: catchUp) != nil
@@ -704,7 +462,7 @@ final class MemoryDream: ObservableObject {
     /// 返回存下的对话记录 id、每条记忆依据的对话（给来源账本补记）
     private func conclude(plan: DreamRoundPlan, output: String?, before: [String: Matter], after: [String: Matter], stats: DreamStats,
                           memoryFiles: [(status: String, path: String)], drafts: [String: String], undo: String?, session: String?,
-                          agent: RewriteAgent?, access: RunAccess, withoutAgent: Bool = false, repairs: [String] = [],
+                          agent: RewriteAgent?, access: DreamRunAccess, withoutAgent: Bool = false, repairs: [String] = [],
                           remarks: [String] = [], catchUp: Bool) -> (record: UUID?, basis: [String: [MemorySourceBasis]])? {
         // 状态现读：整理期间用户可能点过「不用了」
         guard let d = try? DreamPublisher.deliver(plan: plan, output: output, before: before, after: after, stats: stats, memoryFiles: memoryFiles, drafts: drafts,
