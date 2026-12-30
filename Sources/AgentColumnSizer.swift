@@ -57,6 +57,7 @@ final class AgentColumnSizer {
     }
 
     func beginResize(_ e: ResizeEdge, at p: CGPoint) {
+        let shell = shell     // 办的过程中别让外壳先没了
         guard resize == nil, shell.mover.drag == nil else { return }
         shell.touched()
         resize = (e, p.x, p.y, columnWidth, shell.colFrame.height, shell.colFrame.minX, shell.colFrame.maxX)
@@ -78,6 +79,7 @@ final class AgentColumnSizer {
     }
 
     func endResize() {
+        let shell = shell     // 办的过程中别让外壳先没了
         guard let r = resize else { return }
         resize = nil
         leftEdge.setActive(false, at: nil)
@@ -114,6 +116,7 @@ final class AgentColumnSizer {
 
     /// 双击底边：高度上限回到默认（屏幕可见高度的 76%），新开的卡也回到默认
     func resetColumnHeight() {
+        let shell = shell     // 办的过程中别让外壳先没了
         guard resize == nil, heightCap != nil else { return }
         shell.touched()
         heightCap = nil
@@ -124,6 +127,7 @@ final class AgentColumnSizer {
 
     /// 双击边框：回到默认的 360（另一边不动），新开的卡也回到默认
     func resetColumnWidth(keeping fixed: ResizeEdge) {
+        let shell = shell     // 办的过程中别让外壳先没了
         guard resize == nil, columnWidth != M.column else { return }
         shell.touched()
         shell.userMoved = true

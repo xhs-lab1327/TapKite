@@ -81,6 +81,7 @@ final class AgentCapsuleController {
     }
 
     func refreshCapsule() {
+        let shell = shell     // 办的过程中别让外壳先没了
         shell.bag.syncTokens()
         let noted = shell.noteBook.filledNotes
         let facts = AgentCapsuleFacts(

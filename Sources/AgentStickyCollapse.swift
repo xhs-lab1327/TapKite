@@ -60,6 +60,7 @@ final class AgentStickyCollapse {
 
     /// 点了顶上那条：收起那一块，滚回它的标题那行（块的顶边不会因为收起挪动：上面的块没变）
     func collapseSticky() {
+        let shell = shell     // 办的过程中别让外壳先没了
         guard let kind = stickyKind else { return }
         shell.touched()
         let b: NSView = kind == .process ? shell.process : shell.history

@@ -62,6 +62,7 @@ final class AgentCardOpener {
 
     /// 同一份对话记录在别处（设置页）点了 tapkite:// 按钮：同一个结果记进这里那张卡的状态，重画；之后照旧存回记录
     func linkChangedElsewhere(_ e: AICardLinkEvent) {
+        let shell = shell     // 办的过程中别让外壳先没了
         guard !shell.isClosing, let r = shell.rounds.last(where: { $0.states[e.card] != nil }), let c = r.cards[e.card], let st = r.states[e.card] else { return }
         let wasUsed = st.usedAt != nil
         e.apply(to: st, card: c)

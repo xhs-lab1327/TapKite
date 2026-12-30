@@ -106,7 +106,7 @@ final class AgentCanvasController {
                 return
             }
             Log.info("AI 卡片：「\(c.title)」画布里点了 tapkite.act('\(act)') → 和点「\(a.title)」一样")
-            shell.cardAction(id, key: key, action: a)
+            shell.presses.cardAction(id, key: key, action: a)
         case .blocked(let act):
             Log.info("AI 卡片：「\(c.title)」画布想调没声明的 tapkite.act('\(act)')（或不是用户点的）→ 拦下")
         case .enlarge:

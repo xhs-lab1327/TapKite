@@ -28,6 +28,7 @@ final class AgentCarryPreview {
 
     /// 鼠标停到了哪个小标签上（nil = 挪开了）：停一下出预览，挪开就收。点出来留着的那个不被停出来的顶掉
     func hoverToken(_ id: Int?) {
+        let shell = shell     // 办的过程中别让外壳先没了
         hoveredToken = id
         previewWork?.cancel(); previewWork = nil
         guard !shell.isClosing, !shell.compact, !shell.bag.isCarrying else { return }
@@ -53,6 +54,7 @@ final class AgentCarryPreview {
 
     /// 点了一下小标签：出它的预览，留着；再点一下收起。鼠标停出来的预览正开着：点一下 = 留着它
     func clickToken(_ id: Int) {
+        let shell = shell     // 办的过程中别让外壳先没了
         guard !shell.isClosing, !shell.compact, preview(of: id) != nil else { return }
         shell.touched()
         previewWork?.cancel(); previewWork = nil

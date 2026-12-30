@@ -51,8 +51,8 @@ final class AgentDeckController {
     func deckAct(_ r: AgentShellRound, _ id: String, key: String, action a: AICardAction) {
         guard let card = r.cards[id], let st = r.states[id] else { return }
         st.deckPending = key
-        if let p = AgentCardShell.optionPair(key) { st.selected = p.option }
-        let row = AgentDeckRow(id: id, key: key, action: a, extra: shell.toneExtra(card, st))
+        if let p = AgentCardPresses.optionPair(key) { st.selected = p.option }
+        let row = AgentDeckRow(id: id, key: key, action: a, extra: shell.presses.toneExtra(card, st))
         let now = CACurrentMediaTime()
         var b = batch ?? (rows: [], first: now, due: now, window: 0)
         b.rows.append(row)
@@ -143,8 +143,8 @@ final class AgentDeckController {
                 row.note = (st.dropped.map { "撤回了：" + $0 } ?? "后来有更正") + "，没交出去"
                 continue
             }
-            if let p = AgentCardShell.optionPair(row.key) { st.picked = p }
-            shell.lastPressed[row.id] = row.key
+            if let p = AgentCardPresses.optionPair(row.key) { st.picked = p }
+            shell.commands.lastPressed[row.id] = row.key
             if row.action.kind == .agent || row.action.kind == .allow {
                 st.busy.insert(row.key)
                 row.phase = .sending

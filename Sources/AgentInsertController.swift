@@ -140,6 +140,7 @@ final class AgentInsertController {
 
     /// 结论行点了「插入到 <App>」：整段回答（去掉 Markdown 记号）当草稿插回去
     func insertAnswer() {
+        let shell = shell     // 办的过程中别让外壳先没了
         let r = shell.current
         if let s = r.answerInsert, case .note = s.look { r.answerInsert = nil }
         guard r.answerInsert == nil, canInsertAnswer(r) else { return }
@@ -177,6 +178,7 @@ final class AgentInsertController {
     }
 
     func undoAnswerInsert() {
+        let shell = shell     // 办的过程中别让外壳先没了
         let r = shell.current
         guard let state = r.answerInsert, case .inserted(let line) = state.look else { return }
         guard let undo = state.undo else { r.answerInsert = nil; shell.flush(animated: true); return }
@@ -208,7 +210,7 @@ final class AgentInsertController {
                 return true
             }
             Log.info("AI 卡片：说了「\(text)」→ 按「\(c.title)」上的「\(a.title)」（本地做，不发给 Agent）")
-            shell.cardAction(id, key: key, action: a)
+            shell.presses.cardAction(id, key: key, action: a)
             return true
         }
         if r.answerInsert != nil || canInsertAnswer(r) {

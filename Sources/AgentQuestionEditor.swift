@@ -13,6 +13,7 @@ final class AgentQuestionEditor {
 
     @discardableResult
     func beginEdit(_ index: Int, voice: Bool, hold: Bool = false) -> Bool {
+        let shell = shell     // 办的过程中别让外壳先没了
         guard !shell.isClosing, shell.onEditMessage != nil, shell.rounds.indices.contains(index) else { return false }
         if editingIndex == nil { draftBeforeEdit = shell.capsule.draft }
         editingIndex = index
@@ -27,6 +28,7 @@ final class AgentQuestionEditor {
     }
 
     func revoiceTap(_ index: Int) {
+        let shell = shell     // 办的过程中别让外壳先没了
         // 重说中再点一下 = 说完了（由语音那边结束并发送）
         if revoicing && editingIndex == index { shell.onFollowUpVoice?(); return }
         guard beginEdit(index, voice: true) else { return }
@@ -47,6 +49,7 @@ final class AgentQuestionEditor {
 
     /// 取消修改 / 重说：还在听的语音一并停掉，不发送
     func cancelEdit() {
+        let shell = shell     // 办的过程中别让外壳先没了
         guard editingIndex != nil else { return }
         if shell.listening { shell.onFollowUpVoiceCancel?() }
         endEdit(restoreDraft: true)

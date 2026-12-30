@@ -307,6 +307,7 @@ final class AgentLiveUpdates {
 
     /// 滚动位置变了（程序滚的也算）
     func railScrolled() {
+        let shell = shell     // 办的过程中别让外壳先没了
         checkFlashes()
         if pruneNotices() { shell.scheduleFlush(); return }
         // 底边那条的箭头跟着变方向（第一张从下面滚到了上面）

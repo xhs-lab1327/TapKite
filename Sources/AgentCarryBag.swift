@@ -53,6 +53,7 @@ final class AgentCarryBag {
     /// 返回 true = 这一下卡片收了（哪怕这会儿带不了）
     @discardableResult
     func requestCarry(_ tool: CarryTool) -> Bool {
+        let shell = shell     // 办的过程中别让外壳先没了
         guard canCarry, shell.onCarryTool != nil else { return false }
         shell.touched()
         if tool == .pick, picking { shell.onCarryTool?(.pick); return true }      // 正在指：再来一次 = 不指了
@@ -136,6 +137,7 @@ final class AgentCarryBag {
 
     /// 用户在输入框里删掉了（或剪走了）哪个小标签，就不带哪一样。光球还在路上的那一样标签还没出来，不算
     func tokensChanged() {
+        let shell = shell     // 办的过程中别让外壳先没了
         guard shell.editor.editingIndex == nil else { return }
         let present = Set(shell.capsule.tokenIDs)
         let gone = carried.filter { !$0.flying && !present.contains($0.id) }.map(\.id)

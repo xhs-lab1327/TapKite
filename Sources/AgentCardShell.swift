@@ -201,6 +201,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var presses = AgentCardPresses(self)
+    private(set) lazy var commands = AgentCardCommands(self)
     private(set) lazy var mover = AgentCardDrag(self)
     private(set) lazy var sizer = AgentColumnSizer(self)
     private(set) lazy var sticky = AgentStickyCollapse(self)
@@ -528,7 +530,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         capsule.onTokenHover = { [weak self] id in self?.carryPreview.hoverToken(id) }
         capsule.onTokenClick = { [weak self] id in self?.carryPreview.clickToken(id) }
 
-        rail.onEvent = { [weak self] e in self?.railEvent(e) }
+        rail.onEvent = { [weak self] e in self?.presses.railEvent(e) }
         rail.onScrolled = { [weak self] in self?.live.railScrolled() }
     }
 
@@ -742,7 +744,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let out = stream.feed(markdown)
         r.segments[r.segments.count - 1].prose = out.prose
         r.segments[r.segments.count - 1].raw = markdown
-        apply(out.ops, to: r)
+        commands.apply(out.ops, to: r)
         noteReply(r, final: false)
         scheduleFlush()
     }
@@ -974,7 +976,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             if let last = lastMessage {
                 let out = stream.finish(last)
                 r.segments[r.segments.count - 1].prose = out.prose
-                apply(out.ops, to: r)
+                commands.apply(out.ops, to: r)
             }
             noteReply(r, final: true)
             for i in r.segments.indices { r.segments[i].finished = true }
@@ -1032,7 +1034,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let out = stream.finish(raw)
         n.segments[n.segments.count - 1].prose = out.prose
         n.segments[n.segments.count - 1].raw = raw
-        apply(out.ops, to: n)
+        commands.apply(out.ops, to: n)
         for i in n.segments.indices { n.segments[i].finished = true }
         n.ended = Date()
         promotedQuestion = label
@@ -1047,500 +1049,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         flush(animated: true)
     }
 
-    // MARK: 卡片指令
-
-    private func apply(_ ops: [AICardOp], to r: AgentShellRound) {
-        guard !ops.isEmpty else { return }
-        var changed = false
-        for op in ops {
-            switch op {
-            case .put(var c):
-                // 拍过板后更正过的：Agent 再报旧 id 说的是那张更正卡
-                let asked = c.id
-                c.id = r.resolve(c.id)
-                if repair.repairStubs.remove(c.id) != nil { Log.info("AI 卡片：「\(c.title)」重写好了 → 换掉占位") }
-                if c.id != asked && c.replaces == nil { c.replaces = asked }
-                // 新一轮报了同一个 id（或同一个标题）的卡：换掉带过来的那张（新卡用新的状态，以前的几版接着记，翻得回去）
-                var inherited: [AICardVersion] = []
-                func inherit(_ id: String) {
-                    guard let oc = r.cards[id], let os = r.states[id] else { return }
-                    inherited = os.history + (oc == c ? [] : [AICardVersion(card: oc, at: os.updatedAt)])
-                }
-                if let i = r.carried.firstIndex(of: c.id) {
-                    inherit(c.id)
-                    r.carried.remove(at: i)
-                    r.cards[c.id] = nil
-                    r.states[c.id] = nil
-                    if r.pileTop == c.id { r.pileTop = nil }
-                }
-                if r.cards[c.id] == nil, !c.title.isEmpty, let j = r.carried.firstIndex(where: { r.cards[$0]?.title == c.title }) {
-                    let old = r.carried[j]
-                    inherit(old)
-                    r.carried.remove(at: j)
-                    r.cards[old] = nil
-                    r.states[old] = nil
-                    if r.pileTop == old { r.pileTop = c.id }
-                }
-                // 草稿卡的「插入到 <App>」/「复制」TapKite 自己加（Agent 不用知道是在哪问的）；同 id 的更新带上插过的样子，免得被当成改了按钮
-                c = c.withInsertActions(target: insertTarget?.app, inserted: r.states[c.id]?.inserted)
-                let landed: String
-                if r.cards[c.id] == nil {
-                    // 一次回复最多 1 张画布：这一段回答里已经有一张了，这张只显示 alt
-                    let seg = r.segments[r.segments.count - 1].cardIDs.compactMap { r.cards[$0] }
-                    let limited = AICardProtocol.canvasOverLimit(c, earlier: seg)
-                    r.order.append(c.id)
-                    r.states[c.id] = AICardState()
-                    r.states[c.id]?.updatedAt = cardClock ?? Date()
-                    r.states[c.id]?.canvasLimited = limited
-                    // 版本号、看没看过照旧从这一轮算（蓝点、账本不变），只是以前的几版接着记
-                    if !inherited.isEmpty { r.states[c.id]?.history = Array(inherited.suffix(AICardState.maxHistory)) }
-                    // Agent 已经用工具（tapkite_canvas_preview）查过这一版：不再自检，直接出图
-                    if !limited, let cv = c.view?.canvas, canvasPreviewed?(cv) == true { r.states[c.id]?.canvasPassed.insert(cv.checkKey) }
-                    r.cards[c.id] = c
-                    if limited { Log.info("AI 卡片：「\(c.title)」是这次回复的第 2 张画布 → 一次最多 1 张，只显示 alt") }
-                    live.liveArrived(c.id, in: r)
-                    landed = c.id
-                } else if let routed = canvas.canvasPut(c, in: r) {
-                    landed = routed
-                } else {
-                    landed = live.liveUpdate(c, in: r)
-                }
-                r.states[landed]?.puts += 1       // 和从记录重放数的是同一样东西（AICardReplay）：更正卡记下「第几次之后」
-                if !r.segments[r.segments.count - 1].cardIDs.contains(landed) { r.segments[r.segments.count - 1].cardIDs.append(landed) }
-                if let old = c.replaces, old != landed, let st = r.states[old], !st.stale {
-                    st.stale = true
-                    st.pendingCard = nil
-                    st.pendingDrop = nil
-                }
-                changed = true
-            case .drop(let asked, let why):
-                let id = r.resolve(asked)
-                if let st = r.states[id] {
-                    live.liveDrop(id, st, why: why.flatMap { $0.isEmpty ? nil : $0 } ?? "不再需要", in: r)
-                    changed = true
-                }
-            case .plan(let tasks):
-                r.cardPlan = tasks
-                changed = true
-            case .status(let id, let ok, let line):
-                resolveStatus(id, ok: ok, line: line)
-                changed = true
-            case .progress(let id, let line):
-                if noteProgress(id, line: line) { changed = true }
-            case .resolve(let asked, let pick, let line):
-                if resolveInTalk(r.resolve(asked), pick: pick, line: line) { changed = true }
-            case .close(let asked, let line):
-                if endCard(r.resolve(asked), line: line) { changed = true }
-            case .invalid(let raw, let reason):
-                Log.info("AI 卡片：看不懂的 tapkite 块（\(reason)）：\(raw.prefix(120))")
-                if repair.noteBrokenBlock(raw: raw, reason: reason, in: r) { changed = true }
-            }
-        }
-        if changed { handoff.send(.cardsChanged); notifyStateChanged() }
-    }
-
-    /// 交回 Agent 的事有回报了：按回报的 id 找到那张卡和那个按钮（和在等的那件）。办好了 → ✓（一摞里那一行绿一下；
-    /// 单张卡重试后才办好的飞进「用过的」）；没办成 → 在等的算一次失败，自动重试（见 AgentHandoffReducer）。晚到的照样认
-    /// 用户在对话里把这张决策卡定了（没按按钮）：记成拍过板、存档进「用过的」。选项卡按 pick（从 1 数的序号 / 标题）记选了哪个，
-    /// 别的卡记主按钮按过；什么都不发给 Agent（它自己已经照着做了）。已经拍过 / 在办 / 撤回 / 过时的不动
-    @discardableResult
-    private func resolveInTalk(_ id: String, pick: String?, line: String?) -> Bool {
-        guard let r = rounds.last(where: { $0.states[id] != nil }), let c = r.cards[id], let st = r.states[id] else {
-            Log.info("AI 卡片：resolve 的 id「\(id)」找不到对应的卡")
-            return false
-        }
-        guard st.dropped == nil, !st.stale, st.usedAt == nil || st.ignored, st.busy.isEmpty, st.deckPending == nil, !r.permIDs.contains(id) else { return false }
-        let text = line?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        var key: String?
-        if c.type == .choice, !c.options.isEmpty {
-            let p = pick?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let i = Int(p).map { $0 - 1 }.flatMap { c.options.indices.contains($0) ? $0 : nil }
-                ?? (p.isEmpty ? nil : c.options.firstIndex { $0.title == p } ?? c.options.firstIndex { $0.title.contains(p) || p.contains($0.title) })
-                ?? st.selected.flatMap { c.options.indices.contains($0) ? $0 : nil }
-            if let i {
-                st.picked = (i, 0)
-                st.selected = i
-                if !c.options[i].actions.isEmpty { key = "o\(i):0" }
-            }
-        } else if let i = c.actions.firstIndex(where: { $0.style == .primary }) ?? (c.actions.isEmpty ? nil : 0) {
-            key = "a\(i)"
-        }
-        if let key { st.done.insert(key) }
-        st.ignored = false
-        st.failed = nil
-        st.failedKey = nil
-        st.retryNote = nil
-        st.usedAt = Date()
-        st.usedLine = text ?? "对话里定了"
-        if let i = r.deckQueue.firstIndex(of: id) { r.deckQueue.remove(at: i) }
-        Log.info("AI 卡片：「\(c.title)」在对话里定了\(text.map { "（\($0)）" } ?? "") → 记成拍过板，进「用过的」")
-        DispatchQueue.main.asyncAfter(deadline: .now() + M.usedDelay + 0.02) { [weak self] in self?.flush(animated: true) }
-        return true
-    }
-
-    /// 这件事结束了（Agent 报的 close）：卡片变淡收进「用过的」，写「已结束 · 结果」；不算撤回，点开还能看原卡（只读）。
-    /// 在办的、已经撤回 / 过时的不动
-    @discardableResult
-    private func endCard(_ id: String, line: String?) -> Bool {
-        guard let r = rounds.last(where: { $0.states[id] != nil }), let c = r.cards[id], let st = r.states[id] else {
-            Log.info("AI 卡片：close 的 id「\(id)」找不到对应的卡")
-            return false
-        }
-        guard st.dropped == nil, !st.stale, !st.ended, st.busy.isEmpty, st.deckPending == nil, !r.permIDs.contains(id) else { return false }
-        let text = line?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        st.ended = true
-        st.ignored = false
-        st.failed = nil
-        st.failedKey = nil
-        st.retryNote = nil
-        st.usedAt = Date().addingTimeInterval(-M.usedDelay)
-        st.usedLine = text
-        if let i = r.deckQueue.firstIndex(of: id) { r.deckQueue.remove(at: i) }
-        if r.openUsed == id { r.openUsed = nil }
-        Log.info("AI 卡片：「\(c.title)」结束了\(text.map { "（\($0)）" } ?? "") → 变淡，收进「用过的」")
-        return true
-    }
-
-    /// 交回 Agent 的事还在做（progress）：卡片接着转圈、下面写这一句，这一轮结束也不问「做了吗」；已经标了没成功的拉回「在办」
-    private func noteProgress(_ id: String, line: String?) -> Bool {
-        let (cid, _) = AICardProtocol.splitStatusTarget(id)
-        guard rounds.contains(where: { $0.states[cid] != nil }) else {
-            Log.info("AI 卡片：progress 的 id「\(id)」找不到对应的卡")
-            return false
-        }
-        guard let h = handoff.state.find(id) else { return false }
-        let text = line?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "还在做…"
-        handoff.send(.progressed(target: h.target, note: text, at: CACurrentMediaTime()))
-        return true
-    }
-
-    private func resolveStatus(_ id: String, ok: Bool, line: String?) {
-        let (cid, key) = AICardProtocol.splitStatusTarget(id)
-        guard let r = rounds.last(where: { $0.states[cid] != nil }), let st = r.states[cid] else {
-            Log.info("AI 卡片：回报的 id「\(id)」找不到对应的卡")
-            return
-        }
-        let h = handoff.state.find(id)
-        var keys: Set<String> = h.map { Set([$0.key]) } ?? key.map { Set([$0]) } ?? st.busy.filter { !$0.hasPrefix("r") }
-        if keys.isEmpty, key == nil, let last = lastPressed[cid] { keys = [last] }
-        let text = line?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let row = rounds.reversed().lazy.flatMap(\.deckRows).first { $0.id == cid && keys.contains($0.key) }
-        if ok {
-            let wasRetried = h.map { $0.tries > 0 || $0.phase != .waiting } ?? false
-            if let h { handoff.send(.reported(target: h.target, ok: true, reason: nil, at: CACurrentMediaTime())) }
-            st.busy.subtract(keys)
-            st.done.formUnion(keys)
-            st.failed = nil
-            st.failedKey = nil
-            st.retryNote = nil
-            st.retried = 0
-            if let text {
-                st.statusLine = text
-                st.statusWarn = false
-                if st.usedAt != nil { st.usedLine = text }
-                if r === current { r.actionDone = text }
-            }
-            if let row {
-                row.phase = .done
-                row.note = nil
-                Log.info("AI 卡片：「\(r.cards[cid]?.title ?? cid)」办好了（一摞里那一行 ✓）\(wasRetried ? "，重试后才成" : "")")
-            } else if h != nil, let c = r.cards[cid], let k = keys.first, let a = c.action(for: k), c.usesUp(k, a), st.usedAt == nil {
-                // 单张卡：之前没成功拿回来了，现在办好了 → 用完，飞进「用过的」
-                if let p = Self.optionPair(k) { st.picked = p }
-                st.usedAt = Date()
-                st.usedLine = text ?? usedLine(c, key: k, action: a)
-                DispatchQueue.main.asyncAfter(deadline: .now() + M.usedDelay + 0.02) { [weak self] in self?.flush(animated: true) }
-            }
-        } else {
-            let reason = text ?? "没成功"
-            if let h {
-                handoff.send(.reported(target: h.target, ok: false, reason: reason, at: CACurrentMediaTime()))
-            } else {
-                // 没在等的（Agent 自己报的）：照旧直接标失败
-                st.busy.subtract(keys)
-                st.failed = reason
-                st.failedKey = keys.first
-                if st.usedAt != nil {
-                    st.usedAt = nil
-                    st.usedLine = nil
-                    st.picked = nil
-                }
-                if let row { row.phase = .failed }
-            }
-        }
-    }
-
-    /// "o1:0" → (1, 0)
-    static func optionPair(_ key: String) -> (option: Int, action: Int)? {
-        guard key.hasPrefix("o") else { return nil }
-        let p = key.dropFirst().split(separator: ":").compactMap { Int($0) }
-        return p.count == 2 ? (p[0], p[1]) : nil
-    }
-
-    var lastPressed: [String: String] = [:]
-
-    // MARK: 卡片按钮
-
-    private func railEvent(_ e: AgentRailEvent) {
-        let r = current
-        switch e {
-        case .heightChanged, .hover, .pointerMoved, .canvas: break
-        default: touched()          // 卡片上的按钮、滚动、点了一下……都算碰了一下
-        }
-        switch e {
-        case .action(let id, let key, let a):
-            cardAction(id, key: key, action: a)
-        case .folder(let fe):
-            switch fe {
-            case .tab(let t):
-                r.folderTab = t
-                flush(animated: true)
-            case .pick(let id):
-                // 再点正读的那一行 = 收起
-                if folder.folderReading == id { folder.closeFolderReading() } else { folder.openInFolder(id) }
-            case .close:
-                folder.closeFolderReading()
-            }
-        case .select(let id, let i):
-            guard let st = r.states[id] else { return }
-            st.selected = i
-            // 自己点开了一个选项（还没执行）= 在操作：这时报上来的新版先不换
-            st.userSelected = i >= 0
-            st.markSeen()
-            flush(animated: true)
-        case .reopen(let id):
-            guard let st = r.states[id] else { return }
-            st.markSeen()
-            st.picked = nil
-            st.done.removeAll()
-            st.usedAt = nil
-            st.usedLine = nil
-            st.selected = nil
-            if r.openUsed == id { r.openUsed = nil }
-            notifyStateChanged()
-            flush(animated: true)
-        case .noneHint(let id):
-            noteBook.annotate(id)
-        case .toggleCollapse(let id):
-            guard let st = r.states[id], let c = r.cards[id] else { return }
-            // 「收起」模式下的结果卡：点一行展开这一张（再点收回）；其它照常单张收起 / 展开
-            let n = r.allIDs.filter { r.cards[$0]?.isDecision == false && r.states[$0]?.dropped == nil && r.states[$0]?.stale == false }.count
-            let rows = !c.isDecision && railContent.railMode(r, results: n) == .rows
-            if rows { st.expanded.toggle() } else { st.collapsed.toggle() }
-            // 展开了收成一行的那张 = 看过（收起不算）
-            if rows ? st.expanded : !st.collapsed { st.markSeen() }
-            flush(animated: true)
-        case .tone(let id, let i):
-            r.states[id]?.tone = i
-            r.states[id]?.markSeen()
-            flush(animated: true)
-        case .longPress(let id):
-            noteBook.annotate(id)
-        case .openUsed(let id):
-            r.openUsed = r.openUsed == id ? nil : id
-            flush(animated: true)
-        case .heightChanged:
-            scheduleFlush(animated: true)
-        case .mode(let m):
-            // 换排法：摊开 = 每张都展开；收起 = 结果卡都收成一行（决策卡照样开着）；摞起 = 结果卡摞成一摞
-            r.railMode = m
-            for id in r.allIDs + r.permIDs {
-                guard let st = r.states[id] else { continue }
-                if m == .list { st.collapsed = false }
-                if m == .rows { st.expanded = false }
-            }
-            Log.info("AI 卡片：卡片栏换成「\(m.title)」")
-            flush(animated: true)
-        case .pileMove(let d):
-            let ids = railContent.railModel().results.map(\.id)
-            let i = ids.firstIndex(of: r.pileTop ?? "") ?? 0
-            let j = min(max(0, i + d), ids.count - 1)
-            guard ids.indices.contains(j), j != i else { return }
-            flipPile(to: ids[j])
-        case .pilePick(let id):
-            guard id != r.pileTop else { return }
-            flipPile(to: id)
-        case .touched(let id):
-            // 点了这张（卡片上任何地方）= 看过
-            guard let st = r.states[id] else { return }
-            let had = live.notices.count
-            live.notices.removeAll { $0.id == id }
-            if st.markSeen() { notifyStateChanged(); flush(animated: true) } else if live.notices.count != had { scheduleFlush() }
-        case .hover(let id, let inside):
-            let now = CACurrentMediaTime()
-            live.hoverMoved[id] = now        // 进来、出去都是指针动了
-            if !inside { live.hoverLeft[id] = now }
-            if r.states[id]?.hasPending == true { live.ensureLiveTimer() }
-        case .pointerMoved(let id):
-            live.hoverMoved[id] = CACurrentMediaTime()
-        case .fix(let id), .deckFix(let id):
-            // 「改一下」：在卡片下面写标注，下次发话一起带上
-            noteBook.annotate(id)
-        case .note(let id, let ev):
-            noteBook.noteEvent(id, ev)
-        case .deckSpread(let on):
-            guard r.deckOn else { return }
-            r.deckSpread = on && r.deckQueue.count >= 2
-            Log.info("AI 卡片：一摞\(r.deckSpread ? "摊开" : "叠回去")")
-            flush(animated: true)
-        case .deckLater:
-            deck.deckLater()
-        case .deckIgnore:
-            if let top = r.deckQueue.first { ignore(top) }
-        case .ignore(let id):
-            ignore(id)
-        case .deckUndo(let id):
-            deck.deckUndo(id)
-        case .deckRetry(let id):
-            if let h = handoffs.values.first(where: { $0.inDeck && $0.cardId == id && $0.phase == .failed }) { handoff.send(.retryTapped(target: h.target, at: CACurrentMediaTime())) }
-        case .deckRow(let id):
-            r.openRow = r.openRow == id ? nil : id
-            if r.openRow != nil { r.states[id]?.markSeen() }
-            flush(animated: true)
-        case .applyPending(let id):
-            live.applyPending(id, in: r, seen: true)
-            notifyStateChanged()
-            flush(animated: true)
-        case .userScrolled:
-            live.userScrolled()
-        case .noticeTap:
-            guard let n = live.notices.first else { return }
-            live.notices.removeFirst()
-            live.revealCard(n.id)
-        case .bringBack:
-            // 拿回来的排在这一轮的卡后面：带你去看第一张（摞起时翻到它）
-            if let first = bringBack(leftBehindIDs).first { live.revealCard(first) }
-        case .canvas(let id, let ev):
-            canvas.canvasEvent(id, ev)
-        }
-    }
-
-    /// 一摞里翻到某张：它就算看过了
-    private func flipPile(to id: String) {
-        let r = current
-        r.pileTop = id
-        r.states[id]?.markSeen()
-        live.notices.removeAll { $0.id == id }
-        flush(animated: true)
-    }
-
     // MARK: 卡片标注（长按 / 「说一下」/「改一下」/「都不合适？」：在卡片下面写，下次发话一起带上）
 
-
-    /// deck = false：不进一摞的 5 秒撤销期，和单张卡上点的一样马上交出去（设置页在后台点的：页面上没有一摞，撤销看不见；
-    /// 只有一件时一摞交出去的也是同一句 actionMessage）
-    func cardAction(_ id: String, key: String, action a: AICardAction, deck: Bool = true) {
-        let r = current
-        guard let card = r.cards[id], let st = r.states[id] else { return }
-        // 插进去以后 TapKite 加的「撤销」：恢复插入前的文本（不算拍板，不走下面那些规矩）
-        if a.tapkite == .undo { insert.undoInsert(id, key: key); return }
-        // 忽略了的只是收起来：在「用过的」里点开又按了按钮 = 改主意了，放回要你拍板的那块、照常办
-        if st.ignored, !st.stale, st.dropped == nil, a.kind != .open, a.kind != .copy {
-            st.ignored = false
-            st.usedAt = nil
-            st.usedLine = nil
-            if r.openUsed == id { r.openUsed = nil }
-            Log.info("AI 卡片：「\(card.title)」忽略过，又点了「\(a.title)」→ 不算忽略了，照常办")
-        }
-        // 用过的决策卡（飞走之前那 0.4 秒）、一摞里刚拍了板还没翻走的，不再响应，除了打开 / 复制
-        if st.usedAt != nil, a.kind != .open, a.kind != .copy { return }
-        if st.deckPending != nil, a.kind != .open, a.kind != .copy { return }
-        // 你按的是旧版本的按钮（新版挂在顶上还没换）：先换上新版、把改了啥摊开，请你再按一次；撤回了的不再执行
-        if st.pendingCard != nil {
-            live.applyPending(id, in: r, seen: true)
-            st.recheck = true
-            Log.info("AI 卡片：「\(card.title)」按的是旧版本的按钮 → 先换上新版，再按一次才执行")
-            notifyStateChanged()
-            flush(animated: true)
-            return
-        }
-        if st.pendingDrop != nil {
-            live.applyPending(id, in: r, seen: true)
-            Log.info("AI 卡片：「\(card.title)」已经撤回了 → 收起，不执行")
-            notifyStateChanged()
-            flush(animated: true)
-            return
-        }
-        st.recheck = false
-        if a.kind != .open && a.kind != .copy { st.userSelected = false }
-        st.markSeen()
-        // 自动重试用完了、点了琥珀的「重试」：先问 Agent 做了没有（不会做两遍）
-        if st.failedKey == key, let h = handoffs[AICardProtocol.statusTarget(cardId: id, key: key)], h.phase == .failed {
-            handoff.send(.retryTapped(target: h.target, at: CACurrentMediaTime()))
-            return
-        }
-        // Agent 回报没带是哪个按钮时算到最近按的那个头上：只是去看的（打开、复制）不算
-        if !AICardSet.looksOnly(a) { lastPressed[id] = key }
-        if st.failedKey == key { st.failed = nil; st.failedKey = nil; st.retried = 0 }
-        let picks = key.hasPrefix("o")
-        let toAgent = a.kind == .agent || (a.kind == .allow && !r.permIDs.contains(id))
-        // 一摞：会用完这张的按钮（交回 Agent / 本地记一笔）先待发 5 秒能撤销，0.3 秒后翻到下一张；复制、打开照常
-        if deck, r.deckOn, r.deckQueue.contains(id), card.usesUp(key, a), toAgent || a.kind == .local || (a.kind == .deny && !r.permIDs.contains(id)) {
-            guard !toAgent || onCardAction != nil else {
-                st.failed = "还没连上 Agent，稍后再点"
-                st.failedKey = key
-                flush(animated: true)
-                return
-            }
-            self.deck.deckAct(r, id, key: key, action: a)
-            return
-        }
-        switch a.kind {
-        case .agent:
-            guard onCardAction != nil else {
-                st.failed = "还没连上 Agent，稍后再点"
-                st.failedKey = key
-                flush(animated: true)
-                return
-            }
-            st.busy.insert(key)
-            if picks, let p = Self.optionPair(key) { st.picked = p; st.selected = p.option }
-            if !key.hasPrefix("r") { st.failed = nil; st.failedKey = nil; st.retried = 0; st.retryNote = nil }   // 换了个按钮再交：之前那次的失败不再挂着
-            r.actionDone = a.done
-            r.actionReply = nil
-            handoff.send(.handedOff(cardId: id, key: key, action: a, inDeck: false, at: CACurrentMediaTime()))
-            Log.info("AI 卡片：「\(card.title)」点了「\(a.title)」→ 交回 Agent")
-            send(AICardProtocol.actionMessage(card: card, key: key, action: a, extra: toneExtra(card, st)), label: Self.actionLabel(card, a))
-        case .open:
-            opener.open(a, card: id, key: key)
-        case .copy:
-            Self.copy(a.text ?? card.draftText(tone: st.tone))       // 草稿卡复制的是现在选中的语气那段
-            st.done.insert(key)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak st] in
-                guard let st, st.done.contains(key) else { return }
-                st.done.remove(key)
-                self?.scheduleFlush()
-            }
-        case .insert:
-            insert.insertDraft(id, key: key, action: a, card: card, st: st)
-        case .local:
-            st.done.insert(key)
-            if picks, let p = Self.optionPair(key) { st.picked = p }
-        case .edit:
-            noteBook.annotate(id)
-            return
-        case .allow, .deny:
-            st.done.insert(key)
-            if r.permIDs.contains(id) {
-                permissions.resolvePermission(id, optionId: a.optionId, line: a.title)
-            } else if a.kind == .allow, onCardAction != nil {
-                // Agent 自己报的确认卡：允许 = 交回 Agent 去做
-                st.busy.insert(key)
-                st.done.remove(key)
-                r.actionDone = a.done
-                handoff.send(.handedOff(cardId: id, key: key, action: a, inDeck: false, at: CACurrentMediaTime()))
-                send(AICardProtocol.actionMessage(card: card, key: key, action: a), label: Self.actionLabel(card, a))
-            }
-            // 不同意：只在本地记一笔，下一轮账本里告诉 Agent
-        }
-        if card.usesUp(key, a), st.usedAt == nil {
-            st.usedAt = Date()
-            st.usedLine = st.usedLine ?? usedLine(card, key: key, action: a)
-            DispatchQueue.main.asyncAfter(deadline: .now() + M.usedDelay + 0.02) { [weak self] in self?.flush(animated: true) }
-        }
-        notifyStateChanged()
-        flush(animated: true)
-    }
 
     /// 发一条隐藏消息交回 Agent（新的一段：Agent 回的那句不当结论）
     func send(_ msg: String, label: String? = nil) {
@@ -1556,127 +1066,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         }
         sentLog.append(msg)
         out(msg)
-    }
-
-    // MARK: 一摞（照稿里 deckRun / deckUndo / deckFlush / deckAdvance）
-
-    /// 决策卡上能拍板的按钮都按完了（做完了 / 找不到了）、也没在办：卡上没东西可按了，算拍过板 ——
-    /// 和按了用完它的按钮一样，0.4 秒后进「用过的」（一摞里的先在最上面停一下再走），不再算「等你」
-    private func settleSpent() {
-        let r = current
-        var changed = false
-        for id in r.allIDs {
-            guard let c = r.cards[id], let st = r.states[id], c.isDecision, st.usedAt == nil, !st.ignored, st.busy.isEmpty,
-                  st.deckPending == nil, st.failed == nil, st.retryNote == nil, st.dropped == nil, !st.stale, !r.permIDs.contains(id),
-                  !r.deckRows.contains(where: { $0.id == id }), st.nothingLeft(on: c) else { continue }
-            st.usedAt = Date()
-            if st.usedLine == nil {
-                if let line = st.statusLine, !line.isEmpty { st.usedLine = line }
-                else if let k = st.done.sorted().last, let a = c.action(for: k) { st.usedLine = usedLine(c, key: k, action: a) }
-                else if let m = st.links.sorted(by: { $0.key < $1.key }).last(where: { $0.value.kind == .settled })?.value { st.usedLine = m.line }
-            }
-            changed = true
-            Log.info("AI 卡片：「\(c.title)」能按的都按完了 → 算拍过板，0.4 秒后进「用过的」")
-        }
-        guard changed else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + M.usedDelay + 0.02) { [weak self] in self?.flush(animated: true) }
-        notifyStateChanged()
-    }
-
-    /// 关掉一张结果卡（标题那行的 ×）：收进「用过的」写「关掉了」（点开能看原卡、能「放回去」），不带到下一轮；
-    /// 「往前 N 轮」里那一轮的卡片清单照样记着；下一轮账本里告诉 Agent 这张关掉了；Agent 再报同一个 id（原样或更新）就重新摆出来（liveUpdate）。
-    /// 已经关掉的再点（点开后的「放回去」）= 放回卡片栏
-    private func closeResult(_ id: String, in r: AgentShellRound) {
-        guard r === current, let c = r.cards[id], let st = r.states[id], !r.permIDs.contains(id),
-              st.dropped == nil, !st.stale, !st.ended, st.busy.isEmpty else { return }
-        if st.ignored {
-            st.ignored = false
-            st.usedAt = nil
-            st.usedLine = nil
-            if r.openUsed == id { r.openUsed = nil }
-            r.pileTop = id
-            Log.info("AI 卡片：「\(c.title)」放回卡片栏")
-            notifyStateChanged()
-            flush(animated: true)
-            return
-        }
-        // 摞着的：关的是最上面那张 → 下一张顶上来（没有下一张就上一张）
-        if r.pileTop == id {
-            let ids = railContent.railModel().results.map(\.id)
-            if let i = ids.firstIndex(of: id) { r.pileTop = ids.indices.contains(i + 1) ? ids[i + 1] : i > 0 ? ids[i - 1] : nil }
-        }
-        st.ignored = true
-        st.usedAt = Date().addingTimeInterval(-M.usedDelay)
-        st.usedLine = "关掉了"
-        st.userSelected = false
-        st.markSeen()
-        Log.info("AI 卡片：「\(c.title)」点了关掉 → 收进「用过的」")
-        notifyStateChanged()
-        flush(animated: true)
-    }
-
-    /// 忽略：这张决策卡不拍板、直接关掉 —— 马上离开一摞 / 要你拍板那一块（不进 5 秒的待发，什么都不发给 Agent），
-    /// 进「用过的」写「忽略了」（点开能看原卡），不再算「等你」；下一轮账本里告诉 Agent 你忽略了
-    private func ignore(_ id: String) {
-        if let r = rounds.last(where: { $0.states[id] != nil }), r.cards[id]?.isDecision == false { closeResult(id, in: r); return }
-        guard let r = rounds.last(where: { $0.states[id] != nil }), r === current, let c = r.cards[id], let st = r.states[id],
-              c.isDecision, !r.permIDs.contains(id), st.busy.isEmpty, st.deckPending == nil else { return }
-        // 已经忽略了的再点（点开后的「放回去」）= 放回卡片栏，照样等你拍板
-        if st.ignored {
-            guard st.dropped == nil, !st.stale, !st.ended else { return }
-            st.ignored = false
-            st.usedAt = nil
-            st.usedLine = nil
-            if r.openUsed == id { r.openUsed = nil }
-            Log.info("AI 卡片：「\(c.title)」忽略了的放回卡片栏")
-            notifyStateChanged()
-            flush(animated: true)
-            return
-        }
-        guard st.usedAt == nil else { return }
-        st.ignored = true
-        st.usedAt = Date().addingTimeInterval(-M.usedDelay)      // 不等 0.4 秒：马上进「用过的」
-        st.usedLine = "忽略了"
-        st.userSelected = false
-        st.markSeen()
-        if let i = r.deckQueue.firstIndex(of: id) {
-            r.deckQueue.remove(at: i)
-            if r.deckQueue.count < 2 { r.deckSpread = false }
-            if i == 0, let next = r.deckQueue.first { live.pendingReveal = next }
-        }
-        Log.info("AI 卡片：「\(c.title)」点了忽略 → 不拍板，进「用过的」")
-        notifyStateChanged()
-        flush(animated: true)
-    }
-
-    /// 「用过的」那一行：选项卡写选了哪个 + 按钮做完的字，其它写按钮做完的字
-    private func usedLine(_ c: AICard, key: String, action a: AICardAction) -> String {
-        let done = a.done ?? a.title
-        if key.hasPrefix("o"), let i = key.dropFirst().split(separator: ":").first.flatMap({ Int($0) }), c.options.indices.contains(i) {
-            return c.options[i].title + " · " + done
-        }
-        return done
-    }
-
-    /// 草稿换过语气：告诉 Agent 用的是哪一版
-    func toneExtra(_ c: AICard, _ st: AICardState) -> String? {
-        guard c.type == .draft, let t = st.tone, t != c.defaultTone, c.tones.indices.contains(t) else { return nil }
-        let tone = c.tones[t]
-        return "用的是「\(tone.name)」那一版：\(tone.text.prefix(200))"
-    }
-
-    private func setActionDone(_ id: String, key: String, text: String) {
-        guard var c = current.cards[id], let head = key.first else { return }
-        let p = key.dropFirst().split(separator: ":").compactMap { Int($0) }
-        switch head {
-        case "a" where p.count == 1 && c.actions.indices.contains(p[0]): c.actions[p[0]].done = text
-        case "o" where p.count == 2 && c.options.indices.contains(p[0]) && c.options[p[0]].actions.indices.contains(p[1]):
-            c.options[p[0]].actions[p[1]].done = text
-        case "r" where p.count == 2 && c.rows.indices.contains(p[0]) && c.rows[p[0]].actions.indices.contains(p[1]):
-            c.rows[p[0]].actions[p[1]].done = text
-        default: return
-        }
-        current.cards[id] = c
     }
 
     // MARK: 打开（只开白名单里的，见设计稿「安全」）与 TapKite 自己办的（tapkite://）
@@ -2079,7 +1468,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         flushScheduled = false
         flushAnimated = false
         guard !isClosing, !replaying else { return }
-        settleSpent()
+        presses.settleSpent()
         refreshBlocks()
         layout(animated: animated)
         onFlushed?()
@@ -2530,4 +1919,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func resizeEdge(at p: CGPoint) -> ResizeEdge? { sizer.resizeEdge(at: p) }
     func resetColumnHeight() { sizer.resetColumnHeight() }
     func resetColumnWidth(keeping fixed: ResizeEdge) { sizer.resetColumnWidth(keeping: fixed) }
+    static func optionPair(_ key: String) -> (option: Int, action: Int)? { AgentCardPresses.optionPair(key) }
+    func cardAction(_ id: String, key: String, action a: AICardAction, deck: Bool = true) { presses.cardAction(id, key: key, action: a, deck: deck) }
 }
