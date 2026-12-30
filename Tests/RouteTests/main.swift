@@ -1,6 +1,7 @@
 // RouteTests — 「接着问还是新开」的纯逻辑测试：本地规则（「新开一个」「接着刚才的」）、候选筛选、规则表的先后、
 // 本地启发式（审阅页 #route 的例子）、快速判断的 route 字段解析、提示词里的候选列表、卡片上的字、提前收（流式 JSON 写到哪能收）
 //   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AgentRouter.swift Tests/RouteTests/main.swift -o build/route-tests && ./build/route-tests
+// 后面几节是对话卡片各块和卡片栏的纯规则（AgentProcessRules、AgentCapsuleLayout、AgentRailGeometry…）：要和 Sources 里别的文件一起编，用 scripts/test.sh RouteTests 跑
 // 例子照审阅页 v3.3 #route：先在 Mail 里说「帮我写这次的纪要」，再去别的窗口长按
 import Foundation
 
@@ -507,6 +508,234 @@ section("交给 Agent 的一问怎么写（AskPrompt）") {
     let resume = AskPrompt.resumeMessage(question: String(repeating: "问", count: 200))
     check(resume.contains("```tapkite") && resume.contains(String(repeating: "问", count: 160) + "…") && !resume.contains(String(repeating: "问", count: 161)),
           "「继续」那张卡：问题太长只给开头")
+}
+
+// MARK: - 过程块（AgentProcessRules）
+
+section("过程块：标题那行写什么") {
+    func head(expanded: Bool = false, live: Bool = false, spinning: Bool = false, waiting: Bool = false, open: String? = "进行中") -> AgentProcessHead {
+        AgentProcessHead(title: "读取 表.xlsx", sub: "第 3 步", openTitle: open, expanded: expanded, live: live, spinning: spinning, waiting: waiting, progress: "做了 3 步")
+    }
+    let run = head(live: true, spinning: true)
+    check(run.title == "读取 表.xlsx" && run.sub == "第 3 步" && run.spinner && !run.chevron && !run.waitDot, "收着在跑：写眼前这一步，右边转圈")
+    let open = head(expanded: true, live: true, spinning: true)
+    check(open.title == "进行中" && open.sub == "做了 3 步" && !open.spinner && open.chevron, "点开在跑：眼前这一步在最下面那行，标题只写进行中，转圈也在那行")
+    eq(head(expanded: true, live: true, open: nil).title, "读取 表.xlsx", "没给点开时的标题：照旧")
+    check(head(expanded: true).title == "读取 表.xlsx" && head(expanded: true).sub == "第 3 步", "点开没在跑：照旧")
+    let wait = head(waiting: true)
+    check(wait.waitDot && !wait.chevron && !wait.spinner, "等你确认：琥珀点，不露箭头")
+    let both = head(spinning: true, waiting: true)
+    check(both.spinner && !both.waitDot, "又转又等：只转圈")
+    eq(AgentBlockText.progress(said: 2, steps: 7, groups: 1), "说了 2 句 · 做了 7 步 · 1 个子任务", "说了几句、做了几步")
+    eq(AgentBlockText.progress(said: 2, steps: 0, groups: 0), "说了 2 句", "只说了话")
+    eq(AgentBlockText.progress(said: 0, steps: 4, groups: 0), "做了 4 步", "只做了事")
+    eq(AgentBlockText.progress(said: 0, steps: 0, groups: 0), "刚开始", "什么都还没有")
+    eq([AgentPlanChip.State.done, .wait, .todo, .running, .failed].map { AgentPlanChip(title: "", state: $0).tip }, ["做好了", "等你拍板", "还没做", "在办", "没办成"], "计划里一件的状态")
+}
+
+section("过程块：点开以后怎么排") {
+    typealias P = AgentProcessPlan
+    let t = P.Step.tool(kids: false)
+    func plan(_ s: [P.Step], live: Bool = false, from: Int? = nil, ints: [AgentInterjection] = []) -> P { P(steps: s, live: live, from: from, interjections: ints) }
+    let a = plan([.pinned, t, t, .message("看完了"), t, .item, t])
+    eq(a.rows, [.item(0), .run(.init(steps: 1..<3, live: false)), .message(3, latest: true, caption: nil), .run(.init(steps: 4..<5, live: false)), .item(5), .run(.init(steps: 6..<7, live: false))],
+       "两句话之间连着的几步折成一段，出错那几行也隔开")
+    check(a.said == 1 && a.toolCount == 4 && a.groupCount == 0 && !a.sole && a.hidden == 0, "说了几句、做了几步")
+    eq(plan([t, t], live: true).rows, [.run(.init(steps: 0..<2, live: true))], "在跑：最后这一段就是最下面那行")
+    eq(plan([t, .message("好")], live: true).rows.last, .run(.init(steps: 2..<2, live: true)), "在跑、刚说完话：最下面那行还没有步")
+    eq(plan([]).rows, [], "什么都没有")
+    check(plan([t, t]).sole && !plan([t, .item, t]).sole && !plan([t, .message("好")]).sole, "整轮只有一段、没说话：默认开着")
+    let kids = plan([.tool(kids: true), t])
+    check(kids.groupCount == 1 && !kids.sole, "有子任务：不算只有一段")
+
+    // 只放最后一批话
+    let many: [P.Step] = [.pinned, t] + (0..<25).flatMap { [P.Step.message("第 \($0) 句"), t] }
+    let m = plan(many)
+    check(m.hidden == 5 && m.said == 25 && m.runs.count == 26, "25 句：前 5 句先不放，段数照全部的数")
+    check(m.rows.count == 1 + 1 + 40 && m.rows[0] == .item(0) && m.rows[1] == .earlier && m.rows[2] == .message(12, latest: false, caption: nil), "思考在最上面，下面是「更早的 N 句话」")
+    eq(plan(many, from: 0).rows.count, many.count, "从头放：全在，没有那一行")
+    check(plan(many, from: 3).hidden == 3 && plan(many, from: 3).rows[2] == .message(8, latest: false, caption: nil), "定下从第几句放：新来的不把前面的挤走")
+
+    // 插话的回复
+    let ints = [AgentInterjection(text: "先别\n发", reply: " 好，先不发。\n", cut: false), AgentInterjection(text: "改到周五", reply: "改好了", cut: false), AgentInterjection(text: "还有", reply: nil, cut: false)]
+    let r = plan([.message("好，先不发。"), t, .message("改好了"), .message("改好了")], ints: ints)
+    eq(r.replies, [0, 1], "两句回复都已经排在里面")
+    check(r.rows[0] == .message(0, latest: false, caption: "回你插的「先别 发」") && r.rows[2] == .message(2, latest: false, caption: "回你插的「改到周五」")
+          && r.rows[3] == .message(3, latest: true, caption: nil), "写出回的是哪一句；一样的话只认一次")
+    eq(plan([.message("改好了")], ints: [ints[1]]).rows, [.message(0, latest: true, caption: "回你插的话")], "最近那句：原话就在上面，不重复")
+    let far = plan(many, ints: [AgentInterjection(text: "问", reply: "第 2 句", cut: false)])
+    eq(far.replies, [], "回复在没放进来的那一批里：插话那行照样写")
+}
+
+section("过程块：一段放哪几步") {
+    var p = AgentRunPaging()
+    eq(p.firstStep("a", total: 30), 0, "不到一批：全放")
+    eq(p.firstStep("b", total: 100), 60, "只放最后 40 步")
+    eq(p.firstStep("b", total: 120), 60, "跑着时新来的接在后面，前面的不动")
+    eq(p.firstStep("b", total: 141), 101, "多出一整批：从前面收掉")
+    p.showMore("b")
+    eq(p.firstStep("b", total: 141), 61, "往前再放一批")
+    p.showMore("b"); p.showMore("b")
+    eq(p.firstStep("b", total: 141), 0, "都放出来了")
+    p.toggle("b", to: false)
+    check(p.open["b"] == false && p.from["b"] == nil, "收起")
+    p.toggle("b", to: true)
+    eq(p.firstStep("b", total: 141), 101, "再点开：又只放最后一批")
+    p.keep(["a"])
+    check(p.open.isEmpty && p.from == ["a": 0], "不再有的段不留着")
+}
+
+section("过程块：各处的字") {
+    eq(AgentBlockText.oneLine("第一段\n\n\t 第二段 \n"), "第一段 第二段", "换行压成一个空格")
+    eq(AgentBlockText.oneLine(" 本来就一行 "), " 本来就一行 ", "没有换行：原样")
+    eq(AgentBlockText.hint(["读取 a", "读取 a", " ", "搜索\nb", "3", "4", "5", "6", "7"]), "读取 a、搜索 b、3、4、5、6", "去重、按先后，最多 6 样")
+    eq(AgentBlockText.children(now: "跑\n测试", steps: 3), "子任务在做：跑 测试 · 做了 3 步", "子任务在做什么")
+    eq(AgentBlockText.children(now: nil, steps: 3), "子任务做了 3 步", "子任务停着")
+    eq([40, 41].map(AgentBlockText.moreSteps), ["前面还有 40 步 · 都放出来", "前面还有 41 步 · 再看 40 步"], "前面还有几步")
+    eq([20, 21].map(AgentBlockText.earlierMessages), ["更早的 20 句话 · 都放出来", "更早的 21 句话 · 再看 20 句"], "更早的几句")
+    let auto = "自动任务有新情况：会议室空出来了"
+    eq([["好"], [auto], ["好", auto]].map(AgentBlockText.interjectionsTitle), ["你插了 1 句", "自动任务插了 1 句", "插进来 2 句"], "谁插的话")
+}
+
+// MARK: - 输入胶囊（AgentCapsuleLayout）
+
+section("输入胶囊：右端那个钮") {
+    func look(_ m: AgentCapsuleMode, running: Bool = false, stopping: Bool = false, can: Bool = true) -> AgentCapsuleButton { .init(m, running: running, stopping: stopping, canSubmit: can) }
+    let mic = look(.mic, can: false)
+    check(mic.symbol == "mic.fill" && !mic.solid && mic.label == "语音追问" && !mic.dimmed && !mic.pulsing, "麦克风：淡底；没连上也能按")
+    check(look(.send).help == "发送" && look(.send, running: true).help.hasPrefix("插话：") && look(.send).solid, "发送；在跑时写明是插话")
+    let wait = look(.send, running: true, can: false)
+    check(wait.dimmed && wait.help == "请等待对话连接后再发送", "还没连上：变淡，写为什么")
+    check(look(.stop).pointSize == 12 && !look(.stop).dimmed && look(.stop, stopping: true).dimmed && look(.stop, stopping: true).help == "正在停止…", "停止；正在停时变淡")
+    check(look(.rec).pulsing && look(.rec).symbol == "arrow.up" && look(.rec).label == "结束语音追问", "正在听：一闪一闪")
+}
+
+section("输入胶囊：「＋」和「指一处」") {
+    func look(full: Bool = false, picking: Bool = false, busy: Bool = false) -> AgentCapsuleTools { .init(full: full, picking: picking, busy: busy, fullHelp: "满了") }
+    check(!look().addDimmed && !look().pickDimmed && look().pickLabel == CarryTools.pickTitle && look().pickHelp.contains(CarryTools.pickKey), "平时都亮着，写快捷键")
+    check(look(full: true).addDimmed && look(full: true).pickDimmed && look(full: true).addHelp == "满了" && look(full: true).pickHelp == "满了", "带满了：都变淡，写满了")
+    check(look(busy: true).addDimmed && look(busy: true).pickDimmed && look(busy: true).addHelp.hasPrefix("带上别的"), "正在听：都变淡")
+    let p = look(full: true, picking: true)
+    check(p.addDimmed && !p.pickDimmed && p.pickLabel == "不指了" && p.pickHelp == "不指了（Esc）", "正在指：再点一下不指了，一直能点")
+}
+
+section("输入胶囊：摆在哪") {
+    typealias L = AgentCapsuleLayout
+    check(L.field(width: 360, tools: true) == (18, 232) && L.field(width: 360, tools: false) == (18, 292), "两个钮不摆时输入框宽一截")
+    check(L.field(width: 60, tools: true).w == 0, "再窄也不是负的")
+    eq(L.chipLimit(width: 360), 340, "标签最宽一整排")
+    eq(L.chipLimit(width: 40), 60, "太窄时至少 60")
+    let f = L.chips([100, 100, 200, 340], width: 360)
+    eq(f.map(\.origin), [CGPoint(x: 10, y: 9), CGPoint(x: 116, y: 9), CGPoint(x: 10, y: 39), CGPoint(x: 10, y: 69)], "往右排，放不下折到下一排")
+    eq(L.chipExtra([], textTop: 16), 0, "没有标签：不多出来")
+    eq(L.chipExtra(f, textTop: 16), 86, "最下面一排离字 7pt")
+    eq(L.height(text: 16, line: 16, row: 48, chipExtra: 0), 48, "一行 48pt")
+    eq(L.height(text: 32.5, line: 16, row: 48, chipExtra: 26), 91, "多一行长一行，再加标签那一排")
+}
+
+section("输入胶囊：发出去的话") {
+    let s = "把\u{FFFC}改成\u{FFFC}这样\u{FFFC}"
+    let at = [(id: 7, at: 1), (id: 8, at: 4)]
+    eq(AgentCapsuleLayout.spoken(s, tokens: at) { $0 == 7 ? "〔第 2 处：标题〕" : nil }, "把〔第 2 处：标题〕改成这样", "标签换成那段字，给 nil 的和不认识的对象字符去掉")
+    eq(AgentCapsuleLayout.spoken("😀好\u{FFFC}", tokens: [(id: 1, at: 3)]) { _ in "〔附件 1〕" }, "😀好〔附件 1〕", "位置按 NSString 数")
+    eq(AgentCapsuleLayout.spoken("", tokens: []) { _ in "x" }, "", "空的")
+}
+
+// MARK: - 卡片栏（AgentRailGeometry）和它的旧排法（AgentRailLegacyPlan）
+
+section("卡片栏：窗口和边缘虚化") {
+    typealias G = AgentRailGeometry
+    let w = G.window(x: 100, top: 50, width: 380, height: 300)
+    eq(w, CGRect(x: 76, y: 34, width: 428, height: 350), "四周加上留给光晕的边")
+    eq(G.whileMoving(from: CGRect(x: 76, y: 34, width: 428, height: 500), to: w), CGRect(x: 76, y: 34, width: 428, height: 500), "变矮：先不缩")
+    eq(G.whileMoving(from: CGRect(x: 76, y: 34, width: 776, height: 500), to: w), w, "左右变了：直接到位")
+    // 看得见 100…400，内容 1000 高，上下各留 16 / 34
+    let vis = CGRect(x: 0, y: 100, width: 428, height: 300)
+    func fade(_ y: CGFloat, _ h: CGFloat, vis v: CGRect? = nil, doc: CGFloat = 1000) -> [CGFloat]? {
+        G.fade(CGRect(x: 24, y: y, width: 380, height: h), visible: v ?? vis, docHeight: doc, padTop: 16, padBottom: 34).map { [$0.start, $0.end, $0.top, $0.bottom] }
+    }
+    eq(fade(150, 100), nil, "整块都看得清：不虚化")
+    eq(fade(60, 100), [56, 306, 18, 34], "伸到上面去了：顶边 18，底边 34（块自己的坐标）")
+    eq(fade(20, 280, vis: CGRect(x: 0, y: 0, width: 428, height: 300)), [-4, 246, 0, 34], "在最顶上：顶边不虚化")
+    eq(fade(20, 280, vis: CGRect(x: 0, y: 0, width: 428, height: 300), doc: 301), nil, "不用滚就不虚化")
+    eq(fade(60, 0), nil, "没有高度的不管")
+}
+
+section("卡片栏：放哪边") {
+    let vis = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    func fit(_ left: CGFloat, finger: CGFloat? = nil, sticky: AgentRailSide? = nil, setting: String = "auto", shift: Bool = true, in v: CGRect? = nil) -> [CGFloat] {
+        let f = AgentRailGeometry.fit(visible: v ?? vis, left: left, column: 360, fingerX: finger, sticky: sticky, setting: setting, shift: shift, railWidth: 380)
+        return [f.side == .left ? -1 : 1, f.left]
+    }
+    eq(fit(500), [1, 500], "两边都放得下：默认右边")
+    eq(fit(500, finger: 800), [-1, 500], "手指偏右：放左边")
+    eq(fit(500, finger: 800, sticky: .right), [1, 500], "上次放右边：接着放右边")
+    eq(fit(500, setting: "left"), [-1, 500], "设置里固定左边")
+    eq(fit(750), [1, 678], "右边差一点：整张往里挪（不超过 140）")
+    eq(fit(750, shift: false), [-1, 750], "拖过的不挪：换到左边")
+    eq(fit(900), [-1, 900], "要挪太多：换边")
+    eq(fit(100, shift: false, in: CGRect(x: 0, y: 0, width: 700, height: 900)), [1, 100], "哪边都放不下：放空得多的那边")
+}
+
+section("卡片栏旧排法：排出哪些块") {
+    typealias P = AgentRailLegacyPlan
+    let one = P(.init(top: ["ok", "d1"], deck: ["a", "b", "c"], results: ["r1", "r2"], processed: true, openRow: true, leftBehind: true, used: true, openUsed: true))
+    eq(one.outer, [.card("ok"), .card("d1"), .deck, .processed, .openRow, .card("r1"), .card("r2"), .leftBehind, .used, .openUsed], "一列：从上到下")
+    check(one.inner.isEmpty && one.deckTop == "a" && one.pileIndex == nil && one.orphans.isEmpty, "叠着时只排最上面那张")
+    let spread = P(.init(deck: ["a", "b"], deckSpread: true))
+    check(spread.outer == [.deckSpread, .card("a"), .card("b")] && spread.deckTop == nil, "要你拍板的摊开：上面一行，全部整张")
+    eq(P(.init(deck: [], openRow: true)).outer, [], "空的一摞、没有「处理过」：都不排")
+    let two = P(.init(top: ["d"], results: ["r1", "r2"], layout: .two, leftBehind: true))
+    check(two.outer == [.card("d"), .spread, .leftBehind] && two.inner == [.card("r1"), .card("r2")], "两列：结果卡去里面那列，外面留一行")
+    let pile = P(.init(results: ["r1", "r2", "r3"], layout: .pile(top: 1), used: true))
+    check(pile.outer == [.pile, .used] && pile.pileIndex == 1, "摞起：结果卡是一块")
+    eq([-3, 9].map { P(.init(results: ["r1", "r2"], layout: .pile(top: $0))).pileIndex }, [0, 1], "翻过头了停在两头")
+}
+
+section("卡片栏旧排法：标注跟在哪") {
+    typealias P = AgentRailLegacyPlan
+    eq(P(.init(results: ["r1", "r2"], notes: ["r1"])).outer, [.card("r1"), .note("r1"), .card("r2")], "跟在它那张卡后面")
+    let two = P(.init(top: ["d"], results: ["r1", "r2"], layout: .two, notes: ["r2", "d"]))
+    check(two.inner == [.card("r1"), .card("r2"), .note("r2")] && two.outer == [.card("d"), .note("d"), .spread], "两列：在它那一列")
+    let pile = P(.init(results: ["r1", "r2"], layout: .pile(top: 1), used: true, notes: ["r2", "r1"]))
+    check(pile.outer == [.pile, .note("r2"), .note("r1"), .used] && pile.orphans == ["r1"], "摞着：最上面那张的跟着整摞，压在下面的单独排在「用过的」前面")
+    let deck = P(.init(deck: ["a", "b"], processed: true, notes: ["a", "b"]))
+    check(deck.outer == [.deck, .note("a"), .processed, .note("b")] && deck.orphans == ["b"], "一摞要你拍板的也一样；没有「用过的」就排在最后")
+}
+
+section("卡片栏旧排法：谁飞走、往哪边翻") {
+    typealias P = AgentRailLegacyPlan
+    eq(P.justUsed(["a", "b", "c"], was: ["a", "b", "x"], now: ["b"]), ["a"], "刚用完的：上次在栏里、这次不在")
+    eq([P.pileTurn(from: "a", to: 1, in: ["a", "b", "c"]), P.pileTurn(from: "c", to: 1, in: ["a", "b", "c"]), P.pileTurn(from: "x", to: 0, in: ["a", "b"])], [1, -1, 1], "往后翻 1，往前翻 -1，旧的不在了算往后")
+    eq(P.deckTurn(from: "a", to: "b", deck: ["b", "c", "a"], was: ["a", "b", "c"]), 1, "稍后：旧的塞回后面")
+    eq(P.deckTurn(from: "b", to: "a", deck: ["a", "b"], was: ["b"]), -1, "撤销回来的：反着来")
+}
+
+section("卡片栏旧排法：多高、在哪") {
+    typealias G = AgentRailLegacyGeometry
+    eq([G.column([]), G.column([100]), G.column([100, 50, 30])], [0, 100, 196], "块之间隔 8")
+    eq([G.content(body: 100, header: false, notice: false), G.content(body: 100, header: true, notice: true), G.content(body: 0, header: true, notice: false), G.content(body: 0, header: false, notice: true)],
+       [100, 202, 44, 42], "栏头 44、底边那条 42，空的不留缝")
+    eq(G.twoWidth, 728, "两列一共 728")
+    check(G.columnX(two: false, side: .right) == (0, 0) && G.columnX(two: true, side: .right) == (348, 0) && G.columnX(two: true, side: .left) == (0, 388), "里面那列挨着中间一列")
+    check(G.body(off: 10, frameHeight: 500, shownHeight: 700, header: true, notice: true) == (62, 460) && G.body(off: 10, frameHeight: 500, shownHeight: 700, header: false, notice: false) == (10, 700), "滚动区让开栏头和底边那条")
+    eq(G.frames([100, 50], width: 380), [CGRect(x: 24, y: 16, width: 380, height: 100), CGRect(x: 24, y: 124, width: 380, height: 50)], "一块块往下排")
+}
+
+section("卡片栏旧排法：露没露出来、滚到哪") {
+    typealias G = AgentRailLegacyGeometry
+    let vis = CGRect(x: 0, y: 200, width: 428, height: 350)      // 除掉留的边：216…516
+    func f(_ y: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: 24, y: y, width: 380, height: h) }
+    check(G.shown(f(456, 200), visible: vis) == (true, false) && G.shown(f(457, 200), visible: vis) == (false, false), "露出 60pt 就算")
+    check(G.shown(f(492, 40), visible: vis) == (true, false) && G.shown(f(493, 40), visible: vis) == (false, false), "矮的露出 60% 就算")
+    check(G.shown(f(20, 100), visible: vis) == (false, true), "在上面")
+    func y(_ r: CGRect, doc: CGFloat = 2000) -> CGFloat { G.revealY(r, visible: vis, docHeight: doc) }
+    eq(y(f(300, 100)), 200, "已经整块看得见：不动")
+    eq(y(f(100, 100)), 66, "在上面：顶边对齐，让开渐隐")
+    eq(y(f(16, 100)), 0, "不滚过头（顶上）")
+    eq(y(f(600, 100)), 418, "在下面、放得下：底边对齐")
+    eq(y(f(600, 400)), 566, "放不下：顶边对齐")
+    eq(y(f(600, 100), doc: 700), 350, "不滚过头（底下）")
 }
 
 print(failed == 0 ? "\n全部通过（\(passed) 项）" : "\n失败 \(failed) 项（通过 \(passed) 项）")
