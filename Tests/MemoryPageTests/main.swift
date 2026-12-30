@@ -14,7 +14,7 @@
 //     Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
 //     Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Sources/MemoryEvidence.swift Sources/MemorySources.swift \
 //     Sources/History.swift Sources/Matters.swift Sources/Dream*.swift Sources/MemoryDream*.swift \
-//     Sources/AgentSession*.swift Sources/DesignSystem.swift Sources/MarkdownText.swift Sources/MemoryPage.swift \
+//     Sources/AgentSession*.swift Sources/DesignSystem.swift Sources/MarkdownText.swift Sources/MemoryPage*.swift \
 //     Tests/MemoryPageTests/main.swift -o build/memory-page-tests && MEMORY_PAGE_SNAPSHOT_DIR=/tmp/tapkite-memory-page ./build/memory-page-tests
 import Foundation
 import AppKit

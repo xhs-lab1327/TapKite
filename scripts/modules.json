@@ -107,6 +107,9 @@
         "MemoryDreamNames.swift",
         "MemoryEvidence.swift",
         "MemoryPage.swift",
+        "MemoryPageDisplay.swift",
+        "MemoryPageParts.swift",
+        "MemoryPageStore.swift",
         "MemorySources.swift"
       ],
       "tests": [
