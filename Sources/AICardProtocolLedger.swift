@@ -50,7 +50,7 @@ final class AICardLedger {
 
     private static func describeBase(_ c: AICard, _ st: AICardState) -> String {
         func clip(_ s: String, _ n: Int) -> String { AICardProtocol.clip(s, n) }
-        if st.dropped != nil { return st.removed ? "撤回了（用户没看过）" : "撤回了" }
+        if st.dropped != nil { return st.droppedUnseen || st.removed ? "撤回了（用户没看过）" : "撤回了" }
         if st.ended, !st.stale { return "已结束（收起来了）" }
         if st.ignored, !c.isDecision { return "用户关掉了这张卡（收起来了；内容有更新、需要他再看时重新 put 同一个 id）" }
         if st.ignored { return "用户点了忽略（没拍板，这张关掉了；别再催，要做什么等用户说）" }

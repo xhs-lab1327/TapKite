@@ -314,6 +314,8 @@ final class AICardState {
     var arrivedLive = false
     /// 撤回时你没看过、也不在眼前：直接拿掉，「用过的」里也没有这一行（账本里照样记「撤回了」）
     var removed = false
+    /// 撤回时你没看过、也不在眼前（卡片夹里照样留在「已完成 · 撤回的」）：账本里告诉 Agent「用户没看过」
+    var droppedUnseen = false
     /// 已过时的原因（拍过板以后又撤回：写撤回原因；被更正卡顶掉的不写，「用过的」那行写「后来有更正」）
     var staleNote: String?
     /// 你正在操作时报上来的新版 / 撤回：先不换，卡片顶上一条「有更新 · 换上」/「这张撤回了 · 收起」
@@ -439,6 +441,8 @@ struct AICardStateRecord: Codable, Hashable {
     var deferred: Bool?
     var dropped: String?
     var removed: Bool?
+    /// 旧记录没有这一样（那时没看过的只写在 removed 里）
+    var droppedUnseen: Bool?
     var stale: Bool?
     var staleNote: String?
     var failed: String?
@@ -473,6 +477,7 @@ struct AICardStateRecord: Codable, Hashable {
         deferred = s.deferred ? true : nil
         dropped = s.dropped
         removed = s.removed ? true : nil
+        droppedUnseen = s.droppedUnseen ? true : nil
         stale = s.stale ? true : nil
         staleNote = s.staleNote
         failed = s.failed
@@ -505,6 +510,7 @@ struct AICardStateRecord: Codable, Hashable {
         s.deferred = deferred ?? false
         s.dropped = dropped
         s.removed = removed ?? false
+        s.droppedUnseen = droppedUnseen ?? false
         s.stale = stale ?? false
         s.staleNote = staleNote
         s.failed = failed

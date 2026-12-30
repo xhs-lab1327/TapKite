@@ -173,7 +173,7 @@ enum AICardMerge {
         }
         if st.dropped != nil && !st.stale {
             // 撤回了的又报上来：重新出来
-            st.dropped = nil; st.removed = false
+            st.dropped = nil; st.removed = false; st.droppedUnseen = false
             swapIn()
             return id
         }

@@ -111,6 +111,7 @@ final class AgentLiveUpdates {
             // 撤回了的又报上来：当新到的一张重新出来
             st.dropped = nil
             st.removed = false
+            st.droppedUnseen = false
             st.pendingDrop = nil
             swapIn(c, st, in: r, mark: false)
             liveArrived(id, in: r)
@@ -201,7 +202,8 @@ final class AgentLiveUpdates {
         case .new:
             st.dropped = why
             // 卡片夹里哪张都不凭空消失：没看过就撤回的也留在「已完成 · 撤回的」
-            st.removed = !shell.folderMode && !isOnScreen(id)
+            st.droppedUnseen = !isOnScreen(id)
+            st.removed = !shell.folderMode && st.droppedUnseen
         }
         notices.removeAll { $0.id == id }
         flashPending.remove(id)

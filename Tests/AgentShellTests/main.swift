@@ -482,6 +482,23 @@ do {
     check(tool.shell.processLook.title == "用了 1 个工具", "用过工具又插过话：照旧写用了几个（\(tool.shell.processLook.title)）")
 }
 
+section("没看过就撤回：告诉 Agent「用户没看过」，卡片夹里那张照样留着")
+do {
+    let d = Desk()
+    d.say(tap("[\(timeCard),\(roomCard)]"))
+    d.st("room").markSeen()
+    d.say(tap(#"[{"op":"drop","id":"time","why":"改线上了"},{"op":"drop","id":"room","why":"不订了"}]"#))
+    d.end()
+    func told(_ id: String) -> String { AICardLedger.describe(d.shell.current.cards[id]!, d.st(id)) }
+    check(d.st("time").dropped == "改线上了" && !d.st("time").removed, "没看过的也不凭空拿掉")
+    check(told("time") == "撤回了（用户没看过）" && told("room") == "撤回了", "没看过的说一声，看过的不说（\(told("time"))、\(told("room"))）")
+    let back = AICardState()
+    AICardStateRecord(d.st("time")).apply(to: back)
+    check(back.droppedUnseen && back.dropped == "改线上了", "重新打开对话：还记得没看过")
+    d.round(tap(timeCard))
+    check(d.st("time").dropped == nil && !d.st("time").droppedUnseen, "又报上来：当新到的，不再算撤回")
+}
+
 section("AgentColumnRules：多宽、多高、点在哪条边上")
 do {
     typealias C = AgentColumnRules
