@@ -1,7 +1,7 @@
 // RouteTests — 「接着问还是新开」的纯逻辑测试：本地规则（「新开一个」「接着刚才的」）、候选筛选、规则表的先后、
 // 本地启发式（审阅页 #route 的例子）、快速判断的 route 字段解析、提示词里的候选列表、卡片上的字、提前收（流式 JSON 写到哪能收）
 //   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AgentRouter.swift Tests/RouteTests/main.swift -o build/route-tests && ./build/route-tests
-// 后面几节是对话卡片各块的纯规则（AgentProcessRules…）：要和 Sources 里别的文件一起编，用 scripts/test.sh RouteTests 跑
+// 后面几节是对话卡片各块和卡片栏的纯规则（AgentProcessRules、AgentCapsuleRules、AgentRailGeometry…）：要和 Sources 里别的文件一起编，用 scripts/test.sh RouteTests 跑
 // 例子照审阅页 v3.3 #route：先在 Mail 里说「帮我写这次的纪要」，再去别的窗口长按
 import Foundation
 
@@ -643,6 +643,103 @@ section("输入胶囊：发出去的话") {
     eq(AgentCapsuleLayout.spoken(s, tokens: at) { $0 == 7 ? "〔第 2 处：标题〕" : nil }, "把〔第 2 处：标题〕改成这样", "标签换成那段字，给 nil 的和不认识的对象字符去掉")
     eq(AgentCapsuleLayout.spoken("😀好\u{FFFC}", tokens: [(id: 1, at: 3)]) { _ in "〔附件 1〕" }, "😀好〔附件 1〕", "位置按 NSString 数")
     eq(AgentCapsuleLayout.spoken("", tokens: []) { _ in "x" }, "", "空的")
+}
+
+// MARK: - 卡片栏（AgentRailGeometry）和它的旧排法（AgentRailLegacyPlan）
+
+section("卡片栏：窗口和边缘虚化") {
+    typealias G = AgentRailGeometry
+    let w = G.window(x: 100, top: 50, width: 380, height: 300)
+    eq(w, CGRect(x: 76, y: 34, width: 428, height: 350), "四周加上留给光晕的边")
+    eq(G.whileMoving(from: CGRect(x: 76, y: 34, width: 428, height: 500), to: w), CGRect(x: 76, y: 34, width: 428, height: 500), "变矮：先不缩")
+    eq(G.whileMoving(from: CGRect(x: 76, y: 34, width: 776, height: 500), to: w), w, "左右变了：直接到位")
+    // 看得见 100…400，内容 1000 高，上下各留 16 / 34
+    let vis = CGRect(x: 0, y: 100, width: 428, height: 300)
+    func fade(_ y: CGFloat, _ h: CGFloat, vis v: CGRect? = nil, doc: CGFloat = 1000) -> [CGFloat]? {
+        G.fade(CGRect(x: 24, y: y, width: 380, height: h), visible: v ?? vis, docHeight: doc, padTop: 16, padBottom: 34).map { [$0.start, $0.end, $0.top, $0.bottom] }
+    }
+    eq(fade(150, 100), nil, "整块都看得清：不虚化")
+    eq(fade(60, 100), [56, 306, 18, 34], "伸到上面去了：顶边 18，底边 34（块自己的坐标）")
+    eq(fade(20, 280, vis: CGRect(x: 0, y: 0, width: 428, height: 300)), [-4, 246, 0, 34], "在最顶上：顶边不虚化")
+    eq(fade(20, 280, vis: CGRect(x: 0, y: 0, width: 428, height: 300), doc: 301), nil, "不用滚就不虚化")
+    eq(fade(60, 0), nil, "没有高度的不管")
+}
+
+section("卡片栏：放哪边") {
+    let vis = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    func fit(_ left: CGFloat, finger: CGFloat? = nil, sticky: AgentRailSide? = nil, setting: String = "auto", shift: Bool = true, in v: CGRect? = nil) -> [CGFloat] {
+        let f = AgentRailGeometry.fit(visible: v ?? vis, left: left, column: 360, fingerX: finger, sticky: sticky, setting: setting, shift: shift, railWidth: 380)
+        return [f.side == .left ? -1 : 1, f.left]
+    }
+    eq(fit(500), [1, 500], "两边都放得下：默认右边")
+    eq(fit(500, finger: 800), [-1, 500], "手指偏右：放左边")
+    eq(fit(500, finger: 800, sticky: .right), [1, 500], "上次放右边：接着放右边")
+    eq(fit(500, setting: "left"), [-1, 500], "设置里固定左边")
+    eq(fit(750), [1, 678], "右边差一点：整张往里挪（不超过 140）")
+    eq(fit(750, shift: false), [-1, 750], "拖过的不挪：换到左边")
+    eq(fit(900), [-1, 900], "要挪太多：换边")
+    eq(fit(100, shift: false, in: CGRect(x: 0, y: 0, width: 700, height: 900)), [1, 100], "哪边都放不下：放空得多的那边")
+}
+
+section("卡片栏旧排法：排出哪些块") {
+    typealias P = AgentRailLegacyPlan
+    let one = P(.init(top: ["ok", "d1"], deck: ["a", "b", "c"], results: ["r1", "r2"], processed: true, openRow: true, leftBehind: true, used: true, openUsed: true))
+    eq(one.outer, [.card("ok"), .card("d1"), .deck, .processed, .openRow, .card("r1"), .card("r2"), .leftBehind, .used, .openUsed], "一列：从上到下")
+    check(one.inner.isEmpty && one.deckTop == "a" && one.pileIndex == nil && one.orphans.isEmpty, "叠着时只排最上面那张")
+    let spread = P(.init(deck: ["a", "b"], deckSpread: true))
+    check(spread.outer == [.deckSpread, .card("a"), .card("b")] && spread.deckTop == nil, "要你拍板的摊开：上面一行，全部整张")
+    eq(P(.init(deck: [], openRow: true)).outer, [], "空的一摞、没有「处理过」：都不排")
+    let two = P(.init(top: ["d"], results: ["r1", "r2"], layout: .two, leftBehind: true))
+    check(two.outer == [.card("d"), .spread, .leftBehind] && two.inner == [.card("r1"), .card("r2")], "两列：结果卡去里面那列，外面留一行")
+    let pile = P(.init(results: ["r1", "r2", "r3"], layout: .pile(top: 1), used: true))
+    check(pile.outer == [.pile, .used] && pile.pileIndex == 1, "摞起：结果卡是一块")
+    eq([-3, 9].map { P(.init(results: ["r1", "r2"], layout: .pile(top: $0))).pileIndex }, [0, 1], "翻过头了停在两头")
+}
+
+section("卡片栏旧排法：标注跟在哪") {
+    typealias P = AgentRailLegacyPlan
+    eq(P(.init(results: ["r1", "r2"], notes: ["r1"])).outer, [.card("r1"), .note("r1"), .card("r2")], "跟在它那张卡后面")
+    let two = P(.init(top: ["d"], results: ["r1", "r2"], layout: .two, notes: ["r2", "d"]))
+    check(two.inner == [.card("r1"), .card("r2"), .note("r2")] && two.outer == [.card("d"), .note("d"), .spread], "两列：在它那一列")
+    let pile = P(.init(results: ["r1", "r2"], layout: .pile(top: 1), used: true, notes: ["r2", "r1"]))
+    check(pile.outer == [.pile, .note("r2"), .note("r1"), .used] && pile.orphans == ["r1"], "摞着：最上面那张的跟着整摞，压在下面的单独排在「用过的」前面")
+    let deck = P(.init(deck: ["a", "b"], processed: true, notes: ["a", "b"]))
+    check(deck.outer == [.deck, .note("a"), .processed, .note("b")] && deck.orphans == ["b"], "一摞要你拍板的也一样；没有「用过的」就排在最后")
+}
+
+section("卡片栏旧排法：谁飞走、往哪边翻") {
+    typealias P = AgentRailLegacyPlan
+    eq(P.justUsed(["a", "b", "c"], was: ["a", "b", "x"], now: ["b"]), ["a"], "刚用完的：上次在栏里、这次不在")
+    eq([P.pileTurn(from: "a", to: 1, in: ["a", "b", "c"]), P.pileTurn(from: "c", to: 1, in: ["a", "b", "c"]), P.pileTurn(from: "x", to: 0, in: ["a", "b"])], [1, -1, 1], "往后翻 1，往前翻 -1，旧的不在了算往后")
+    eq(P.deckTurn(from: "a", to: "b", deck: ["b", "c", "a"], was: ["a", "b", "c"]), 1, "稍后：旧的塞回后面")
+    eq(P.deckTurn(from: "b", to: "a", deck: ["a", "b"], was: ["b"]), -1, "撤销回来的：反着来")
+}
+
+section("卡片栏旧排法：多高、在哪") {
+    typealias G = AgentRailLegacyGeometry
+    eq([G.column([]), G.column([100]), G.column([100, 50, 30])], [0, 100, 196], "块之间隔 8")
+    eq([G.content(body: 100, header: false, notice: false), G.content(body: 100, header: true, notice: true), G.content(body: 0, header: true, notice: false), G.content(body: 0, header: false, notice: true)],
+       [100, 202, 44, 42], "栏头 44、底边那条 42，空的不留缝")
+    eq(G.twoWidth, 728, "两列一共 728")
+    check(G.columnX(two: false, side: .right) == (0, 0) && G.columnX(two: true, side: .right) == (348, 0) && G.columnX(two: true, side: .left) == (0, 388), "里面那列挨着中间一列")
+    check(G.body(off: 10, frameHeight: 500, shownHeight: 700, header: true, notice: true) == (62, 460) && G.body(off: 10, frameHeight: 500, shownHeight: 700, header: false, notice: false) == (10, 700), "滚动区让开栏头和底边那条")
+    eq(G.frames([100, 50], width: 380), [CGRect(x: 24, y: 16, width: 380, height: 100), CGRect(x: 24, y: 124, width: 380, height: 50)], "一块块往下排")
+}
+
+section("卡片栏旧排法：露没露出来、滚到哪") {
+    typealias G = AgentRailLegacyGeometry
+    let vis = CGRect(x: 0, y: 200, width: 428, height: 350)      // 除掉留的边：216…516
+    func f(_ y: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: 24, y: y, width: 380, height: h) }
+    check(G.shown(f(456, 200), visible: vis) == (true, false) && G.shown(f(457, 200), visible: vis) == (false, false), "露出 60pt 就算")
+    check(G.shown(f(492, 40), visible: vis) == (true, false) && G.shown(f(493, 40), visible: vis) == (false, false), "矮的露出 60% 就算")
+    check(G.shown(f(20, 100), visible: vis) == (false, true), "在上面")
+    func y(_ r: CGRect, doc: CGFloat = 2000) -> CGFloat { G.revealY(r, visible: vis, docHeight: doc) }
+    eq(y(f(300, 100)), 200, "已经整块看得见：不动")
+    eq(y(f(100, 100)), 66, "在上面：顶边对齐，让开渐隐")
+    eq(y(f(16, 100)), 0, "不滚过头（顶上）")
+    eq(y(f(600, 100)), 418, "在下面、放得下：底边对齐")
+    eq(y(f(600, 400)), 566, "放不下：顶边对齐")
+    eq(y(f(600, 100), doc: 700), 350, "不滚过头（底下）")
 }
 
 print(failed == 0 ? "\n全部通过（\(passed) 项）" : "\n失败 \(failed) 项（通过 \(passed) 项）")

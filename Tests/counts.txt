@@ -21,7 +21,7 @@ PointerHitTests 70
 PointerPressTests 151
 RecordDriverTests 96
 RouterTests 49
-RouteTests 320
+RouteTests 366
 TasksPageTests 301
 TaskTests 990
 TaskToolTests 616
