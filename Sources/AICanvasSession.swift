@@ -35,7 +35,7 @@ final class AICanvasSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     var errors: [(String, Int)] { inbox.errors }
     /// 被 CSP 拦掉的请求（去重）
     var blocked: [String] { inbox.blocked }
-    /// 页面调过的所有 tapkite.act（自检报告用）
+    /// 页面调过哪些 tapkite.act（自检报告用；去重、有上限）
     var acts: [String] { inbox.acts }
     private(set) var loaded = false
     private(set) var stopped = false

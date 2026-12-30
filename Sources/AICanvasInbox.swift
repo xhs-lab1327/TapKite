@@ -16,7 +16,7 @@ struct AICanvasInbox {
     private(set) var errors: [(String, Int)] = []
     /// 被 CSP 拦掉的请求（去重）
     private(set) var blocked: [String] = []
-    /// 页面调过的所有 tapkite.act（自检报告用）
+    /// 页面调过哪些 tapkite.act（自检报告用；去重，最多记 32 个，一个最多 160 字）：页面循环调也不会一直占内存
     private(set) var acts: [String] = []
     private var consumedGesture = 0
 
@@ -44,7 +44,8 @@ struct AICanvasInbox {
             if !blocked.contains(shown) && blocked.count < 8 { blocked.append(shown) }
         case "act":
             guard mainFrame, let id = b["id"] as? String else { return nil }
-            acts.append(id)
+            let shown = String(id.prefix(160))
+            if acts.count < 32, !acts.contains(shown) { acts.append(shown) }
             guard live else { return nil }
             // 只认用户刚在画布里点过 / 按过键之后的（1 秒内，按下到松开算一次、只放行一次）
             if g.id > consumedGesture, now - g.at <= 1.0 {

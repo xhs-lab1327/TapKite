@@ -1990,12 +1990,20 @@ section("画布的桥：页面发来的消息收不收、tapkite.act 放不放�
     g.began(at: 99.7)
     eq(box.receive(act("go"), live: true, mainFrame: false, gesture: g, now: 100), nil, "子框架里调的不收")
     eq(box.receive(act("go"), live: false, mainFrame: true, gesture: g, now: 100), nil, "自检时不执行")
-    eq(box.acts.count, 7, "主框架里调过的都记着（自检报告用）")
+    eq(box.acts, ["go", "no"], "主框架里调过哪几个都记着，同一个只记一次（自检报告用）")
     eq(box.receive(["t": "nav", "what": "open"], live: true, mainFrame: true, gesture: g, now: 100), .navigation, "开新窗口：记一次")
     for bad: Any in ["act", ["t": "eval", "id": "x"], ["id": "x"], ["t": "act"], ["t": "act", "id": 3]] {
         eq(box.receive(bad, live: true, mainFrame: true, gesture: g, now: 100), nil, "别的消息都不认：\(bad)")
     }
-    eq(box.acts.count, 7, "不认的不算调过")
+    eq(box.acts, ["go", "no"], "不认的不算调过")
+    for i in 0..<500 { _ = box.receive(act("loop\(i % 100)"), live: false, mainFrame: true, gesture: AICanvasGesture(), now: 1) }
+    _ = box.receive(act(String(repeating: "x", count: 5000)), live: false, mainFrame: true, gesture: AICanvasGesture(), now: 1)
+    eq(box.acts.count, 32, "页面循环调：最多记 32 个")
+    var long = AICanvasInbox()
+    _ = long.receive(act(String(repeating: "x", count: 5000)), live: false, mainFrame: true, gesture: AICanvasGesture(), now: 1)
+    eq(long.acts.first?.count, 160, "一个最多记 160 字")
+    g.began(at: 100)
+    eq(box.receive(act("loop99"), live: true, mainFrame: true, gesture: g, now: 100), .act("loop99"), "记满了：用户点的照样放行")
     for i in 0..<12 {
         _ = box.receive(["t": i % 2 == 0 ? "err" : "console", "msg": "错 \(i)", "line": i], live: false, mainFrame: true, gesture: AICanvasGesture(), now: 1)
         _ = box.receive(["t": "csp", "uri": "https://a.com/\(i)"], live: false, mainFrame: true, gesture: AICanvasGesture(), now: 1)
