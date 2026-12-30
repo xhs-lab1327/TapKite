@@ -4707,9 +4707,10 @@ w4("收拢、飞到右上角", 3) { cards4["整理这周的邮件"].map { !$0.im
 g4(0.2) {
     let b = cards4["整理这周的邮件"]!
     let it = item4(b)
-    check(it?.kind == .capsule && it?.ring.ring == .run, "右上角是带字的胶囊、彩虹环在转")
-    check(it?.topic == "整理这周的邮件" && it?.status.line.hasPrefix("读邮件：本周设计分享会") == true, "胶囊：主题 + 实时的这一步（\(it?.status.line ?? "-")）")
-    if let it, let r = shelf.strip(for: b.impl)?.rectCG(of: it) { geomCheck(abs(r.maxX - (vis.maxX - 12)) < 1.5 && abs(r.minY - (vis.minY + 10)) < 1.5, "胶囊在这块屏幕右上角（\(r)）") }
+    // 带字的胶囊只留给等你的；只是在跑的收成圆点，彩虹环在转就看得出（指针停上去再展开）
+    check(it?.kind == .dot && it?.showsText == false && it?.ring.ring == .run, "右上角是圆点、彩虹环在转")
+    check(it?.topic == "整理这周的邮件" && it?.status.line == "正在思考…", "圆点展开时写的：主题 + 实时的这一步（\(it?.status.line ?? "-")）")
+    if let it, let r = shelf.strip(for: b.impl)?.rectCG(of: it) { geomCheck(abs(r.maxX - (vis.maxX - 12)) < 1.5 && abs(r.minY - (vis.minY + 10)) < 1.5, "圆点在这块屏幕右上角（\(r)）") }
     // 胶囊架那条窗口和屏幕一样宽、盖着各窗口的标题栏：只有胶囊点得中，别处指针长按照常认成下面的窗口（真机：Safari 标题栏长按没反应）
     if let it, let s = shelf.strip(for: b.impl), let hit = s.window.contentHit {
         let r = s.rectCG(of: it)
@@ -4723,7 +4724,7 @@ g4(0.2) {
 }
 g4(0.4) {
     let b = cards4["整理这周的邮件"]!
-    check(item4(b)?.status.line.hasPrefix("查日历：本周空闲时间") == true, "这一步换了：胶囊下面那行跟着换（\(item4(b)?.status.line ?? "-")）")
+    check(item4(b)?.status.line.hasPrefix("查日历：本周空闲时间") == true, "这一步换了：那一行跟着换（\(item4(b)?.status.line ?? "-")）")
     snapshotShelf("4a_capsule_running")
     // ③ 在跑时点了别处：立刻收到右上角
     _ = open4("把这页翻译成英文", app: "com.google.Chrome")
@@ -4736,7 +4737,7 @@ g4(0.4) {
 w4("第二个胶囊落地", 3) { cards4["把这页翻译成英文"].map { !$0.impl.window.isVisible && (item4($0)?.alphaValue ?? 0) > 0.9 } ?? false }
 g4(0.2) {
     let c = cards4["把这页翻译成英文"]!
-    check(order4(c) == ["把这页翻译成英文", "整理这周的邮件"] && kinds4(c) == [.capsule, .dot], "两个都在跑：新的是胶囊、旧的缩成圆点在左边（\(order4(c))）")
+    check(order4(c) == ["把这页翻译成英文", "整理这周的邮件"] && kinds4(c) == [.dot, .dot], "两个都在跑：都是圆点，新的在右边（\(order4(c))）")
     // ④ 在后台做完 → 胶囊原地展开成精简卡（不抢焦点）
     keyBefore4 = NSApp.keyWindow
     c.setMessage("翻好了，原文 2600 词，标题和小标题都译了。要我直接发给 Mia，还是先存草稿？术语表也按你上次的改过了。全文在下面的卡里，可以先看一遍。" + block(RES("tr", "City Cycling Guide", "英文稿 · 2600 词")) + block(RES("gl", "术语表", "12 条")))
@@ -4763,7 +4764,7 @@ g4(0.15) {
 w4("精简卡长出来", 3) { cards4["把这页翻译成英文"].map { $0.impl.window.isVisible && $0.impl.compact && !$0.impl.animBusy } ?? false }
 g4(0.6) {
     let c = cards4["把这页翻译成英文"]!, b = cards4["整理这周的邮件"]!
-    check(c.impl.rail.orderedIDs == ["tr"], "精简卡的卡片栏只开一张（\(c.impl.rail.orderedIDs)）")
+    check(c.impl.rail.folder.rowIDs == ["tr", "gl"] && c.impl.rail.folder.readingID == nil && c.impl.compact, "精简卡：清单里两张都在，不自己点开（\(c.impl.rail.folder.rowIDs)）")
     geomCheck(abs(c.impl.columnFrameCG.maxX - (vis.maxX - 12)) < 1.5 && abs(c.impl.columnFrameCG.minY - (vis.minY + 10)) < 1.5, "展开在右上角（\(c.impl.columnFrameCG)）")
     if let rf = c.impl.railFrameCG { geomCheck(rf.maxX <= c.impl.columnFrameCG.minX, "右上角展开的卡片栏放左边") }
     if let r = item4(b)?.screenRectCG { geomCheck(r.maxX <= c.impl.occupiedFrameCG.minX - 7, "别的圆点排在展开的卡左边（\(r.maxX) / \(c.impl.occupiedFrameCG.minX)）") }
@@ -4779,7 +4780,7 @@ g4(0.3) {
 g4(0.4) {
     let c = cards4["把这页翻译成英文"]!
     check(!c.impl.compact && !c.impl.capsule.isHidden && c.impl.conclusion.peek == nil && c.impl.seen, "碰一下：变成完整卡（有输入胶囊、结论全文），算看过")
-    check(c.impl.rail.orderedIDs == ["tr", "gl"], "完整卡：卡片栏两张都在（\(c.impl.rail.orderedIDs)）")
+    check(c.impl.rail.folder.rowIDs == ["tr", "gl"], "完整卡：清单里两张都在（\(c.impl.rail.folder.rowIDs)）")
     // ⑤ 钉住的不受 1 分钟规则影响；另一个做完了不顶掉展开着的这张，在圆点上闪琥珀
     check(press("钉住", in: c.impl.window), "钉住右上角这张")
     _ = open4("帮我查下周三的航班", at: CGPoint(x: vis.minX + 300, y: vis.minY + 420))
@@ -4852,6 +4853,16 @@ g4(0.3) {
     check(e.impl.dock == .shelf && shelf.isAmber(e.impl), "精简卡 1 分钟没理：收回胶囊，琥珀")
 }
 w4("预算琥珀胶囊落地", 3) { cards4["Q4 预算超了吗"].map { !$0.impl.animBusy && (item4($0)?.alphaValue ?? 0) > 0.9 } ?? false }
+g4(0.3) {
+    let e = cards4["Q4 预算超了吗"]!
+    rest4 = rects4(e)
+    hoverEnter4(item4(e))
+}
+g4(0.4) {
+    let e = cards4["Q4 预算超了吗"]!
+    check(shelf.strip(for: e.impl)?.peekedItem == nil && rects4(e) == rest4 && rest4.first?.width == 248, "指针停在带字的胶囊上：不变（\(rest4.map(\.width))）")
+    hoverExit4(item4(e), to: nil)
+}
 g4(0.3) {
     let e = cards4["Q4 预算超了吗"]!
     let it = item4(e)
@@ -4981,7 +4992,7 @@ w4("6 个都在右上角", 6) { shelf.shelved.count == 6 && shelf.shelved.allSat
 g4(0.4) {
     let x = cards4["写纪要"]!
     check(order4(x) == ["查 Leo 的空闲时间", "写纪要", "对比三家酒店", "一直盯着这个构建", "Q4 预算超了吗", "+1"]
-          && kinds4(x) == [.capsule, .dot, .dot, .dot, .dot, .more], "6 个：1 个胶囊 + 4 个圆点 +「+1」；在跑的新的在前，做完看过的在后（\(order4(x))）")
+          && kinds4(x) == [.dot, .dot, .dot, .dot, .dot, .more], "6 个（没有等你的）：打头的 + 4 个圆点 +「+1」；在跑的新的在前，做完看过的在后（\(order4(x))）")
     check(item4(cards4["Q4 预算超了吗"])?.showsCheck == true, "做完看过的圆点：右下角绿勾")
     snapshotShelf("4a_capsule_dots_more")
     // 点「+1」：任务面板
@@ -5192,7 +5203,7 @@ g4(0.4) {
 }
 g4(0.4) {
     let m3 = cards4["回复 Hanne"]!
-    check(press("发送", in: m3.impl.rail.window) && actions4.count == 1, "卡片上按了交回 Agent 的按钮")
+    check(pressOn("rep", "发送", m3.impl) && actions4.count == 1, "点开那张，按了交回 Agent 的按钮")
     check(m3.impl.isWorking && m3.impl.hasOutstanding, "交回 Agent 的还没回报：算在干活")
     outside4()
     check(m3.impl.dock == .shelf, "交回的还在办：点别处收到右上角（不丢）")
@@ -5252,7 +5263,16 @@ g4(0.3) {
     k.setMessage("再定个时间。" + block(TIME4))
     k.setRunning(false)
     shelf.tick()
-    check(k.impl.undecidedCount == 2 && shelf.isAmber(k.impl) && k.impl.shelfStatus().tone == .amber, "新到一张没看过的决策卡：又闪琥珀（\(k.impl.undecidedCount) 件）")
+    check(k.impl.undecidedCount == 2 && k.impl.needsYou && k.impl.shelfStatus().tone == .amber, "新到一张没看过的决策卡：又算等你（\(k.impl.undecidedCount) 件）")
+    check(k.impl.dock == .expanded && k.impl.compact, "没别的展开着：自己展开精简卡找你")
+}
+w4("团建精简卡长出来", 3) { cards4["这周五团建去哪"].map { $0.impl.window.isVisible && !$0.impl.animBusy } ?? false }
+g4(0.2) {
+    // 没理它就收回去：照样闪琥珀（自己展开的不算看过）
+    let k = cards4["这周五团建去哪"]!
+    shelf.shelve(k.impl, unpin: false, animated: false)
+    // 圆点满了，它收在「+N」里：那一格跟着琥珀
+    check(shelf.isAmber(k.impl) && item4(k) == nil && shelf.strip(for: k.impl)?.entries.first { $0.kind == .more }?.amber == true, "没理它收回去：又闪琥珀（\(order4(k))）")
 }
 // ⑰ 重启后放回上次开着的：直接收在胶囊架上（不展开、不飞、窗口不出来），放好之前不找你；放好后照上次看没看过（不自己展开）；归档的还在归档里
 g4(0.3) {
@@ -5364,11 +5384,17 @@ func sample4(_ c: AgentCard, for d: TimeInterval) {
     }
     RunLoop.main.add(t, forMode: .common)
 }
-/// 每一帧：相邻两块之间至少留着缝（不叠）、最右边那块贴着右上角
+/// 每一帧：相邻两块之间至少留着缝（不叠；缝 8pt，位置对齐到半个点，半路最窄就是 7.5）、最右边那块贴着右上角
 func samplesTidy4() -> Bool {
     samples4.allSatisfy { rs in
-        (rs.first.map { abs($0.maxX - (vis.maxX - 12)) < 1.5 } ?? true) && zip(rs, rs.dropFirst()).allSatisfy { r, l in l.maxX <= r.minX - 7.5 }
+        (rs.first.map { abs($0.maxX - (vis.maxX - 12)) < 1.5 } ?? true) && zip(rs, rs.dropFirst()).allSatisfy { r, l in l.maxX <= r.minX - 7.49 }
     }
+}
+/// 半路上缝最窄的那一帧、最右边那块离右上角最远多少（查不过时看得出是差一点还是真叠上了）
+func samplesWorst4() -> String {
+    let gap = samples4.flatMap { rs in zip(rs, rs.dropFirst()).map { r, l in r.minX - l.maxX } }.min() ?? 0
+    let off = samples4.compactMap { $0.first.map { abs($0.maxX - (vis.maxX - 12)) } }.max() ?? 0
+    return String(format: "%d 帧，缝最窄 %.1f，右边最多差 %.1f", samples4.count, gap, off)
 }
 func rects4(_ c: AgentCard) -> [CGRect] { shelf.strip(for: c.impl).map { s in s.shownItems.map { s.rectCG(of: $0) } } ?? [] }
 var rest4: [CGRect] = []
@@ -5434,7 +5460,7 @@ g4(0.75) {
               "一次换过去：新展开的右边、刚才那个的左边、最左边那个都没挪（\(r.map(\.minX))）")
     let p = pointer4 ?? .zero
     geomCheck(samples4.allSatisfy { $0.first?.contains(p) ?? false }, "换的半路指针一直在新展开的那个上（不会被挪走、不来回跳）")
-    geomCheck(samplesTidy4(), "换的半路也不叠")
+    geomCheck(samplesTidy4(), "换的半路也不叠（\(samplesWorst4())）")
     hoverExit4(item4(a))
 }
 g4(0.06) {
@@ -5455,30 +5481,34 @@ g4(0.45) {
     let a = cards4["报销流程怎么走"]!
     let s = shelf.strip(for: a.impl)
     check(s?.peekedItem == nil && s?.isMoving == false && rects4(a).map(\.width) == [44, 44, 44], "指针划过去（没停住）：不展开、不闪")
-    // 在跑的：照旧是带字的胶囊
+    // 在跑的：排最前，也是圆点（带字的胶囊只留给等你的）
     let r = open4("盯着这次发布", app: "com.apple.mail")
     r.upsertTool(id: "t1", title: "等构建：第 3 步", kind: .execute, status: "in_progress", detail: nil)
     shelf.shelve(r.impl, animated: false)
 }
 g4(0.4) {
     let a = cards4["报销流程怎么走"]!, r = cards4["盯着这次发布"]!
-    check(order4(a) == ["盯着这次发布", "报销流程怎么走", "周三的航班定了吗", "年会场地订好了吗"] && kinds4(a) == [.capsule, .dot, .dot, .dot]
-          && item4(r)?.showsText == true && item4(r)?.ring.ring == .run, "在跑的照旧排最前、是带字的胶囊（彩虹环），做完看过的是图标（\(kinds4(a).map { "\($0)" })）")
+    check(order4(a) == ["盯着这次发布", "报销流程怎么走", "周三的航班定了吗", "年会场地订好了吗"] && kinds4(a) == [.dot, .dot, .dot, .dot]
+          && item4(r)?.showsText == false && item4(r)?.ring.ring == .run, "在跑的照旧排最前、是圆点（彩虹环），做完看过的是图标（\(kinds4(a).map { "\($0)" })）")
     rest4 = rects4(a)
     hoverEnter4(item4(r))
 }
 g4(0.4) {
+    let a = cards4["报销流程怎么走"]!, r = cards4["盯着这次发布"]!
+    check(shelf.strip(for: a.impl)?.peekedItem === item4(r) && item4(r)?.showsText == true && item4(r)?.status.line.hasPrefix("等构建：第 3 步") == true, "指针停在在跑的圆点上：展开看主题和这一步（\(item4(r)?.status.line ?? "-")）")
+    hoverExit4(item4(r), to: nil)
+}
+g4(0.6) {
     let a = cards4["报销流程怎么走"]!
-    check(shelf.strip(for: a.impl)?.peekedItem == nil && rects4(a) == rest4, "指针停在带字的胶囊上：不变")
-    hoverExit4(item4(cards4["盯着这次发布"]), to: nil)
+    check(shelf.strip(for: a.impl)?.peekedItem == nil && rects4(a) == rest4, "挪开：收回圆点，都回到原位")
     hoverEnter4(item4(a))
 }
 g4(0.6) {
     let a = cards4["报销流程怎么走"]!
     guard let it = item4(a) else { return }
     let r = rects4(a)
-    check(shelf.strip(for: a.impl)?.peekedItem === it && kinds4(a) == [.capsule, .dot, .dot, .dot], "胶囊旁边的圆点照样能停上去展开")
-    geomCheck(r.map(\.width) == [248, 248, 44, 44] && abs(r[1].maxX - rest4[1].maxX) < 0.5 && abs(r[0].minX - rest4[0].minX) < 0.5, "在胶囊左边往左展开，胶囊不动（\(r.map(\.minX))）")
+    check(shelf.strip(for: a.impl)?.peekedItem === it && kinds4(a) == [.dot, .dot, .dot, .dot], "旁边的圆点照样能停上去展开")
+    geomCheck(r.map(\.width) == [44, 248, 44, 44] && abs(r[1].maxX - rest4[1].maxX) < 0.5 && abs(r[0].minX - rest4[0].minX) < 0.5, "往左展开，右边在跑的那个不动（\(r.map(\.minX))）")
     snapshotShelf("4a_hover_next_to_capsule")
     // 展开着的：全屏层转来的长按（按在展开出来的那截上）= 任务面板
     check(panel.touchHoldBegan(at: CGPoint(x: r[1].minX + 30, y: r[1].midY)), "全屏层长按展开着的那个：接住")
@@ -5622,7 +5652,7 @@ g4b(0.3) {
 }
 g4b(0.3) {
     let a = cards4["帮我写这次的纪要"]!
-    check(a.impl.rail.orderedIDs == ["plan"], "第二轮的结果卡在栏里（\(a.impl.rail.orderedIDs)）")
+    check(nowRows(a.impl) == ["plan"], "第二轮的结果卡在清单里（\(nowRows(a.impl))）")
     cp4b = a.roundCount
     check(cp4b == 2, "检查点：接进来之前有 2 轮")
     a.onSplit = { splits4b += 1 }
@@ -5640,7 +5670,7 @@ g4b(0.45) {
     let row = sh.process.splitButton.convert(sh.process.splitButton.bounds, to: sh.process)
     let title = sh.process.convert(sh.process.contentView.bounds, from: sh.process.contentView)
     check(row.minY - title.minY < 30, "在过程块最上面（运行中的标题在它下面）")
-    check(a.roundCount == 3 && sh.rail.orderedIDs.contains("plan"), "新的一轮；上一轮的结果卡带着（标「上一轮」）")
+    check(a.roundCount == 3 && nowRows(sh).contains("plan") && isEarlier("plan", sh) == true, "新的一轮；上一轮的结果卡带着（归在「之前几轮」）")
     snapshotParts(shellParts(sh), "4b_carried_row")
     a.markContinued(AgentRoundVia(label: "主会话 · 接着问", place: "Safari「Swift 并发入门」", tone: .main, bundleID: "com.apple.Safari"))
 }
@@ -5668,7 +5698,7 @@ g4b(0.3) {
 g4b(0.35) {
     let a = cards4["帮我写这次的纪要"]!, sh = a.impl
     check(sh.pill.question == "再加一段下周计划", "问题胶囊换回原来的问题")
-    check(sh.rail.orderedIDs == ["plan"] && sh.railModel().results.first?.previousRound == false, "卡片栏回到原来的（那张不再标「上一轮」）")
+    check(nowRows(sh) == ["plan"] && isEarlier("plan", sh) == false, "清单回到原来的（那张又是这一轮的）")
     snapshotParts(shellParts(sh), "4b_after_split")
     // 归档的对话也能接着问：先收起来、30 分钟没碰归档
     let c = open4("这段代码什么意思", at: CGPoint(x: vis.minX + 320, y: vis.minY + 320), app: "com.apple.dt.Xcode")
@@ -5857,9 +5887,9 @@ g5(0.3) {
 }
 g5(0.45) {
     let a = cards5["帮我回一下 Hanne"]!, sh = a.impl
-    check(sh.rail.window.isVisible && sh.rail.orderedIDs == ["reply"], "草稿卡在卡片栏里")
+    check(sh.rail.window.isVisible && sh.rail.folder.rowIDs == ["reply"] && openRow("reply", sh), "草稿卡在清单里，点开它")
     check(hasButton("插入到 Mail", in: sh.rail.window) && hasButton("复制", in: sh.rail.window), "在输入框上问的：主按钮「插入到 Mail」+「复制」（Agent 没写，TapKite 加的）")
-    check(sh.railModel().results.map(\.id) == ["reply"] && sh.railModel().top.isEmpty, "草稿卡是结果卡（插入不算拍板）：不在最上面、不进一摞")
+    check(sh.railModel().results.map(\.id) == ["reply"] && sh.railModel().top.isEmpty && place("reply", sh) == .now, "草稿卡是结果卡（插入不算拍板）：不算等你拍板")
     check(sh.current.cards["reply"]?.actions.first?.style == .primary, "插入是主按钮（白底）")
     check(sh.conclusion.insertButton.isHidden, "有草稿卡：结论行不另给插入")
     snapshotParts(shellParts(sh), "5b_draft_insert")
@@ -5880,7 +5910,7 @@ g5(0.3) {
     let a = cards5["帮我回一下 Hanne"]!, sh = a.impl
     check(texts5(a).contains("已插入到 Mail") && hasButton("撤销", in: sh.rail.window), "插进去了：「✓ 已插入到 Mail」+「撤销」")
     check(!hasButton("复制", in: sh.rail.window), "「复制」那一格换成了「撤销」")
-    check(st5(a)?.inserted?.undoable == true && st5(a)?.usedAt == nil, "草稿卡插过了也不飞进「用过的」（能撤销）")
+    check(st5(a)?.inserted?.undoable == true && st5(a)?.usedAt == nil && place("reply", sh) == .now, "草稿卡插过了也留在「现状」（能撤销）")
     check(sh.hiddenContext(includeLedger: true)?.contains("点了「插入到 Mail」") == true, "账本里告诉 Agent：点了「插入到 Mail」")
     check(sent5.isEmpty && followUps5.isEmpty, "插入是本地做的：什么都没发给 Agent")
     snapshotParts(shellParts(sh), "5b_inserted")
@@ -5968,6 +5998,7 @@ g5(0.3) {
 }
 g5(0.45) {
     let b = cards5["帮我写个请假条"]!, sh = b.impl
+    check(openRow("leave", sh), "点开请假条")
     check(hasButton("复制", in: sh.rail.window) && !sh.current.cards["leave"]!.actions.contains { $0.title.hasPrefix("插入到") }, "不在输入框上问的：主按钮「复制」，没有「插入到」")
     check(sh.current.cards["leave"]?.actions.count == 1 && sh.current.cards["leave"]?.actions.first?.style == .primary, "只有一个白底的「复制」")
     snapshotParts(shellParts(sh), "5b_draft_copy")
@@ -6687,7 +6718,8 @@ gR(0.45) {
     rd.cards[rdK]?.askPermission(title: "删掉 3 个安装包", detail: nil, options: [(id: "allow", name: "允许一次", kind: "allow_once"), (id: "reject", name: "不要", kind: "reject_once")]) { _ in }
     shelf.tick()
     let s = rdShell(rdK)!
-    check(rdDriver.activity(of: rdK)?.needsUser == true && shelf.isAmber(s), "⑤ 等你确认：activity 的 needsUser、圆点琥珀")
+    check(rdDriver.activity(of: rdK)?.needsUser == true && s.pill.icon.ring == .wait, "⑤ 等你确认：activity 的 needsUser、图标外圈琥珀")
+    check(s.dock == .expanded && s.compact, "没别的展开着：自己展开精简卡找你（要确认的看得见）")
     check(rdPostCount(rdK) > p0, "开始等你：马上发通知")
     rd.cards[rdK]?.declinePermissions()
     shelf.tick()
