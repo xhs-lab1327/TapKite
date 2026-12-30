@@ -126,11 +126,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 点了过程块第一行的「改成新对话」
     var onSplit: (() -> Void)?
     /// 发起时手指下的输入框（阶段 5b）：变了草稿卡上的插入 / 复制按钮重算
-    var insertTarget: AgentInsertTarget? { didSet { if insertTarget != oldValue { insertTargetChanged() } } }
+    var insertTarget: AgentInsertTarget? { didSet { if insertTarget != oldValue { insert.insertTargetChanged() } } }
     /// 点了「插入到 <App>」：把字插回去（Coordinator 接到 VoiceTyping）
     var onInsert: ((String, @escaping (AgentInsertOutcome) -> Void) -> Void)?
-    /// 插进去了的卡怎么撤销（卡片 id → 恢复插入前的文本 / ⌘Z）
-    private var insertUndos: [String: (@escaping (Bool) -> Void) -> Void] = [:]
 
     // 窗口和块
     let window = AnswerWindow(clear: true)
@@ -265,6 +263,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var insert = AgentInsertController(self)
     /// 一摞里待发的一批：5 秒撤销期，再拍一件计时重来（从第一件算最多 15 秒）
     private var batch: (rows: [AgentDeckRow], first: CFTimeInterval, due: CFTimeInterval, window: TimeInterval)?
     private var batchGen = 0
@@ -551,8 +550,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             Self.copy(self.current.conclusion)
             self.conclusion.copyButton.flash("已复制")
         }
-        conclusion.insertButton.onPress = { [weak self] in self?.touched(); self?.insertAnswer() }
-        conclusion.undoButton.onPress = { [weak self] in self?.touched(); self?.undoAnswerInsert() }
+        conclusion.insertButton.onPress = { [weak self] in self?.touched(); self?.insert.insertAnswer() }
+        conclusion.undoButton.onPress = { [weak self] in self?.touched(); self?.insert.undoAnswerInsert() }
 
         capsule.onSubmit = { [weak self] text in self?.touched(); self?.submitFromCapsule(text) }
         capsule.onMorphTap = { [weak self] mode in
@@ -2023,7 +2022,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let r = current
         guard let card = r.cards[id], let st = r.states[id] else { return }
         // 插进去以后 TapKite 加的「撤销」：恢复插入前的文本（不算拍板，不走下面那些规矩）
-        if a.tapkite == .undo { undoInsert(id, key: key); return }
+        if a.tapkite == .undo { insert.undoInsert(id, key: key); return }
         // 忽略了的只是收起来：在「用过的」里点开又按了按钮 = 改主意了，放回要你拍板的那块、照常办
         if st.ignored, !st.stale, st.dropped == nil, a.kind != .open, a.kind != .copy {
             st.ignored = false
@@ -2102,7 +2101,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                 self?.scheduleFlush()
             }
         case .insert:
-            insertDraft(id, key: key, action: a, card: card, st: st)
+            insert.insertDraft(id, key: key, action: a, card: card, st: st)
         case .local:
             st.done.insert(key)
             if picks, let p = Self.optionPair(key) { st.picked = p }
@@ -2146,213 +2145,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         }
         sentLog.append(msg)
         out(msg)
-    }
-
-    // MARK: 插入到发起时的输入框（阶段 5b，审阅页 #insert）
-
-    /// 「插入到 <App>」：当前选中语气的那段插回发起对话时的输入框（onInsert；Coordinator 接到 VoiceTyping）。
-    /// 插进去了 → 按钮「✓ 已插入到 <App>」、旁边「撤销」；没插成 → 复制，按钮上「已复制，没找到能插入的地方」一会儿；
-    /// 没有发起时的输入框（按钮写「复制」）/ 没接 onInsert → 照复制办
-    private func insertDraft(_ id: String, key: String, action a: AICardAction, card: AICard, st: AICardState) {
-        let text = a.text ?? card.draftText(tone: st.tone)
-        guard insertTarget != nil, let hook = onInsert else {
-            Self.copy(text)
-            st.done.insert(key)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak st] in
-                guard let st, st.done.contains(key), st.inserted == nil else { return }
-                st.done.remove(key)
-                self?.scheduleFlush()
-            }
-            return
-        }
-        st.busy.insert(key)
-        st.inserted = nil
-        st.failed = nil
-        st.failedKey = nil
-        Log.info("AI 卡片：「\(card.title)」点了「\(a.title)」→ 插回发起时的输入框（\(text.count) 字）")
-        flyInsert(id)
-        hook(text) { [weak self, weak st] outcome in
-            guard let self, let st, !self.isClosing else { return }
-            st.busy.remove(key)
-            switch outcome {
-            case .inserted(let app, let elsewhere, let undo):
-                st.done.insert(key)
-                st.inserted = AICardInserted(key: key, line: elsewhere ? "已插入到 \(app) 现在的输入框" : "已插入到 \(app)", undoable: true)
-                self.insertUndos[id] = undo
-                Log.info("AI 卡片：「\(card.title)」插进去了（\(elsewhere ? "原来的输入框不在了，插到 \(app) 现在聚焦的输入框" : app)）")
-            case .copied(let why):
-                Self.copy(text)
-                st.done.insert(key)
-                let line = "已复制，" + (why ?? "没找到能插入的地方")
-                st.inserted = AICardInserted(key: key, line: line, undoable: false)
-                Log.info("AI 卡片：「\(card.title)」没插进去 → \(line)")
-                DispatchQueue.main.asyncAfter(deadline: .now() + self.timing.insertNote) { [weak self, weak st] in
-                    guard let self, let st, st.inserted?.line == line, st.inserted?.undoable == false else { return }
-                    st.inserted = nil
-                    st.done.remove(key)
-                    self.refreshInsertActions([id])
-                    self.flush(animated: true)
-                }
-            }
-            self.refreshInsertActions([id])
-            self.notifyStateChanged()
-            self.flush(animated: true)
-        }
-    }
-
-    /// 「撤销」：恢复插入前的文本（做不到就 ⌘Z，见 AgentInsertFlow.undo）；成了回到「插入到 <App>」+「复制」，没成按钮琥珀「重试」
-    private func undoInsert(_ id: String, key: String) {
-        guard let st = current.states[id] ?? rounds.last(where: { $0.states[id] != nil })?.states[id],
-              let ins = st.inserted, ins.undoable, st.busy.isEmpty else { return }
-        st.markSeen()
-        let finish = { [weak self, weak st] (ok: Bool) in
-            guard let self, let st, !self.isClosing else { return }
-            st.busy.remove(key)
-            if ok {
-                st.done.remove(ins.key)
-                st.inserted = nil
-                st.failed = nil
-                st.failedKey = nil
-                self.insertUndos[id] = nil
-                Log.info("AI 卡片：撤销了插入")
-            } else {
-                st.failed = "没能撤销"
-                st.failedKey = key
-                Log.info("AI 卡片：撤销插入没成")
-            }
-            self.refreshInsertActions([id])
-            self.notifyStateChanged()
-            self.flush(animated: true)
-        }
-        st.failed = nil
-        st.failedKey = nil
-        guard let undo = insertUndos[id] else { finish(false); return }
-        st.busy.insert(key)
-        flush(animated: true)
-        undo { ok in finish(ok) }
-    }
-
-    /// 发起时的输入框换了：每张卡上的插入 / 复制按钮重算
-    private func insertTargetChanged() {
-        refreshInsertActions()
-        scheduleFlush(animated: true)
-    }
-
-    /// 草稿卡上 TapKite 加的按钮按现在的输入框、插过没有重算（ids = nil：全部；带过来的卡在每一轮里都改）
-    private func refreshInsertActions(_ ids: Set<String>? = nil) {
-        let app = insertTarget?.app
-        for r in rounds {
-            for (id, c) in r.cards where ids?.contains(id) ?? true {
-                let st = r.states[id]
-                r.cards[id] = c.withInsertActions(target: app, inserted: st?.inserted)
-                if let p = st?.pendingCard { st?.pendingCard = p.withInsertActions(target: app, inserted: st?.inserted) }
-            }
-        }
-    }
-
-    /// 插入的那段沿弧线飞向原来的输入框（知道它在哪、草稿卡露着的时候；减弱动态效果时不飞）
-    private func flyInsert(_ id: String) {
-        guard !AgentShellStyle.reduceMotion, let to = insertTarget?.frame, to.width > 2, to.height > 2,
-              let v = rail.view(for: id), v.window?.isVisible == true, let w = v.window else { return }
-        let from = ScreenGeometry.toCG(w.convertToScreen(v.convert(v.bounds, to: nil)))
-        guard from.width > 0, from.height > 0 else { return }
-        // 落点：输入框里靠左上的一小块（文字落进去的地方），按卡片的比例缩小，不是整个框
-        let lw = max(24, min(to.width - 16, from.width * 0.5))
-        let land = CGRect(x: to.minX + 8, y: to.minY + 4, width: lw, height: lw * from.height / from.width)
-        AgentShelfFlight.fly(from: from, to: land, image: v.snapshotImage(), toImage: nil, duration: AIMotion.flight, arc: true) {}
-    }
-
-    /// 结论行的「插入到 <App>」：这一轮做完了、有字、这一轮没有草稿卡、问的是写作类要求、发起时在输入框上（精简卡不给）
-    private func canInsertAnswer(_ r: AgentShellRound) -> Bool {
-        guard insertTarget != nil, !running, !compact, r === current,
-              !r.conclusion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, AgentInsertPhrases.isWritingRequest(r.question) else { return false }
-        return !r.order.contains { r.cards[$0]?.type == .draft }
-    }
-
-    private func answerInsertLook(_ r: AgentShellRound) -> AgentAnswerInsert? {
-        guard !compact else { return nil }
-        if let s = r.answerInsert { return s.look }
-        guard canInsertAnswer(r), let app = insertTarget?.app else { return nil }
-        return .ready("插入到 " + app)
-    }
-
-    /// 结论行点了「插入到 <App>」：整段回答（去掉 Markdown 记号）当草稿插回去
-    private func insertAnswer() {
-        let r = current
-        if let s = r.answerInsert, case .note = s.look { r.answerInsert = nil }
-        guard r.answerInsert == nil, canInsertAnswer(r) else { return }
-        // 渲染后的字（行内的 ** ` 这些记号都去掉了；plain 只去了块级的）
-        let text = AnswerMarkdown.flattened(AnswerMarkdown.render(r.conclusion).text).replacingOccurrences(of: "\u{FFFC}", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let hook = onInsert else {
-            Self.copy(text)
-            conclusion.copyButton.flash("已复制")
-            return
-        }
-        let state = AgentAnswerInsertState(.busy("插入中…"))
-        r.answerInsert = state
-        Log.info("AI 卡片：写作类要求、没有草稿卡 → 整段回答插回发起时的输入框（\(text.count) 字）")
-        flush(animated: true)
-        hook(text) { [weak self, weak r] outcome in
-            guard let self, let r, r.answerInsert === state, !self.isClosing else { return }
-            switch outcome {
-            case .inserted(let app, let elsewhere, let undo):
-                state.look = .inserted(elsewhere ? "已插入到 \(app) 现在的输入框" : "已插入到 \(app)")
-                state.undo = undo
-            case .copied(let why):
-                Self.copy(text)
-                state.look = .note("已复制，" + (why ?? "没找到能插入的地方"))
-                DispatchQueue.main.asyncAfter(deadline: .now() + self.timing.insertNote) { [weak self, weak r] in
-                    guard let self, let r, r.answerInsert === state else { return }
-                    r.answerInsert = nil
-                    self.flush(animated: true)
-                }
-            }
-            self.flush(animated: true)
-        }
-    }
-
-    private func undoAnswerInsert() {
-        let r = current
-        guard let state = r.answerInsert, case .inserted(let line) = state.look else { return }
-        guard let undo = state.undo else { r.answerInsert = nil; flush(animated: true); return }
-        state.look = .busy("撤销中…")
-        flush(animated: true)
-        undo { [weak self, weak r] ok in
-            guard let self, let r, r.answerInsert === state else { return }
-            if ok { r.answerInsert = nil } else {
-                state.look = .inserted(line)
-                self.conclusion.undoButton.flash("没能撤销", color: AgentShellStyle.amber)
-            }
-            self.flush(animated: true)
-        }
-    }
-
-    /// 输入胶囊里说的「插进去」「就这么回」：按最近那张草稿卡的插入（这一轮的从后往前，再是带过来的）；没有草稿卡、但结论行能插 → 整段插。
-    /// 返回 false = 不是这句话 / 没有能插的（照常发给 Agent）
-    func handleLocalCommand(_ text: String) -> Bool {
-        guard editingIndex == nil, !isClosing, AgentInsertPhrases.isInsertCommand(text) else { return false }
-        let r = current
-        for id in Array(r.order.reversed()) + r.carried {
-            guard let c = r.cards[id], c.type == .draft, let st = r.states[id], st.dropped == nil, !st.stale,
-                  let hit = Self.keyedActions(c).first(where: { $0.action.kind == .insert && $0.action.tapkite != .undo }) else { continue }
-            let (key, a) = hit
-            touched()
-            if st.inserted?.undoable == true || !st.busy.isEmpty {
-                Log.info("AI 卡片：说了「\(text)」→「\(c.title)」已经插过 / 正在插")
-                return true
-            }
-            Log.info("AI 卡片：说了「\(text)」→ 按「\(c.title)」上的「\(a.title)」（本地做，不发给 Agent）")
-            cardAction(id, key: key, action: a)
-            return true
-        }
-        if r.answerInsert != nil || canInsertAnswer(r) {
-            touched()
-            Log.info("AI 卡片：说了「\(text)」→ 结论行的插入（本地做，不发给 Agent）")
-            insertAnswer()
-            return true
-        }
-        return false
     }
 
     // MARK: 视图卡的画布（自检交回改、新版先查再换、桥、放大）
@@ -3222,8 +3014,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         b.setAccessibilityLabel(isMain ? "取消主会话" : "设为主会话")
         b.toolTip = isMain ? "取消主会话" : "设为主会话：之后在别的窗口长按，都接着这个对话问"
     }
-
-    // MARK: 输入胶囊
 
     // MARK: 带上的东西：贴进来 / 截下来的图片和文件、指的地方
 
@@ -4459,7 +4249,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     // MARK: 刷新与布局
 
-    private func scheduleFlush(animated: Bool = false) {
+    func scheduleFlush(animated: Bool = false) {
         flushAnimated = flushAnimated || animated
         guard !flushScheduled, !isClosing else { return }
         flushScheduled = true
@@ -4520,7 +4310,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             conclusion.isHidden = text.length == 0 && peek == nil
         }
         // 写作类要求、没有草稿卡：结论行复制左边「插入到 <App>」（整段回答就是草稿）
-        conclusion.setInsert(answerInsertLook(r))
+        conclusion.setInsert(insert.answerInsertLook(r))
         refreshCapsule()
         refreshCloseButton()
         // 精简卡也带输入胶囊（以前要先碰一下才有）；窗口照旧不抢键盘，点到胶囊那一下先变完整卡、再接焦点
@@ -4805,8 +4595,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if r.live, !running, let end = r.ended { m.elapsed = AgentShellStyle.duration(end.timeIntervalSince(r.started)) }
         return m
     }
-
-    // MARK: 卡片栏的内容
 
     /// 卡片栏这一刻的样子：等你确认的 → 决策卡（这一轮的，再是带过来的）→ 结果卡（同上）→ 用过的；
     /// 结果卡摊开 / 一行行 / 摞起 / 两列，栏头（≥ 3 张时）
@@ -5466,4 +5254,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         root.frame = NSRect(origin: .zero, size: ns.size)
         if relayoutRail, let r = lastRail, rail.window.parent != nil { rail.layout(x: r.x, top: r.top, height: r.height, animated: false) }
     }
+
+    // MARK: 给测试和别处留着的名字（真身在各自的类型里）
+
+    func handleLocalCommand(_ text: String) -> Bool { insert.handleLocalCommand(text) }
 }
