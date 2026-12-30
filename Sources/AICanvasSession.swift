@@ -3,16 +3,16 @@ import Cocoa
 import WebKit
 import Darwin
 
-/// 画布用的 WKWebView：记下用户最近一次在里面点 / 按键的时间（tapkite.act 要靠它放行）；没有右键菜单；不收拖进来的东西
+/// 画布用的 WKWebView：记下用户最近一次在里面点 / 按键（tapkite.act 要靠它放行）；没有右键菜单；不收拖进来的东西
 final class AICanvasWebView: WKWebView {
-    private(set) var lastUserEvent: CFTimeInterval = -1
+    private(set) var gesture = AICanvasGesture()
     /// 用户在画布里按下 / 拖 / 松开 / 按键（卡片拿来判断「在操作」、按下算看过）
     var onUserEvent: ((NSEvent.EventType) -> Void)?
 
-    override func mouseDown(with event: NSEvent) { lastUserEvent = CACurrentMediaTime(); onUserEvent?(.leftMouseDown); super.mouseDown(with: event) }
-    override func mouseUp(with event: NSEvent) { lastUserEvent = CACurrentMediaTime(); onUserEvent?(.leftMouseUp); super.mouseUp(with: event) }
+    override func mouseDown(with event: NSEvent) { gesture.began(at: CACurrentMediaTime()); onUserEvent?(.leftMouseDown); super.mouseDown(with: event) }
+    override func mouseUp(with event: NSEvent) { gesture.ended(at: CACurrentMediaTime()); onUserEvent?(.leftMouseUp); super.mouseUp(with: event) }
     override func mouseDragged(with event: NSEvent) { onUserEvent?(.leftMouseDragged); super.mouseDragged(with: event) }
-    override func keyDown(with event: NSEvent) { lastUserEvent = CACurrentMediaTime(); onUserEvent?(.keyDown); super.keyDown(with: event) }
+    override func keyDown(with event: NSEvent) { gesture.began(at: CACurrentMediaTime()); onUserEvent?(.keyDown); super.keyDown(with: event) }
     // 右键：不给网页（没有「重新载入」「查询」这些菜单项），交给卡片
     override func rightMouseDown(with event: NSEvent) { nextResponder?.rightMouseDown(with: event) }
     override func rightMouseUp(with event: NSEvent) { nextResponder?.rightMouseUp(with: event) }
@@ -215,7 +215,7 @@ final class AICanvasSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func receive(_ m: WKScriptMessage) {
         guard !stopped else { return }
-        switch inbox.receive(m.body, live: mode == .live, mainFrame: m.frameInfo.isMainFrame, lastUserEvent: webView.lastUserEvent, now: CACurrentMediaTime()) {
+        switch inbox.receive(m.body, live: mode == .live, mainFrame: m.frameInfo.isMainFrame, gesture: webView.gesture, now: CACurrentMediaTime()) {
         case .act(let id)?: onAct?(id)
         case .rejectedAct(let id)?: onRejectedAct?(id)
         case .navigation?:
