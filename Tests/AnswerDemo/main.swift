@@ -2392,6 +2392,11 @@ func clickThroughChecks(_ sh: AgentCardShell, _ what: String) {
                 CGPoint(x: r.minX - 1, y: r.minY - 1), CGPoint(x: r.maxX + 1, y: r.maxY + 1), CGPoint(x: r.minX + 30, y: r.maxY + 4)]
     }
     pts = pts.filter { p in !rects.contains { $0.contains(p) } && !amber.contains { $0.contains(p) } }
+    // 对话那一列的左右边框和底边外侧几个点能抓着拖（改宽度、高度上限），那里本来就算卡片
+    let grabbable = pts.filter { sh.resizeEdge(at: $0) != nil }
+    let col = sh.columnFrameCG
+    check(grabbable.allSatisfy { p in col.insetBy(dx: -10, dy: -10).contains(p) && !col.insetBy(dx: 10, dy: 10).contains(p) }, "\(what)：块外算卡片的只有对话那一列边上能拖的那一圈（\(grabbable.count) 个点）")
+    pts = pts.filter { sh.resizeEdge(at: $0) == nil }
     let reps: [(NSWindow, NSBitmapImageRep)] = wins.compactMap { w in
         guard let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
         v.cacheDisplay(in: v.bounds, to: rep)
@@ -2471,7 +2476,8 @@ let replyC = """
 
 then(0.3) {
     try? "议程".write(toFile: tmpDoc, atomically: true, encoding: .utf8)
-    agent3 = panel.openAgentCard(question: "这周的事帮我理一下", near: CGPoint(x: vis.midX - 300, y: vis.minY + 120), agentName: "Codex", appBundleID: "com.apple.mail")
+    inOldRail = true
+    agent3 = oldRail { panel.openAgentCard(question: "这周的事帮我理一下", near: CGPoint(x: vis.midX - 300, y: vis.minY + 120), agentName: "Codex", appBundleID: "com.apple.mail") }
     agent3.impl.deckEnabled = false     // 这张测卡片栏的排法（决策卡一张张排在上面）；一摞见第五张
     agent3.onCardAction = { m in msgs3.append(m); if !agent3.isRunning { agent3.setRunning(true) } }
     agent3.onFollowUp = { text in
@@ -2599,7 +2605,7 @@ then(0.6) {
 }
 then(0.45) {
     let r0 = s3.rounds[0], r1 = s3.current
-    check(s3.rounds.count == 2, "接着问 → 新一轮")
+    check(s3.rounds.count == 3, "接着问 → 新一轮（没在跑时点的「转发」自己另开过一轮）")
     check(r1.carried == ["meet", "evt", "budget", "notes", "doc"], "带上没拍的决策卡和还在栏里的结果卡（\(r1.carried)）")
     check(r1.carried.allSatisfy { r1.states[$0] === r0.states[$0] }, "带过来的卡状态是同一个对象")
     check(!r1.carried.contains("mia") && !s3.rail.usedOrder.contains("mia"), "用过的决策卡和「用过的」那几行留在上一轮")
@@ -2634,7 +2640,104 @@ then(0.6) {
 }
 then(0.4) {
     check(!panel.hasVisibleCard, "都收起了")
+    inOldRail = false
 }
+// ---- 同样的内容放进卡片夹：清单先后、第一张等你拍板的自己点开、点击穿透、找不到了、没在跑时点按钮另开一轮、跨轮带卡、同 id / 同标题换掉 ----
+then(0.3) {
+    try? "议程".write(toFile: tmpDoc, atomically: true, encoding: .utf8)
+    msgs3 = []
+    hiddenSent = []
+    opened.removeAll()
+    agent3 = panel.openAgentCard(question: "这周的事帮我理一下", near: CGPoint(x: vis.midX - 300, y: vis.minY + 120), agentName: "Codex", appBundleID: "com.apple.mail")
+    agent3.onCardAction = { m in msgs3.append(m); if !agent3.isRunning { agent3.setRunning(true) } }
+    agent3.onFollowUp = { text in
+        hiddenSent.append(agent3.hiddenContext(includeLedger: true) ?? "")
+        agent3.appendUser(text)
+        agent3.setRunning(true)
+    }
+    agent3.setRunning(true)
+    stream(replyB, into: { agent3 })
+}
+then(streamTime(replyB) + 0.1) {
+    agent3.setRunning(false)
+}
+then(0.45) {
+    let f = s3.rail.folder
+    check(nowRows(s3) == ["meet", "mia", "evt", "budget", "notes", "doc"], "清单「现状」：等你拍板的 2 件在前，再是 4 张结果卡（\(nowRows(s3))）")
+    check(["meet", "mia"].allSatisfy { place($0, s3) == .waiting } && ["evt", "budget", "notes", "doc"].allSatisfy { place($0, s3) == .now }, "决策卡算等你拍板，结果卡不算")
+    check(s3.undecidedCount == 2 && f.list.count(.now) == 6 && f.list.showsTabs, "还没拍的 2 件；「现状」那格写 6")
+    check(f.readingID == "meet" && s3.rail.view(for: "meet")?.mode == .full && s3.rail.view(for: "mia") == nil, "第一张等你拍板的自己点开，阅读区里只放这一张")
+    snapshotPair(s3, "2b_folder")
+    clickThroughChecks(s3, "卡片夹")
+    check(openRow("notes", s3), "点开「会议纪要」")
+}
+then(0.3) {
+    check(s3.current.states["notes"]?.missing == ["a0"] && visibleTexts(in: s3.rail.window).contains("找不到了"), "要打开的文件不在了：按钮写「找不到了」")
+    check(openRow("doc", s3), "点开「议程」")
+}
+then(0.3) {
+    check(s3.current.states["doc"]?.missing.isEmpty == true, "议程文件还在：按钮照常")
+    try? FileManager.default.removeItem(atPath: tmpDoc)       // 文件被删了：按下时再查一次
+    opened.removeAll()
+    check(press("打开议程", in: s3.rail.window), "按下「打开议程」")
+}
+then(0.35) {
+    check(s3.current.states["doc"]?.missing == ["a0"] && visibleTexts(in: s3.rail.window).contains("找不到了"), "按下时文件已经不在：按钮写「找不到了」")
+    check(!press("打开议程", in: s3.rail.window), "「找不到了」不能再按")
+    check(opened.allSatisfy { if case .missing = $0 { return true }; return false }, "不在的文件没去打开")
+    // 拍掉一张决策卡（转给法务），再接着问
+    check(pressOn("mia", "转发", s3), "点开确认卡，按下「转发」")
+}
+then(0.2) {
+    check(msgs3.last?.contains("转给法务") == true, "交回 Agent 的隐藏消息")
+    check(s3.rounds.count == 2 && s3.current.question.contains("转给法务") && s3.current.question.contains("转发"), "没在跑时点的：马上另开一轮（\(s3.current.question)）")
+    check(Set(s3.current.carried) == ["meet", "mia", "evt", "budget", "notes", "doc"] && s3.current.carried.allSatisfy { s3.current.states[$0] === s3.rounds[0].states[$0] },
+          "点按钮开的一轮：全部带过去，状态是同一个对象（\(s3.current.carried)）")
+    check(marks("mia", s3).contains(.working("在办")) && place("mia", s3) == .waiting, "交回 Agent 在办：留在「现状」，标「在办」")
+    agent3.setMessage("已转给法务。\n```tapkite\n{\"op\":\"status\",\"id\":\"mia\",\"ok\":true,\"line\":\"已转给法务\"}\n```\n")   // 照说明回报（不然会自动重试）
+    agent3.setRunning(false)
+}
+then(0.6) {
+    check(place("mia", s3) == .decided && folderRow("mia", s3)?.gistText.contains("已转给法务") == true, "回报了：挪到「已完成 · 你拍板的」，写着回报那句（\(folderRow("mia", s3)?.gistText ?? "-")）")
+    let f = s3.capsule.field
+    f.stringValue = "下周的也看看"
+    f.sendAction(f.action, to: f.target)
+}
+then(0.45) {
+    let r0 = s3.rounds[0], r1 = s3.current
+    check(s3.rounds.count == 3, "接着问 → 新一轮")
+    check(r1.carried == ["meet", "evt", "budget", "notes", "doc"], "带上没拍的决策卡和还在栏里的结果卡（\(r1.carried)）")
+    check(r1.carried.allSatisfy { r1.states[$0] === r0.states[$0] }, "带过来的卡状态是同一个对象")
+    check(!r1.carried.contains("mia") && place("mia", s3) == .decided, "用过的决策卡不带，清单「已完成」里还查得到")
+    check(["evt", "budget", "notes", "doc"].allSatisfy { isEarlier($0, s3) == true }, "带过来的归在「之前几轮」")
+    check(openRow("evt", s3) && s3.rail.view(for: "evt")?.previousRound == true, "点开带过来的：标「上一轮 · 」")
+    check(hiddenSent.last?.contains("mia") == true, "接着问的账本里报了刚拍的那张（转给法务）")
+    stream(replyC, into: { agent3 })
+}
+then(streamTime(replyC) + 0.1) {
+    agent3.setRunning(false)
+}
+then(0.45) {
+    let r0 = s3.rounds[0], r1 = s3.current
+    check(r1.order == ["budget", "evt2", "trip"] && r1.carried == ["meet", "notes", "doc"], "新一轮报了同 id（超预算）、同标题（日历）的：换掉带过来的（\(r1.order) / \(r1.carried)）")
+    check(r1.states["budget"] !== r0.states["budget"] && r1.cards["evt"] == nil && place("evt", s3) == nil, "换上来的是新卡（新的状态），旧的日历不在清单里了")
+    check(nowRows(s3) == ["meet", "budget", "evt2", "trip", "notes", "doc"], "清单：等你拍板的、这一轮的、之前几轮的（\(nowRows(s3))）")
+    check(["budget", "evt2", "trip"].allSatisfy { isEarlier($0, s3) == false } && ["meet", "notes", "doc"].allSatisfy { isEarlier($0, s3) == true }, "只有带过来的算「之前几轮」")
+    snapshotPair(s3, "2b_folder_carried")
+    check(pressOn("meet", "发邀请给 Hanne", s3), "带过来的选项卡：按钮照样能按")
+}
+then(0.2) {
+    check(msgs3.last?.hasPrefix("【卡片操作】") == true && msgs3.last?.contains("挑一个时间") == true, "带过来的卡：交回 Agent 的隐藏消息照常（按 id 找到卡）")
+    let h = agent3.hiddenContext(includeLedger: true) ?? ""
+    check(h.contains("meet"), "带过来的卡也进账本（\(h.prefix(60))…）")
+    agent3.setMessage("```tapkite\n{\"op\":\"status\",\"id\":\"meet\",\"ok\":true,\"line\":\"约了 周四 15:00\"}\n```\n")
+    agent3.setRunning(false)
+}
+then(0.6) {
+    check(place("meet", s3) == .decided && s3.undecidedCount == 0, "带过来的决策卡拍了：进「已完成 · 你拍板的」，没有等你的了")
+    check(press("关闭", in: s3.window), "关闭")
+}
+then(0.4) { check(!panel.hasVisibleCard, "都收起了") }
 
 // ================= 边做边报（3a）：进度和结论分开、看过、按 id 更新 / 撤回、新到 / 更新了、计划小块、账本 =================
 
@@ -2752,7 +2855,8 @@ var clipY0: CGFloat = 0
 
 then(0.3) {
     // 卡片放低一点：卡片栏能用的高度小，好滚
-    agent4 = panel.openAgentCard(question: "帮我安排下周三去上海见客户", near: CGPoint(x: vis.midX - 240, y: vis.maxY - 470), agentName: "Codex", appBundleID: "com.apple.mail")
+    inOldRail = true
+    agent4 = oldRail { panel.openAgentCard(question: "帮我安排下周三去上海见客户", near: CGPoint(x: vis.midX - 240, y: vis.maxY - 470), agentName: "Codex", appBundleID: "com.apple.mail") }
     s4.timing.retries = []              // 这张不测自动重试（没成功就直接标琥珀）；自动重试见第五、六张
     agent4.onCardAction = { m in msgs4.append(m); if !agent4.isRunning { agent4.setRunning(true) } }
     agent4.onFollowUp = { text in
@@ -3132,6 +3236,194 @@ then(0.3) {
     check(h.contains("ht「酒店 · 周三住一晚」：点了「订这家」，没成功（满房了）"), "账本：没办成")
     check(h.contains("p1「客户地址」：看过 v2") && h.contains("p3「备忘」：没看过") && h.contains("n4「签证」：看过"), "账本：看过 v2 / 没看过 / 看过")
     check(press("关闭", in: s4.window), "关闭")
+    inOldRail = false
+}
+// ---- 同样的过程放进卡片夹：清单上的「新 / 有新版 / 第几版 / 在办」、计划那栏、正读着的不在眼前换、按旧版按钮先换再按、更正卡、撤回的都留着 ----
+func folderText4() -> [String] { visibleTexts(in: s4.rail.window) }
+then(0.4) {
+    msgs4 = []
+    hidden4 = []
+    newSeg4()
+    agent4 = panel.openAgentCard(question: "帮我安排下周三去上海见客户", near: CGPoint(x: vis.midX - 240, y: vis.minY + 110), agentName: "Codex", appBundleID: "com.apple.mail")
+    s4.timing.retries = []
+    agent4.onCardAction = { m in msgs4.append(m); if !agent4.isRunning { agent4.setRunning(true) } }
+    agent4.onFollowUp = { text in
+        hidden4.append(agent4.hiddenContext(includeLedger: true) ?? "")
+        agent4.appendUser(text)
+        agent4.setRunning(true)
+    }
+    agent4.setRunning(true)
+    say4(block(PLAN4))
+}
+then(0.3) {
+    let f = s4.rail.folder
+    check(f.list.tab == .plan && f.list.count(.plan) == 4 && f.list.rows.map(\.title) == ["看天气", "订机票", "查日历", "订酒店"], "只有计划：停在「计划」那栏，4 件（\(f.list.rows.map(\.title))）")
+    check(f.list.rows.first?.lead == .spinner && f.list.rows.dropFirst().allSatisfy { $0.lead == .ring && !$0.openable }, "第一件正在做、后面的排着；还没出卡片的不能点")
+    agent4.upsertTool(id: "w1", title: "搜索：上海 周三 天气", kind: .search, status: "completed", detail: nil)
+    say4(block(WX("12–17", "小雨")))
+}
+then(0.4) {
+    check(s4.rail.window.isVisible && nowRows(s4) == ["wx"], "天气卡出现在「现状」")
+    check(marks("wx", s4) == [.fresh("新")] && st4("wx")?.arrivedLive == true && s4.rail.folder.readingID == nil, "跑着时到的：那一行标「新」，不自己点开结果卡（\(marks("wx", s4))）")
+    check(chip4("看天气")?.state == .done && chip4("看天气")?.unseen == true, "计划：看天气 ✓ + 蓝点")
+    check(openRow("wx", s4), "点开天气卡")
+}
+then(0.3) {
+    check(st4("wx")?.seenVersion == 1 && marks("wx", s4).isEmpty && chip4("看天气")?.unseen == false, "点开 = 看过：「新」没了，计划小块的蓝点也没了")
+    // 正读着的来了新版：不在眼前换，顶上「有更新 · 换上」
+    say4(block(WX("11–15", "中雨 · 傍晚雷阵雨")))
+}
+then(0.4) {
+    let st = st4("wx")
+    check(st?.version == 1 && st?.pendingCard != nil && v4("wx")?.card?.big == "12–17", "正读着：先不换（还是旧的）")
+    check(v4("wx")?.pendingBarText?.hasPrefix("有更新：") == true && hasButton("换上", in: s4.rail.window) && marks("wx", s4).contains(.fresh("有新版")), "顶上「有更新：… · 换上」，清单那一行标「有新版」（\(v4("wx")?.pendingBarText ?? "-")）")
+    check(AICardLedger.describe(s4.current.cards["wx"]!, st!).hasSuffix("（新版还没换上：用户正在看旧的）"), "账本：新版挂着")
+    check(press("换上", in: s4.rail.window), "点「换上」")
+}
+then(0.4) {
+    let st = st4("wx")
+    check(st?.version == 2 && st?.changes.count == 2 && st?.seenVersion == 2 && v4("wx")?.card?.big == "11–15" && s4.flashLog.contains("wx"), "换上了：版本 2，亮一下，记下改了啥，算看过")
+    check(marks("wx", s4) == [.version(2)], "清单那一行：第 2 版（\(marks("wx", s4))）")
+    check(press("刚更新 · 改了啥", in: s4.rail.window), "点标题旁的「刚更新 · 改了啥」")
+}
+then(0.3) {
+    let t = folderText4()
+    check(t.contains { $0.contains("12–17°C") && $0.contains("11–15°C") && $0.contains("中雨 · 傍晚雷阵雨") }, "展开：旧值划掉 → 新值")
+    check(st4("wx")?.history.count == 1 && t.contains { $0.hasPrefix("第 2 / 2 版") }, "更新前那一版记下来了，右下角写着第几版")
+    guard let wx = v4("wx") else { check(false, "找到天气卡"); return }
+    check(pressIn("上一版", wx), "点 ‹ 看上一版")
+}
+then(0.3) {
+    guard let wx = v4("wx") else { return }
+    let t = allViews(wx).compactMap { $0.accessibilityValue() as? String }
+    check(t.contains { $0.hasPrefix("在看第 1 / 2 版") } && hasButtonIn("回到最新", wx), "翻到第 1 版：顶上一条「在看第 1 / 2 版 · 回到最新」")
+    check(wx.card?.big == "11–15" && st4("wx")?.version == 2 && st4("wx")?.changes.count == 2, "翻版本只是看：卡片和状态还是新版")
+    check(pressIn("回到最新", wx), "点「回到最新」")
+}
+then(0.3) {
+    guard let wx = v4("wx") else { return }
+    check(!hasButtonIn("回到最新", wx) && allViews(wx).contains { ($0.accessibilityValue() as? String)?.hasPrefix("第 2 / 2 版") == true }, "回到最新：顶上那条没了，右下角回到第 2 版")
+    // 正读着天气时来了一批决策卡：不抢，都排到清单最上面
+    say4(block(FL("07:30 → 09:45")) + block(CAL("挪到周四 10:00")) + block(HT("¥680")) + block(NOTE("n1", "会议室", "3 楼 A 会议室")) + block(RES("p3", "备忘", "记得带充电器")))
+}
+then(0.4) {
+    check(nowRows(s4) == ["fl", "cal", "ht", "n1", "wx", "p3"], "等你拍板的按到的先后排在上面，结果卡在下面（\(nowRows(s4))）")
+    check(s4.rail.folder.readingID == "wx" && st4("fl")?.seenVersion == 0, "正读着的不换走；新到的没点开不算看过")
+    check(["fl", "cal", "ht", "n1"].allSatisfy { folderRow($0, s4)?.row.lead == .waiting && folderRow($0, s4)?.row.amber == true }, "等你拍板的那几行琥珀")
+    check(chip4("订机票")?.state == .wait && chip4("订机票")?.unseen == true && chip4("订酒店")?.state == .wait, "计划：订机票 / 订酒店 琥珀点（等你拍板）+ 蓝点")
+    snapshotPair(s4, "3a_folder_arrived")
+    // 没看过的更新：悄悄换
+    say4(block(HT("¥640")))
+}
+then(0.4) {
+    check(st4("ht")?.version == 2 && st4("ht")?.changes.isEmpty == true && !s4.flashLog.contains("ht"), "没看过、没在读的更新：原地悄悄换掉，不亮、不标")
+    // 点计划里的「订酒店」：点开那张，算看过
+    check(press("订酒店", in: s4.window), "点过程块里的「订酒店」")
+}
+then(0.4) {
+    check(s4.rail.folder.readingID == "ht" && v4("ht") != nil && st4("ht")?.seenVersion == 2 && chip4("订酒店")?.unseen == false, "从计划小块跳过去：阅读区换成酒店卡，算看过")
+    // 看过、现在没在读的更新：直接换，那一行标「刚更新」；再点开亮一下、说改了啥
+    s4.closeFolderReading()
+    s4.openInFolder("p3")
+    say4(block(WX("9–13", "阴")))
+}
+then(0.4) {
+    let st = st4("wx")
+    check(st?.version == 3 && st?.pendingCard == nil && st?.isUnseen == true && st?.changes.isEmpty == false, "看过、没在读的更新：直接换上，记下改了啥，算没看过新版")
+    check(marks("wx", s4) == [.version(3), .fresh("刚更新")], "清单那一行：第 3 版 · 刚更新（\(marks("wx", s4))）")
+    check(openRow("wx", s4), "再点开天气卡")
+}
+then(0.4) {
+    check(st4("wx")?.seenVersion == 3 && hasButton("刚更新 · 改了啥", in: s4.rail.window) && marks("wx", s4) == [.version(3)], "点开 = 看过新版，标题旁有「刚更新 · 改了啥」")
+    check(openRow("cal", s4), "点开日历卡")
+    say4(block(CAL("挪到周四 14:00")))
+}
+then(0.4) {
+    check(st4("cal")?.pendingCard != nil && st4("cal")?.version == 1, "日历卡正读着：新版挂着")
+    // 这时直接按旧版本的按钮：先换上新版、摊开改了啥，不执行
+    check(press("挪过去", in: s4.rail.window), "按旧版本的「挪过去」")
+}
+then(0.3) {
+    let st = st4("cal")
+    check(st?.version == 2 && st?.pendingCard == nil && st?.recheck == true && msgs4.isEmpty, "先换上新版（版本 2），没交给 Agent")
+    check(folderText4().contains { $0.hasPrefix("这张刚更新了，看一下改了啥，再按一次") && $0.contains("挪到周四 14:00") }, "改了啥摊开，请你再按一次")
+    check(press("挪过去", in: s4.rail.window), "再按一次「挪过去」")
+}
+then(0.3) {
+    check(msgs4.count == 1 && msgs4[0].contains("周三的周会和行程撞了") && st4("cal")?.recheck == false, "第二次才交给 Agent")
+    check(s4.rounds.count == 1, "正在跑的时候点的：不另开一轮")
+    check(chip4("查日历")?.state == .running && marks("cal", s4).contains(.working("在办")) && place("cal", s4) == .waiting, "计划：查日历 在办（转圈）；清单那一行标「在办」")
+    newSeg4()
+    // 拍过板的卡又更新：不改历史，旧的已过时，追加一张更正卡
+    say4(block(CAL("周会取消了，不用挪", title: "周会取消了")))
+}
+then(0.5) {
+    let r = s4.current
+    check(st4("cal")?.stale == true && r.cards["cal-fix"]?.replaces == "cal" && r.alias["cal"] == "cal-fix", "拍过板（在办）的卡更新 → 旧的「已过时」，追加更正卡 cal-fix")
+    check(place("cal", s4) == .withdrawn && place("cal-fix", s4) == .waiting, "旧的进「已完成 · 撤回的」，更正卡在「现状」等你拍板")
+    check(folderRow("cal", s4)?.gistText.contains("后来有更正") == true && folderRow("cal", s4)?.row.gone == true, "旧的那行：划掉，写着后来有更正（\(folderRow("cal", s4)?.gistText ?? "-")）")
+    check(chip4("查日历")?.state == .wait && chip4("查日历")?.unseen == true, "计划小块跟着更正卡：等你拍板 + 蓝点")
+    check(openRow("cal-fix", s4) && folderText4().contains("更正"), "点开更正卡：带「更正」标签")
+}
+then(0.3) {
+    guard let b = buttonView("挪过去", in: s4.rail.window), let w = b.window else { check(false, "找到更正卡的按钮"); return }
+    mouseClick(w, at: center(b))
+}
+then(0.3) {
+    check(msgs4.count == 2 && msgs4[1].contains("周会取消了") && st4("cal-fix")?.seenVersion == 1, "鼠标点更正卡上的按钮：交给了 Agent")
+    newSeg4()
+    // 撤回：看过的、没看过的都留在「撤回的」，不凭空消失
+    say4(block(#"{"op":"drop","id":"wx","why":"预报不准，等明早再看"}"#) + block(#"{"op":"drop","id":"n1","why":"改线上了"}"#))
+}
+then(0.4) {
+    check(st4("wx")?.dropped == "预报不准，等明早再看" && place("wx", s4) == .withdrawn && folderRow("wx", s4)?.row.gist == "撤回了：预报不准，等明早再看", "看过的撤回 → 「已完成 · 撤回的」，写着原因（\(folderRow("wx", s4)?.row.gist ?? "-")）")
+    check(st4("n1")?.dropped == "改线上了" && st4("n1")?.removed == false && place("n1", s4) == .withdrawn && folderRow("n1", s4) != nil, "没看过的撤回 → 也留在「撤回的」")
+    check(openRow("wx", s4) && v4("wx")?.mode == .readOnly && folderText4().contains("已完成 · 撤回的 · 只能看"), "点开撤回的：只能看")
+    // 正在看的撤回 → 顶上「这张撤回了 · 收起」
+    check(openRow("p3", s4), "点开备忘")
+    say4(block(#"{"op":"drop","id":"p3","why":"不用带了"}"#))
+}
+then(0.4) {
+    check(st4("p3")?.pendingDrop == "不用带了" && st4("p3")?.dropped == nil && v4("p3")?.pendingBarText == "这张撤回了：不用带了", "正在看的撤回：顶上「这张撤回了 · 收起」（\(v4("p3")?.pendingBarText ?? "-")）")
+    check(v4("p3").map { pressIn("收起", $0) } == true, "点「收起」")
+}
+then(0.4) {
+    check(st4("p3")?.dropped == "不用带了" && place("p3", s4) == .withdrawn, "收起 → 「已完成 · 撤回的」")
+    check(pressOn("fl", "订这班", s4), "点开航班，订了")
+}
+then(0.3) {
+    check(msgs4.count == 3 && st4("fl")?.isActed == true, "航班交给 Agent 在办")
+    newSeg4()
+    say4(block(#"{"op":"drop","id":"fl","why":"航班取消了"}"#))
+}
+then(0.4) {
+    check(st4("fl")?.stale == true && st4("fl")?.dropped == nil && st4("fl")?.staleNote == "航班取消了" && place("fl", s4) == .withdrawn, "拍过板的撤回 → 留着标「已过时」")
+    check(folderRow("fl", s4)?.gistText.contains("航班取消了") == true, "那一行写撤回的原因（\(folderRow("fl", s4)?.gistText ?? "-")）")
+    // 交回 Agent 的事没办成：计划小块变琥珀 !
+    check(pressOn("ht", "订这家", s4), "订酒店")
+}
+then(0.2) {
+    check(chip4("订酒店")?.state == .running, "计划：订酒店 在办")
+    newSeg4()
+    say4(block(#"{"op":"status","id":"ht","ok":false,"line":"满房了"}"#) + block(RES("p4", "签证", "港澳通行证在抽屉里")))
+}
+then(0.4) {
+    check(chip4("订酒店")?.state == .failed && st4("ht")?.failed == "满房了", "回报没办成 → 计划小块琥珀 !（没办成）")
+    check(place("ht", s4) == .waiting && folderRow("ht", s4)?.row.amber == true && folderRow("ht", s4)?.row.gist == "满房了", "那一行还在「现状」：琥珀，写着满房了")
+    snapshotPair(s4, "3a_folder_states")
+    agent4.setRunning(false)
+    let f = s4.capsule.field
+    f.stringValue = "那就换一家"
+    f.sendAction(f.action, to: f.target)
+}
+then(0.3) {
+    let h = hidden4.last ?? ""
+    log("  账本：\(h)")
+    check(h.contains("wx「上海天气」：撤回了；") && h.contains("n1「会议室」：撤回了") && h.contains("p3「备忘」：撤回了；"), "账本：撤回的都写着")
+    check(h.contains("n1「会议室」：撤回了（用户没看过）"), "账本：没看过就撤回的，告诉 Agent「用户没看过」")
+    check(h.contains("cal「周三的周会和行程撞了」：已过时") && h.contains("cal-fix「周会取消了」：点了「挪过去」") && h.contains("fl「去程航班」：已过时"), "账本：已过时、更正卡")
+    check(h.contains("ht「酒店 · 周三住一晚」：点了「订这家」，没成功（满房了）") && h.contains("p4「签证」：没看过"), "账本：没办成、没看过")
+    check(press("关闭", in: s4.window), "关闭")
 }
 
 // ================= 一摞（3b）：叠起来、点了就翻、5 秒内能撤销、并成一批、回报 ✓、自动重试 3 次 =================
@@ -3157,7 +3449,8 @@ let MIA6 = #"{"id":"mia","type":"confirm","title":"合同终稿转给法务","no
 let ARCH6 = #"{"id":"arch","type":"object","title":"已经办好","rows":[{"title":"8 封通知归档了","sub":"分享会也加进了日历"}]}"#
 
 then(0.4) {
-    agent6 = panel.openAgentCard(question: "帮我把今天的收件箱处理一下", near: CGPoint(x: vis.midX - 200, y: vis.minY + 110), agentName: "Codex", appBundleID: "com.apple.mail")
+    inOldRail = true
+    agent6 = oldRail { panel.openAgentCard(question: "帮我把今天的收件箱处理一下", near: CGPoint(x: vis.midX - 200, y: vis.minY + 110), agentName: "Codex", appBundleID: "com.apple.mail") }
     // 时间调短：撤销期 1.2 秒、连着拍最多 1.6 秒、自动重试 0.3 / 0.5 / 0.7 秒（照 5 / 15 秒、2 / 5 / 10 秒的路子走）
     s6.timing = AgentShellTiming(undo: 1.2, undoMax: 1.6, flip: 0.3, retries: [0.3, 0.5, 0.7], hoverHold: 2)
     agent6.onCardAction = { m in
@@ -3257,7 +3550,7 @@ then(1.0) {
     check(m.hasPrefix("【卡片操作】用户一起拍板了 2 件：") && m.contains("「和 Leo 约评审」（id: leo）选了「周二 12/1 10:00–11:00」")
           && m.contains("「回复 Hanne」（id: hanne）点了「发送给 Hanne」"), "两件合成一条隐藏消息（\(m.prefix(70))…）")
     check(row6("leo")?.phase == .sending && row6("hanne")?.phase == .sending && row6("leo")?.line == "发送中…", "那两行转圈，等回报")
-    check(s6.process.currentTitle == "后台在做 2 件", "过程块：后台在做 2 件（\(s6.process.currentTitle)）")
+    check(s6.rounds.count == 2 && s6.process.currentTitle == "正在思考…", "没在跑时交出去：马上另开一轮，过程块照在跑的写（\(s6.process.currentTitle)）")
     check(s6.rail.processed.headText.hasPrefix("处理过 2 件 · 后台在做 2 件") && s6.rail.processed.headText.hasSuffix("还剩 1 件"), "上面一行：处理过 2 件 · 后台在做 2 件 … 还剩 1 件（\(s6.rail.processed.headText)）")
     check(s6.isActive, "后台还在做：点别处不收起")
     // Agent 回报：Leo 办好了，Hanne 网络超时（之后自动重试：再超时一次、两次都没回报）
@@ -3267,12 +3560,14 @@ then(1.0) {
 then(0.1) {
     check(row6("leo")?.phase == .done && row6("leo")?.line == "约了 周二 10:00" && st6("leo")?.done.contains("o0:0") == true, "回报办好了：那一行 ✓、写上回报的那句")
     check(row6("hanne")?.phase == .retrying && row6("hanne")?.line == "网络超时 · 0.3 秒后自动重试", "没成功：先不找你，转圈 +「0.3 秒后自动重试」（\(row6("hanne")?.line ?? "-")）")
-    check(s6.process.currentTitle == "后台在做 1 件", "过程块：后台在做 1 件（等着重试的也算）（\(s6.process.currentTitle)）")
     snapshotPair(s6, "3b_deck_retry")
     agent6.setRunning(false)
 }
-then(0.5) {
-    check(msgs6.count == 2 && msgs6[1] == "【卡片操作】「回复 Hanne」（id: hanne，点的是「发送给 Hanne」）做了吗？没做就做；做了就只回报 status。",
+then(0.1) {
+    check(s6.process.currentTitle == "后台在做 1 件", "过程块：后台在做 1 件（等着重试的也算）（\(s6.process.currentTitle)）")
+}
+then(0.4) {
+    check(msgs6.count == 2 && msgs6[1].hasPrefix("【卡片操作】「回复 Hanne」（id: hanne，点的是「发送给 Hanne」）做了吗？没做就做；做了就只回报 status。"),
           "第 1 次自动重试：问「做了吗？没做就做；做了就只回报 status」（\(msgs6.last?.prefix(40) ?? "")）")
     check(row6("hanne")?.phase == .retrying && row6("hanne")?.line == "网络超时 · 0.5 秒后自动重试", "又超时：0.5 秒后再试（\(row6("hanne")?.line ?? "-")）")
 }
@@ -3315,15 +3610,60 @@ then(1.2) {
     agent6.setRunning(false)
 }
 then(0.4) {
-    check(rows6().allSatisfy { $0.phase == .done } && rows6().count == 3 && s6.rail.processed.headText == "处理过 3 件 | 都处理完了", "三件都 ✓：处理过 3 件 · 都处理完了（\(s6.rail.processed.headText)）")
+    // 每交出去一批另开一轮：前两件跟着它们那一轮走了，这一轮只剩最后交的这件
+    check(rows6().map(\.id) == ["mia"] && rows6().allSatisfy { $0.phase == .done } && s6.rail.processed.headText == "处理过 1 件 | 都处理完了", "最后一批 ✓：处理过 1 件 · 都处理完了（\(s6.rail.processed.headText)）")
+    check([("leo", "o0:0"), ("hanne", "a0"), ("mia", "a0")].allSatisfy { id, key in s6.rounds.contains { $0.states[id]?.done.contains(key) == true } }, "三件都办好了")
     check(s6.rail.usedOrder.isEmpty, "一摞里处理的不进「用过的」（在「处理过」里）")
-    check(press("和 Leo 约评审", in: s6.rail.window), "点 ✓ 那一行")
+    check(press("合同终稿转给法务", in: s6.rail.window), "点 ✓ 那一行")
 }
 then(0.35) {
-    check(s6.rail.rowCardView?.mode == .readOnly && s6.rail.rowCardView?.card?.id == "leo", "下面打开原卡（只读）")
+    check(s6.rail.rowCardView?.mode == .readOnly && s6.rail.rowCardView?.card?.id == "mia", "下面打开原卡（只读）")
     snapshotPair(s6, "3b_deck_done")
     let h = agent6.hiddenContext(includeLedger: true) ?? ""
     check(h.contains("leo「和 Leo 约评审」：选了「周二 12/1 10:00–11:00」") && h.contains("hanne「回复 Hanne」：点了「发送给 Hanne」"), "账本：一摞里拍的几件（\(h.prefix(90))…）")
+    check(press("关闭", in: s6.window), "关闭")
+    inOldRail = false
+}
+// ---- 同样几件放进卡片夹：不叠一摞、没有撤销期，拍一件马上交一件，拍完自己换到下一张等你的 ----
+then(0.4) {
+    msgs6 = []
+    agent6 = panel.openAgentCard(question: "帮我把今天的收件箱处理一下", near: CGPoint(x: vis.midX - 200, y: vis.minY + 110), agentName: "Codex", appBundleID: "com.apple.mail")
+    agent6.onCardAction = { m in msgs6.append(m); if !agent6.isRunning { agent6.setRunning(true) } }
+    agent6.setRunning(true)
+    agent6.setMessage("今天 13 封：8 封通知归档了，剩下 3 件要你拍板。" + block(LEO6) + block(HANNE6) + block(MIA6) + block(ARCH6))
+    agent6.setRunning(false)
+}
+then(0.45) {
+    check(!s6.current.deckOn && s6.rail.deckPile.superview == nil, "3 张要你拍板：不叠成一摞")
+    check(nowRows(s6) == ["leo", "hanne", "mia", "arch"] && s6.rail.folder.readingID == "leo", "清单里一件一行，按到的先后；第一张自己点开（\(nowRows(s6))）")
+    check(folderRow("mia", s6)?.row.lead == .waiting && s6.undecidedCount == 3, "三件都等你拍板")
+    snapshotPair(s6, "3b_folder")
+    check(press("发邀请给 Leo", in: s6.rail.window), "点「发邀请给 Leo」")
+}
+then(0.2) {
+    check(msgs6.count == 1 && msgs6[0].contains("「和 Leo 约评审」（id: leo）") && s6.batchTimes == nil && st6("leo")?.deckPending == nil, "马上交出去，没有撤销期、不攒成一批（\(msgs6.count)）")
+    check(s6.rounds.count == 2 && s6.isActive && marks("leo", s6).contains(.working("在办")) && s6.undecidedCount == 2, "另开一轮去办；那一行标「在办」，还剩 2 件等你")
+    agent6.setMessage("邀请发出去了。" + status("leo", ok: true, "约了 周二 10:00"))
+}
+then(0.7) {
+    check(place("leo", s6) == .decided && folderRow("leo", s6)?.gistText.contains("约了 周二 10:00") == true, "办好了：挪到「已完成 · 你拍板的」，写着回报那句")
+    check(s6.rail.folder.readingID == "hanne", "阅读区自己换到下一张等你的（\(s6.rail.folder.readingID ?? "-")）")
+    check(pressOn("hanne", "发送给 Hanne", s6), "点「发送给 Hanne」")
+}
+then(0.2) {
+    check(msgs6.count == 2 && s6.rounds.count == 2, "正在跑：照样马上交出去，不另开一轮")
+    agent6.setMessage("都发了。" + status("hanne", ok: true, "已发给 Hanne"))
+    agent6.setRunning(false)
+}
+then(0.7) {
+    check(place("hanne", s6) == .decided && s6.rail.folder.readingID == "mia", "又换到最后一张（\(s6.rail.folder.readingID ?? "-")）")
+    check(press("先不转", in: s6.rail.window), "点「先不转」（本地的）")
+}
+then(0.7) {
+    check(msgs6.count == 2 && place("mia", s6) == .decided && s6.undecidedCount == 0, "本地的不交给 Agent，也算拍过板")
+    check(s6.rail.folder.readingID == nil && nowRows(s6) == ["arch"], "没有等你的了：阅读区收起，「现状」只剩结果卡（\(nowRows(s6))）")
+    let h = agent6.hiddenContext(includeLedger: true) ?? ""
+    check(h.contains("leo「和 Leo 约评审」：选了「周二 12/1 10:00–11:00」") && h.contains("hanne「回复 Hanne」：点了「发送给 Hanne」"), "账本：拍过的几件（\(h.prefix(90))…）")
     check(press("关闭", in: s6.window), "关闭")
 }
 
