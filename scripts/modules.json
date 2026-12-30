@@ -4,9 +4,13 @@
       "files": [
         "ACPAgentTypes.swift",
         "ACPClient.swift",
+        "ACPConfigOptions.swift",
+        "ACPConnection.swift",
         "ACPEnvironment.swift",
+        "ACPMessages.swift",
         "ACPModelOptions.swift",
         "ACPOptionCatalog.swift",
+        "ACPSpareSession.swift",
         "ACPTypes.swift",
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
@@ -235,6 +239,8 @@
   },
   "domain": [
     "ACPAgentTypes.swift",
+    "ACPConfigOptions.swift",
+    "ACPMessages.swift",
     "ACPOptionCatalog.swift",
     "AICardModel.swift",
     "AICardProtocol.swift",
