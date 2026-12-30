@@ -605,7 +605,7 @@ struct WorkspaceRecords: View {
             switch row {
             case .conversation(let c):
                 Button(m.keepHistory ? "继续对话" : "继续对话并更新原记录") {
-                    if !m.preview { Coordinator.shared.continueConversation(c.id) }
+                    if !m.preview { Conversations.resume(c.id) }
                 }
                 Button(c.starred == nil ? "加星标" : "取消星标") { history.setStarred(c.id, c.starred == nil) }
                 Button("复制全文") { copy(WorkspaceRecord.plainText(c), id: row.id) }
@@ -710,7 +710,7 @@ struct WorkspaceRecords: View {
         HStack(spacing: 16) {
             if case .conversation(let uuid) = id {
                 Button {
-                    if !m.preview { Coordinator.shared.continueConversation(uuid) }
+                    if !m.preview { Conversations.resume(uuid) }
                 } label: {
                     Label("继续对话", systemImage: "arrowshape.turn.up.right")
                         .foregroundStyle(W.accent).frame(height: 38).contentShape(Rectangle())

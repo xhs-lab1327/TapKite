@@ -11,7 +11,7 @@
 //     .action：和在对话卡片里点同一个按钮一样（AgentCardShell.cardAction：按钮进「在办」、发【卡片操作】隐藏消息、等回报、没回报自动重试；
 //     只是不进一摞的 5 秒撤销期 —— 页面上没有一摞、撤销看不见，马上交出去）。点之前查这个按钮还能不能交出去
 //     （RecordDriveRules.actionRefusal：开着的看卡片这一轮的状态，没开着的照记录重放）。
-//   · 发出去以后：页面上看的就是这些卡，算你看过了眼前没拍的板（acknowledgeOutstanding：不为它们闪琥珀；等你确认的权限照样催）。
+//   · 发出去以后（没开着的一重开就算）：页面上看的就是这些卡，算你看过了眼前没拍的板（acknowledgeOutstanding：不为它们闪琥珀；等你确认的权限照样催）。
 //   · 动效：from 有值、没开减弱动态效果 → 从发起处飞到这个对话现在在的地方（收着的飞进它的圆点，新放上去的圆点落地才露出来；
 //     展开着 / 在手边的飞到问题胶囊），沿用手边的卡收到右上角的那套飞行（AgentShelfFlight.fly）。先发，动效并行，不挡发送。
 // - event：自动任务发回这份对话的一轮（去向是「发回建它的那份对话」的任务）。走哪条路由 RecordDriveRules.eventRoute 定：
@@ -131,6 +131,8 @@ final class RecordDriver: RecordConversationDriving {
             }) else {
                 return .refused(RecordDriveRules.missing)
             }
+            // 接回会话的这一会儿也算看过：不然页面上刚点完就写「等你确认」，圆点也闪琥珀
+            shell.acknowledgeOutstanding()
             Log.info("后台接着办（\(record.uuidString.prefix(8))）：没开着 → 按记录重开、直接收在胶囊架上，接上会话后发")
             fly(shell, from: origin)
             return .accepted
@@ -254,7 +256,7 @@ final class RecordDriver: RecordConversationDriving {
         case .expanded: place = .expanded
         case .archived: place = .archived
         }
-        // 接上会话的才有这两个回调（Coordinator.bind 设的）：和对话卡片里「还没连上 Agent，稍后再点」用的是同一个判断
+        // 接上会话的才有这两个回调（AgentConversations.bind 设的）：和对话卡片里「还没连上 Agent，稍后再点」用的是同一个判断
         return RecordOpenCard(place: place, connected: s.onFollowUp != nil && s.onCardAction != nil && s.sessionReady?() != false,
                               running: s.running)
     }

@@ -1,7 +1,7 @@
 // CardLiveTests — 拿本机真的 Claude Code / Codex 验证 AI 卡片协议：agentGuide 教得会不会，AICardStream 收不收得住
 //   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -framework WebKit -framework MapKit \
-//     Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift \
-//     Sources/AICardProtocol.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvasSandbox.swift Sources/TapKiteMCPServer.swift Sources/AgentMemory.swift \
+//     Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift \
+//     Sources/AICardProtocol*.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvas*.swift Sources/TapKiteMCPServer.swift Sources/AgentMemory.swift \
 //     Tests/CardLiveTests/main.swift -o build/card-live-tests \
 //     && ./build/card-live-tests 2>&1 | tee build/card-live-$(date +%m%d-%H%M).out
 // 视图卡（#7 #8）：要它把数字的走势 / 路线画出来，看出没出视图卡、积木 / 画布写得对不对；画布在本机同一个沙盒里自检（AICanvasSandbox.check），

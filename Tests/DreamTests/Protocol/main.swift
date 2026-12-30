@@ -1,5 +1,5 @@
 
-/// 此文件只由 run-acp.sh 拼接到 ACPClient.swift。使用独立临时文件承接发送数据，不连接后端。
+/// 此文件只由 run-acp.sh 拼接到 Sources/ACP*.swift 后面。使用独立临时文件承接发送数据，不连接后端。
 private extension ACPAgentConnection {
     func checkLoadSupport() { agentCaps["loadSession"] = true }
     func checkSystemPrompt() { agentCaps["sessionCapabilities"] = ["systemPrompt": [:] as [String: Any]] }
@@ -502,6 +502,7 @@ private func protocolChecks() throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
     AgentMemory.root = root
+    ACPRewriter.agentMemory = (AgentMemory.located, AgentMemory.guide)   // 应用里由 AppWiring 接上
     guard let directory = ACPPrivateDirectory(work) else { exit(2) }
     let scope = DreamScope(allowed: [allowed.path], root: root.path, home: home.path, offLimits: [excluded.path], privateDirectory: directory)
     var normal = scope

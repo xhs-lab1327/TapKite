@@ -5,10 +5,6 @@ import Carbon
 import AVFoundation
 import Speech
 
-extension Notification.Name {
-    static let workspaceHidden = Notification.Name("tapkite.workspace.hidden")
-}
-
 enum WorkspaceAppearance: String, CaseIterable {
     case system, light, dark
     var title: String {
@@ -119,7 +115,7 @@ struct SettingsRootView: View {
     var body: some View {
         GeometryReader { proxy in
             if let progress = m.onboarding, !m.connectingAI {
-                OnboardingView(m: m, progress: progress, scene: $m.guideScene, device: $m.device,
+                OnboardingView(m: m, ai: { m.practiceService }, progress: progress, scene: $m.guideScene, device: $m.device,
                                finish: { m.finishGuide() },
                                connectAI: { m.configureDuringGuide(.ai) },
                                openSettings: { m.finishGuide(.general) },
@@ -161,7 +157,7 @@ struct SettingsRootView: View {
         case .records: WorkspaceRecords(m: m, history: history, state: m.records)
         case .tasks: TasksPageHost(m: m, history: history)
         case .guide:
-            GestureGuidePage(m: m, scene: $m.guideScene, device: $m.device, adjust: { scene in
+            GestureGuidePage(m: m, shown: m.shown, scene: $m.guideScene, device: $m.device, adjust: { scene in
                 m.guideScene = scene
                 switch scene {
                 case .window, .desktop: m.navigate(.touch)
@@ -285,7 +281,7 @@ final class WorkspaceVoiceDraft: ObservableObject {
             deliver(.failure(SpeechEngineError(message: "请到「设置 → 权限」开启\(missing)")))
             return nil
         }
-        guard Coordinator.shared.isIdle, !SpeechEngine.shared.isRunning else {
+        guard Conversations.isIdle, !SpeechEngine.shared.isRunning else {
             deliver(.failure(SpeechEngineError(message: "另一处正在听写，请先结束录音")))
             return nil
         }

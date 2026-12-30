@@ -4,6 +4,7 @@
 #   scripts/test.sh TaskTests …     只跑列出的几项（名字见 --list）
 #   scripts/test.sh --changed       只跑这次改动涉及的（和 origin/main 比，对应关系在 scripts/modules.json）。推送前仍以 CI 全部跑过为准
 #   scripts/test.sh --list          列出有哪些
+#   scripts/test.sh UIBaseline --update   有意改了界面：更新界面基准（Tests/UIBaseline/Baseline），提交说明里要单独写一行「界面调整：…」
 # 环境变量：TAPKITE_TEST_JOBS 同时跑几项（默认 4，不超过核数）；TAPKITE_TEST_TIMEOUT 一项最多跑几秒（默认 900）；
 #   TAPKITE_TEST_SKIP_STALLED=1 机器停顿时跳过 PointerPressTests 里没过的计时检查并写出来，只给 GitHub 的检查用。
 #   TAPKITE_TEST_COVERAGE=1 顺带记录覆盖率，跑完用 scripts/coverage.sh 看。
@@ -21,9 +22,9 @@ case "$root/" in /private/tmp/*|/private/var/*)
 esac
 
 # 链接上面那个库的测试：Tests/<名字>/main.swift
-LINKED="RouterTests ParserTests ExecutorTests VoiceTypingTests PointerHitTests PointerPressTests ComposerTests PermissionGuideTests
+LINKED="WiringTests AgentShellTests RouterTests ParserTests ExecutorTests VoiceTypingTests PointerHitTests PointerPressTests ComposerTests PermissionGuideTests
   RecordDriverTests CardProtocolTests RouteTests DreamTests MemoryPageTests TaskTests TaskToolTests TaskWatchTests
-  AgentSessionsTests DailyPageTests TasksPageTests MenuChoiceTests UpdaterTests ACPTests DemosCompile"
+  AgentSessionsTests DailyPageTests TasksPageTests MenuChoiceTests UpdaterTests ACPTests ShelfTests UIBaseline DemosCompile"
 # 自己带脚本的测试：要取源码片段和替身一起编，或者用 node 跑
 SCRIPTED="AnswerLogic DreamProtocol MCPDiscovery LogPrivacy OfflineCoordinator OfflineSpeech OfflineACP PiBridge"
 # 查的是零点几秒里该发生什么。和别的测试抢 CPU 时计时会被拖晚、误报失败，所以等别的都跑完再一项一项跑
@@ -35,13 +36,11 @@ swift=(xcrun swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -suppr
 
 build_library() {
   mkdir -p "$out/lib"
-  # SettingsWindow.swift 用到 main.swift 里的 AppController，给个空的
-  echo 'final class AppController { static let shared = AppController(); func applyEnabled() {} }' > "$out/lib/AppController.swift"
   local sources=() f
   for f in Sources/*.swift; do [ "$f" = Sources/main.swift ] || sources+=("$f"); done
   "${swift[@]}" -wmo -num-threads "$cores" -parse-as-library -enable-testing -emit-module -emit-library -static \
     -module-name TapKiteSources -emit-module-path "$out/lib/TapKiteSources.swiftmodule" \
-    "${sources[@]}" "$out/lib/AppController.swift" -o "$out/lib/libTapKiteSources.a"
+    "${sources[@]}" -o "$out/lib/libTapKiteSources.a"
 }
 
 # 日志里写的检查条数：各项的结尾写法不一样，都没写的数 ✓ 的行数
@@ -62,6 +61,7 @@ run_suite() {
   local clean=(env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 HOME="$home" CFFIXED_USER_HOME="$home" TMPDIR="$home/tmp/"
     DEVELOPER_DIR="$(xcode-select -p)" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
     TAPKITE_TEST_SKIP_STALLED="${TAPKITE_TEST_SKIP_STALLED:-}" LLVM_PROFILE_FILE="$out/coverage/$name.profraw"
+    TAPKITE_UI_UPDATE="${TAPKITE_UI_UPDATE:-}" TAPKITE_UI_OUT="${TAPKITE_UI_OUT:-}" TAPKITE_UI_ONLY="${TAPKITE_UI_ONLY:-}" TAPKITE_UI_LOOSE="${TAPKITE_UI_LOOSE:-}"
     sandbox-exec -p '(version 1)(allow default)(deny network*)(deny device-microphone)')
   case "$name" in
     DreamProtocol)      "${limit[@]}" /bin/bash Tests/DreamTests/run-acp.sh ;;
@@ -82,6 +82,7 @@ run_suite() {
     PiBridge)           "${limit[@]}" "${clean[@]}" /usr/bin/env PATH="$(dirname "$(command -v node)"):/usr/bin:/bin" node Tests/PiBridgeTests/run.mjs ;;
     *)
       [ "$name" = ACPTests ] && args=(--model-defaults)   # 不带参数会真的调用 AI 后端
+      [ "$name" = UIBaseline ] && args=("$root/Tests/UIBaseline/Baseline")
       if [ "$name" = ParserTests ]; then   # 只让它看见造出来的应用，不看这台机器装了什么
         Tests/ParserTests/make-apps.sh "$home/Applications"
         clean[${#clean[@]}-1]='(version 1)(allow default)(deny network*)(deny device-microphone)(deny file-read* (subpath "/Applications") (regex #"^/Users/[^/]+/Applications"))'
@@ -112,15 +113,19 @@ if [ "${1:-}" = --one ]; then   # 内部用：由下面的 xargs 调起
     if [ "$code" = 0 ]; then
       [ -z "$floor" ] || [ "$n_checks" -le "$floor" ] || echo "    $2 多了 $((n_checks - floor)) 条检查，把 Tests/counts.txt 里的数改成 $n_checks"
       echo "✓ $2（$n_checks 条，$((SECONDS - start)) 秒$([ "$n" = 1 ] || echo "，第 $n 次才过")）"
-      grep "^⏭" "$out/$2.log" | sed 's/^/    /' || true
+      grep -E "^⏭|^  (写了|删了|基准是在)" "$out/$2.log" | sed 's/^/    /' || true
       exit 0
     fi
     [ "$n" = "$tries" ] || { echo "↻ $2 第 $n 次没过（退出码 ${code}），再试："; { grep -E "✗|❌|Precondition|Fatal" "$out/$2.log" || tail -n 3 "$out/$2.log"; } | head -5 | sed 's/^/    /' || true; }
   done
-  { echo "✗ $2（退出码 ${code}，$((SECONDS - start)) 秒）日志末尾："; tail -n 40 "$out/$2.log" | sed 's/^/    /'; } >&2
+  { echo "✗ $2（退出码 ${code}，$((SECONDS - start)) 秒）日志末尾："; tail -n "$([ "$2" = UIBaseline ] && echo 400 || echo 40)" "$out/$2.log" | sed 's/^/    /'; } >&2
   exit 1
 fi
 
+if [ "${2:-}" = --update ]; then
+  [ "$1" = UIBaseline ] && [ $# = 2 ] || { echo "✗ 只有 UIBaseline 有基准可更新：scripts/test.sh UIBaseline --update" >&2; exit 2; }
+  export TAPKITE_UI_UPDATE=1; set -- UIBaseline
+fi
 suites="$LINKED $SCRIPTED"
 [ "${1:-}" = --list ] && { printf '%s\n' $suites; exit 0; }
 if [ "${1:-}" = --changed ]; then

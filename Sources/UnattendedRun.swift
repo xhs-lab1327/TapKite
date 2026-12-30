@@ -3,7 +3,7 @@
 // 运行记录那一行由调度器在 completion 里写（TaskStore.appendRun，记在这条任务自己的 state/ 里），这里只交回 TaskRunRecord。
 //
 // 只有「有东西要给用户看」的一轮才打扰用户：存成一份对话记录（app 一栏是 appName），交给 present 放回右上角
-// （main.swift 接到 Coordinator.presentBackgroundResult：收在胶囊架上，没看过的琥珀、自己展开）。其余的只落在这条任务的运行记录里。
+// （main.swift 接到 AgentConversations.presentBackgroundResult：收在胶囊架上，没看过的琥珀、自己展开）。其余的只落在这条任务的运行记录里。
 // - 有没有：Agent 在回答末尾单独写一行标记 TAPKITE-RESULT: show / quiet（见 parseVerdict）。没写、写坏了都按 show——
 //   宁可多打扰一次，也不能把结果吞掉；写了 quiet 但回答里带了卡片（要用户点的）也按 show。
 //   quiet：不存对话记录、不放回右上角，运行记录里记一行（摘要是回答第一行那句结论）。

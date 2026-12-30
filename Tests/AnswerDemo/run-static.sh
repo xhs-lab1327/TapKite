@@ -5,8 +5,12 @@ cd "$(dirname "$0")/../.."
 t="$(mktemp -d /private/tmp/TapKiteAnswer.XXXXXXXX)"
 trap 'rm -rf "$t"' EXIT
 mkdir "$t/home" "$t/tmp"
-sources=(); for f in Core AnswerPanel AgentRouter ComposerModel CarryPreview AICardModel AIViewSpec AICardProtocol AIViewCard AIViewFlow AIViewFlowView \
-  AICanvasSandbox AICardViews AgentCardBlocks AgentRail AgentFolderModel AgentFolder AgentCardShell AgentShelf DesignSystem \
+# Agent 开头的都是对话卡片的（下面这几个会牵出会话和记忆，不要）；新拆出来的文件自动算进来
+sources=(Sources/Answer*.swift Sources/AICardProtocol*.swift Sources/AICanvas*.swift Sources/AICardView*.swift)
+for f in Sources/Agent*.swift; do
+  case "$(basename "$f" .swift)" in AgentMemory|AgentSession*|AgentConversations|AgentAsks|AgentThread|AgentInserter) ;; *) sources+=("$f") ;; esac
+done
+for f in Core ComposerModel CarryModel CarryPreview AICardModel AIViewSpec AIViewCard AIViewFlow AIViewFlowView DesignSystem \
   RecordConversations RecordDriveRules RecordDriver; do sources+=("Sources/$f.swift"); done
 swiftc -Onone -wmo -num-threads 4 -suppress-warnings -swift-version 5 -target arm64-apple-macos14.0 -framework WebKit -framework MapKit \
   "${sources[@]}" Tests/AnswerDemo/main.swift -o "$t/checks"

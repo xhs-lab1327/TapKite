@@ -1,7 +1,7 @@
 // ComposerTests — 字条（AI 手势之后打字的那张小条）的纯逻辑：去向列表和左边那一小块、带上的东西的标签、
 // 交给 Agent 的话里「另外指的几处」和附件、没发的草稿留多久、连按两下修饰键、快捷键设置怎么解读
-//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AgentRouter.swift Sources/ComposerModel.swift \
-//     Tests/ComposerTests/main.swift -o build/composer-tests && ./build/composer-tests
+//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AgentRouter.swift Sources/ComposerModel.swift Sources/CarryModel.swift \
+//     Sources/ComposerCarry.swift Sources/ComposerLayout.swift Tests/ComposerTests/main.swift -o build/composer-tests && ./build/composer-tests
 import Foundation
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -377,6 +377,94 @@ section("快捷键设置怎么解读") {
     eq(ComposerHotkey.resolve("custom", custom: (49, 0), isModifier: isMod), .off, "不带修饰键的单个普通键会吞掉平时的输入：不收")
     eq(ComposerHotkey.resolve("没见过的", custom: (54, 0), isModifier: isMod), .off, "认不出的值：关")
     eq(ComposerHotkey.presets.map(\.title), ["连按两下左 ⌘", "连按两下右 ⌘", "连按两下右 ⌥", "连按两下右 ⇧", "连按两下右 ⌃"], "设置里列的五个：左 ⌘ 在最前")
+}
+
+section("字条带着哪些东西") {
+    var c = ComposerCarry()
+    let first = c.newID()
+    c.autoSceneID = first
+    c.scenes.append(.init(id: first, isField: true, pending: true, facts: ComposerSceneFacts(app: "备忘录", field: 6, fieldText: "今天的安排"), bundleID: "com.apple.Notes", payload: nil))
+    eq(c.addedCount, 0, "打开时自动带上的那一处不算自己加的")
+    eq(c.chips.map(\.kind), [.field], "上面那排先有输入框那一个")
+    let inline = c.newID()
+    c.scenes.append(.init(id: inline, isField: false, pending: true, facts: nil, bundleID: nil, payload: nil, inline: true))
+    eq(c.carried, 1, "小标签还没插进输入框：不算带着")
+    c.flying.insert(inline)
+    eq(c.carried, 2, "光还在路上：算带着")
+    c.flying.remove(inline); c.inText = [inline]
+    eq(c.addedCount, 1, "插在句子里了：算自己加的一样")
+    eq(c.look(inline), .init(title: ComposerChips.pendingTitle, bundleID: nil, symbol: "ellipsis", dim: true), "还没取到：小标签是灰的省略号")
+    eq(c.mention(inline), nil, "还没取到的发不出去：没有编号")
+    eq(c.finish(99, facts: nil, bundleID: nil, payload: nil), .unknown, "编号不认识：不理")
+    eq(c.finish(first, facts: ComposerSceneFacts(app: "备忘录", field: 99, fieldText: "别的字"), bundleID: nil, payload: "输入框"), .updated, "输入框那一处取到了")
+    eq(c.scenes[0].facts?.field, 6, "输入框标签上的字数还是打开时的")
+    eq(c.finish(inline, facts: ComposerSceneFacts(app: "Safari"), bundleID: "com.apple.Safari", payload: "网页"), .updated, "指的那一处取到了")
+    eq(c.look(inline)?.bundleID, "com.apple.Safari", "取到之后小标签画那个应用的图标")
+    eq(c.mention(inline), ComposerPrompt.mention(scene: 1, title: ComposerChips.title(ComposerSceneFacts(app: "Safari"))), "发出时按带着的先后编号")
+    let shot = c.newID()
+    c.files.append(.init(id: shot, path: "/tmp/a.png", screenshot: true))
+    c.inText.insert(shot)
+    eq(c.look(shot)?.symbol, "photo", "图片的小标签画照片图标")
+    eq(c.mention(shot), ComposerPrompt.mention(file: 0, title: ComposerChips.title(path: "/tmp/a.png", screenshot: true)), "附件另外编号")
+    eq(c.inlineIDs, [inline, shot], "句子里认得的小标签")
+
+    let k = c.kept(text: "草稿", rich: nil, at: now)
+    eq(k.scenes.map(\.id), [inline], "留草稿：输入框那一处不留")
+    var back = ComposerCarry()
+    back.restore(k) { _ in false }
+    eq(back.scenes.map(\.id) + back.files.map(\.id), [inline], "拿回来：文件已经没了的不放")
+    var gone = c
+    eq(gone.finish(inline, facts: nil, bundleID: nil, payload: nil), .removed, "没取到：去掉这一处")
+    c.inText.remove(shot)
+    eq(c.liveFiles.count, 0, "小标签被删掉：不算带着")
+    eq(c.files.count, 1, "但先留着，撤销能拿回来")
+    check(c.newID() > shot, "编号一直往上数")
+}
+
+section("按了回车能不能发") {
+    var c = ComposerCarry()
+    eq(ComposerReadiness.check(wordless: true, carry: c, waited: 0), .nothing, "什么都没有：不发")
+    eq(ComposerReadiness.check(wordless: false, carry: c, waited: 0), .send, "打了字：发")
+    c.files = [.init(id: 1, path: "/tmp/a.png", screenshot: false)]
+    c.inText = [1]
+    eq(ComposerReadiness.check(wordless: true, carry: c, waited: 0), .send, "没打字但带了图：发")
+    c.scenes = [.init(id: 2, isField: false, pending: true, facts: nil, bundleID: nil, payload: nil)]
+    eq(ComposerReadiness.check(wordless: false, carry: c, waited: 19), .wait, "场景还没取完：等")
+    eq(ComposerReadiness.check(wordless: false, carry: c, waited: 20), .send, "等满 20 次（1 秒）：照样发")
+}
+
+section("字条摆在哪") {
+    let vis = CGRect(x: 0, y: 30, width: 1440, height: 870)
+    let m = ComposerMetrics.self
+    func card(_ s: ComposerPlacement.Spot) -> CGRect { ComposerPlacement.card(canvas: s.canvas, growDown: s.growDown, width: s.width, height: 44) }
+    let mid = ComposerPlacement.spot(at: CGPoint(x: 700, y: 300), capsule: nil, avoid: nil, visible: vis)
+    eq(card(mid), CGRect(x: 440, y: 324, width: 520, height: 44), "长按处下面 24pt，左右居中，往下长")
+    let low = ComposerPlacement.spot(at: CGPoint(x: 700, y: 850), capsule: nil, avoid: nil, visible: vis)
+    eq(low.growDown, false, "下面不够 230pt：放到上面、往上长")
+    eq(card(low).maxY, 826, "底边在长按处上面 24pt")
+    let cap = ComposerPlacement.spot(at: CGPoint(x: 700, y: 300), capsule: CGRect(x: 600, y: 700, width: 200, height: 44), avoid: nil, visible: vis)
+    eq(card(cap).maxY, 744, "从胶囊切过来：底边接着胶囊的底边")
+    let box = ComposerPlacement.spot(at: CGPoint(x: 700, y: 300), capsule: nil, avoid: CGRect(x: 600, y: 280, width: 300, height: 40), visible: vis)
+    eq(card(box).minY, 330, "长按在小输入框上：让开它，隔 10pt")
+    let edge = ComposerPlacement.spot(at: CGPoint(x: 5, y: 300), capsule: nil, avoid: nil, visible: vis)
+    eq(card(edge).minX, 8, "贴着屏幕左边：留 8pt")
+    eq(ComposerPlacement.spot(at: .zero, capsule: nil, avoid: nil, visible: CGRect(x: 0, y: 0, width: 200, height: 900)).width, 260, "屏幕再窄也有 260 宽")
+
+    let f = card(mid)
+    eq(ComposerPlacement.contains(CGPoint(x: f.minX - 3, y: f.midY), card: f, canvas: mid.canvas, growDown: true, menuOpen: false), true, "边上差 4pt 以内也算点中")
+    eq(ComposerPlacement.contains(CGPoint(x: f.midX, y: f.maxY + 100), card: f, canvas: mid.canvas, growDown: true, menuOpen: false), false, "没开列表：下面是透明的，不算")
+    eq(ComposerPlacement.contains(CGPoint(x: f.midX, y: f.maxY + 100), card: f, canvas: mid.canvas, growDown: true, menuOpen: true), true, "列表开着：下面那一条算")
+    eq(ComposerPlacement.contains(CGPoint(x: f.midX, y: f.minY - 20), card: f, canvas: mid.canvas, growDown: true, menuOpen: true), false, "列表那一边之外不算")
+    eq(ComposerPlacement.menuSpace(card: f, canvas: mid.canvas, growDown: true, visible: vis), 512, "列表能多高：屏幕剩的减掉间距")
+    let bottom = CGRect(x: 440, y: 840, width: 520, height: 44)
+    eq(ComposerPlacement.menuSpace(card: bottom, canvas: mid.canvas, growDown: true, visible: vis), m.menuMin, "再挤也有 96pt")
+    eq(ComposerPlacement.growsDown(now: true, card: bottom, visible: vis), false, "下面放不下列表、上面宽敞：换到上面")
+    eq(ComposerPlacement.growsDown(now: false, card: f, visible: vis), false, "上面够用就不换")
+    let flipped = ComposerPlacement.flipped(card: bottom, canvas: mid.canvas, growDown: false)
+    eq(ComposerPlacement.card(canvas: flipped, growDown: false, width: 520, height: 44), bottom, "换了一边长，字条还在原处")
+    let far = ComposerPlacement.clampDrag(CGPoint(x: 9999, y: 9999), growDown: true, width: 520, height: 44, visible: vis)
+    eq(far, CGPoint(x: 1440 - m.inset - 80, y: 900 - m.inset - 30), "拖到屏幕外：至少露出一截能再抓住")
+    eq([0, 1, 3, 9].map { ComposerPlacement.textHeight(lines: $0) }, [20, 20, 60, 120], "输入框 1~6 行")
 }
 
 print("\n\(failed == 0 ? "全部通过" : "有失败")：\(passed) 项通过，\(failed) 项失败")

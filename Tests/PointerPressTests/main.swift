@@ -1,5 +1,5 @@
 // PointerPressTests — 指针长按（Apple Pencil / 触控板 / 鼠标）哪些按下放行、哪些扣下、交还应用时补发了什么
-// （Sources/TouchLayer.swift 的 handlePointerPress 一路）
+// （Sources/PointerPressMonitor.swift 的 handlePointerPress 一路）
 // ⚠️ 不装事件 tap、不读真窗口、不发任何事件：按下点下面是什么用 testPointerHit 写死，补发的事件交给 EventSynth.testSink 记下，
 //    硬件按键状态用 testButtonsDown 代替；日志只打到终端；设置放在参数域，不写进 TapKite 的偏好设置。不弹窗口，可以随时跑
 //   mkdir -p build && swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 $(ls Sources/*.swift | grep -v main.swift) \
@@ -629,10 +629,3 @@ settleSection()
 if skipped > 0 { print("⏭ 机器太卡，跳过 \(skipped) 项计时检查，通过 \(passed) 项") }
 print(failed == 0 ? (skipped == 0 ? "✅ 全部通过（\(passed) 项）" : "✅ 没有失败") : "共 \(failed) 项失败，\(passed) 项通过")
 exit(failed == 0 ? 0 : 1)
-
-// 设置窗口引用的应用控制器在 Sources/main.swift 里（这里不编进来）：放个空的
-final class AppController {
-    static let shared = AppController()
-    func applyEnabled() {}
-    func requestSpeechPermissions() {}
-}

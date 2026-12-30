@@ -7,7 +7,7 @@ mkdir -p "$out"
 t="$(mktemp -d "$out/logs.XXXXXXXX")"
 mkdir -p "$t/home" "$t/off" "$t/tmp"
 cat Sources/Core.swift Tests/LogPrivacyTests/Core.inc > "$t/Core.swift"
-cat Sources/ACPClient.swift Tests/LogPrivacyTests/main.swift > "$t/main.swift"
+cat Sources/ACP*.swift Tests/LogPrivacyTests/main.swift > "$t/main.swift"
 profile='(version 1)(allow default)(deny network*)(deny device-microphone)'
 isolated() {
     local home="$1" rules="$2"
@@ -20,7 +20,7 @@ exe="$t/$(basename "$t")"
 # 编译器已在上面的系统沙盒中，避免 SDK 宏插件再次嵌套 sandbox-exec。
 isolated "$t/home" "$profile" /usr/bin/swiftc -Xfrontend -disable-sandbox -swift-version 5 -target arm64-apple-macos14.0 -j 4 \
     "$t/Core.swift" Sources/AgentRouter.swift Sources/AICardModel.swift Sources/AIViewSpec.swift \
-    Sources/AICardProtocol.swift Sources/AgentMemory.swift "$t/main.swift" -o "$exe"
+    Sources/AICardProtocol*.swift Sources/AgentMemory.swift "$t/main.swift" -o "$exe"
 rules="$profile(deny process-exec)(allow process-exec (literal \"$exe\"))"
 isolated "$t/off" "$rules" "$exe" --off -keepHistory NO 2>"$t/terminal.txt"
 isolated "$t/home" "$rules" "$exe" 2>>"$t/terminal.txt"

@@ -31,39 +31,50 @@ enum SFSpeechRecognizer {
     }
 }
 
-final class SettingsModel: ObservableObject {
-    let preview: Bool
-    init(preview: Bool = false) { self.preview = preview }
-    var modelAgent: RewriteAgent { RewriteAgent(rawValue:rewriteAgent) ?? .codex }
-    @Published var shown = 0
-    @Published var micStatus: AVAuthorizationStatus = .authorized
-    @Published var speechStatus: SFSpeechRecognizerAuthorizationStatus = .authorized
-    @Published var axTrusted = true
-    @Published var longPress = 0.5
-    @Published var enabled = true
-    @Published var trackpadLongPress = true
-    @Published var mouseLongPress = true
-    @Published var desktopEnabled = true
-    @Published var headerEnabled = true
-    @Published var voiceTyping = true
-    @Published var voiceTypingLongPress = true
-    @Published var fullscreenGestures = true
-    @Published var aiTwoFinger = true
-    @Published var aiTapHold = true
-    @Published var aiInputMode = "voice"
-    var way: PracticeWay {
-        get { PracticeWay(setting: aiInputMode) }
-        set { if newValue.setting != aiInputMode { aiInputMode = newValue.setting } }
+/// 开关和权限用真的 GestureSettings；这里只补主窗口那边的 AI 服务状态，由用例直接摆
+final class SettingsModel: GestureSettings {
+    override init(preview: Bool = false) {
+        Settings.shared.reset()   // 每个用例从头开始，不受上一个用例改过的开关影响
+        super.init(preview: preview)
+        axTrusted = true
+        micStatus = .authorized
+        speechStatus = .authorized
     }
+    @Published var shown = 0
     @Published var rewriteAgent = "codex"
     @Published var agentReady = true
     @Published var preparingService = false
     @Published var preparationFailed = false
     @Published var serviceStarting = false
     @Published var serviceStartFailed = false
+    var modelAgent: RewriteAgent { RewriteAgent(rawValue:rewriteAgent) ?? .codex }
+    var practiceService: PracticeService {
+        PracticeService(choice: rewriteAgent, ready: agentReady,
+                        hold: .first(preparing: preparingService, starting: serviceStarting, startFailed: serviceStartFailed, failed: preparationFailed),
+                        agent: { self.modelAgent })
+    }
     var onRefresh: (() -> Void)?
-    func refresh() { onRefresh?() }
-    func refreshAgent() {}
+    override func refresh() { onRefresh?() }
+}
+/// 和主窗口（Workspace.swift）一样接法：服务状态和「打开过几次」都从同一个 m 上取
+extension OnboardingView {
+    init(m: SettingsModel, progress: OnboardingProgress, scene: Binding<PracticeScene>, device: Binding<PracticeDevice>,
+         finish: @escaping () -> Void, connectAI: @escaping () -> Void, openSettings: (() -> Void)? = nil,
+         reportOptions: AnyView? = nil, practiceReturnTitle: String = "返回") {
+        self.init(m: m, ai: { m.practiceService }, progress: progress, scene: scene, device: device, finish: finish,
+                  connectAI: connectAI, openSettings: openSettings, reportOptions: reportOptions, practiceReturnTitle: practiceReturnTitle)
+    }
+}
+extension GestureDemoCard {
+    init(m: SettingsModel, scene: PracticeScene, device: Binding<PracticeDevice>) {
+        self.init(m: m, shown: m.shown, scene: scene, device: device)
+    }
+}
+extension GestureGuidePage {
+    init(m: SettingsModel, scene: Binding<PracticeScene>, device: Binding<PracticeDevice>,
+         adjust: @escaping (PracticeScene) -> Void, practice: @escaping () -> Void) {
+        self.init(m: m, shown: m.shown, scene: scene, device: device, adjust: adjust, practice: practice)
+    }
 }
 /// 唤起字条的快捷键（ComposerHotkey.swift）的替身：默认连按两下左 ⌘
 final class ComposerHotkeyMonitor {
@@ -79,11 +90,24 @@ final class Settings {
     static let shared = Settings()
     var localeID = "zh-CN"
     var enabled = true
+    var desktopEnabled = true, headerEnabled = true, voiceTypingEnabled = true, voiceTypingLongPress = true
+    var fullscreenGestures = true, trackpadLongPress = true, mouseLongPress = true, aiGestureTwoFinger = true
+    var aiInputMode = "voice", longPressDuration = 0.5
+    func reset() {
+        enabled = true
+        desktopEnabled = true; headerEnabled = true; voiceTypingEnabled = true; voiceTypingLongPress = true
+        fullscreenGestures = true; trackpadLongPress = true; mouseLongPress = true; aiGestureTwoFinger = true
+        aiInputMode = "voice"; longPressDuration = 0.5
+    }
 }
-final class Coordinator {
-    static let shared = Coordinator()
+final class ConversationDouble: ConversationHost {
+    static let shared = ConversationDouble()
     var isIdle = true
+    func askAgent(_ q: String) {}
+    func openConversation(_ id: UUID) {}
+    func resumeConversation(_ id: UUID) {}
 }
+enum Log { static func info(_ s: String) {} }
 enum AX {
     static var isTrusted = false
     static var onRequest: (() -> Void)?
@@ -185,4 +209,3 @@ final class ACPRewriter {
     func cancel() { cancelled = true }
     func shutdown(grace: TimeInterval) {}
 }
-extension Notification.Name { static let workspaceHidden = Notification.Name("hidden") }

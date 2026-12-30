@@ -6,7 +6,7 @@
 // 项目根（worktree 归到主仓库、子目录、不是 git 仓库；TapKite 自己只跑 git rev-parse，别的子命令一律不跑），可以查证的几个项目（写明项目目录和 worktree），
 // 摘录的预算（每句、每个项目、整节两万字以内，超了保留头一轮和最近几轮、写「中间略去 N 轮」），读到哪（接着读、文件变小了从头读），
 // 时间到了用已经读到的，设置（第一次打开都勾上、之后新出现的不自动算进来），一个造出来的大文件的速度。
-//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AgentSessions.swift Tests/AgentSessionsTests/main.swift \
+//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AgentSession*.swift Tests/AgentSessionsTests/main.swift \
 //     -o build/agent-sessions-tests && ./build/agent-sessions-tests
 import Foundation
 

@@ -8,7 +8,9 @@
 //
 // 构建：
 // mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/AXSupport.swift Sources/Glow.swift \
-//   Sources/AgentRouter.swift Sources/ComposerModel.swift Sources/CarryPreview.swift Sources/Composer.swift Tests/ComposerDemo/main.swift -o build/composer-demo
+//   Sources/AgentRouter.swift Sources/ComposerModel.swift Sources/CarryModel.swift Sources/CarryPreview.swift Sources/Composer.swift Sources/ComposerWindow.swift \
+//   Sources/ComposerLayout.swift Sources/ComposerInput.swift Sources/ComposerCarry.swift Sources/ComposerRouting.swift Sources/ComposerCapture.swift Sources/ComposerFlight.swift \
+//   Sources/ComposerViews.swift Sources/ComposerMenuView.swift Sources/ComposerStyle.swift Sources/ComposerSnapshots.swift Tests/ComposerDemo/main.swift -o build/composer-demo
 import Cocoa
 
 setvbuf(stdout, nil, _IONBF, 0)

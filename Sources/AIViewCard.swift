@@ -10,11 +10,11 @@
 //     最高 480pt（放不下的积木整块不画，droppedBlocks 记个数）；一块都画不出来时显示 alt。
 //     只有组件自带的交互：折线悬停看那一天的数、地图悬停看点名；点击、长按照样落到卡片上（hitTest 返回 nil）。
 //     map：先画示意图，MapKit 底图到了再铺上；flow（关系图）在 AIViewFlowView.swift
-// - AIViewStyle：视图卡共用的颜色和字体（和 AICardViews 里的 AIC 一致：浅色模式也是黑块）
+// - AIViewStyle：视图卡共用的颜色和字体（和 AICardViewStyle 里的 AIC 一致：浅色模式也是黑块）
 import Cocoa
 import MapKit
 
-// MARK: - 样式（和 AICardViews 的 AIC 一致）
+// MARK: - 样式（和 AICardViewStyle 的 AIC 一致）
 
 enum AIViewStyle {
     static func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> NSColor {

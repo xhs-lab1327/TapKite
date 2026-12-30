@@ -351,5 +351,19 @@ do {
     check(SystemActions.precheck(.space(0))?.success == false, "桌面编号 0 → 预检查失败")
 }
 
+// 说完一句指令，目标窗口的蓝框怎么办
+do {
+    let effect = CommandHighlight.highlightEffect
+    let app = AppEntry(displayName: "测试", bundleURL: URL(fileURLWithPath: "/tmp/测试.app"), bundleID: nil, names: ["测试"])
+    eq(effect([]), .keep, "没有动窗口：不动")
+    eq(effect([.system(.mute), .webSearch("天气")]), .keep, "系统动作：不动")
+    eq(effect([.window(.leftHalf, app: nil)]), .follow, "挪窗口：跟过去")
+    for a in [WindowAction.close, .minimize, .hideApp, .quitApp, .toggleFullScreen, .newTab, .reload] {
+        eq(effect([.window(a, app: nil)]), .hide, "\(a.title)：马上收起")
+    }
+    eq(effect([.window(.leftHalf, app: app)]), .hide, "动的是别的应用：收起")
+    eq(effect([.window(.leftHalf, app: nil), .openApp(app)]), .hide, "连着几句里有要收起的：收起")
+}
+
 print("\n通过 \(passed) 项，失败 \(failed) 项")
 exit(failed == 0 ? 0 : 1)

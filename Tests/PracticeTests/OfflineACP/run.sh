@@ -28,10 +28,10 @@ for name in codex claude phi; do
   printf '%s\n' '#!/bin/sh' 'test "$1" = --version || exit 2' 'echo "test-cli 0.177.3"' > "$base/.local/bin/$name"
   chmod 755 "$base/.local/bin/$name"
 done
-cat Sources/ACPClient.swift "$testdir/Preflight.inc" > "$base/ACPClient.swift"
-swiftc -swift-version 5 -target arm64-apple-macos14.0 -Onone "$base/ACPClient.swift" \
+cat Sources/ACP*.swift "$testdir/Preflight.inc" > "$base/ACP.swift"
+swiftc -swift-version 5 -target arm64-apple-macos14.0 -Onone "$base/ACP.swift" \
   Sources/AgentRouter.swift Sources/AICardModel.swift Sources/AIViewSpec.swift \
-  Sources/AICardProtocol.swift Sources/AgentMemory.swift "$testdir/Environment.swift" \
+  Sources/AICardProtocol*.swift Sources/AgentMemory.swift "$testdir/Environment.swift" \
   "$testdir/main.swift" -o "$base/practice-offline-acp"
 cold="$base/cold"
 mkdir -p "$cold/tmp" "$cold/.local/bin"

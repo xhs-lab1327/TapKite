@@ -16,8 +16,13 @@ struct WorkspaceTaskConnection {
     static let checkLimitSeconds = 90
     var timeout: TimeInterval = TimeInterval(WorkspaceTaskConnection.checkLimitSeconds)
 
+    /// 开一个接了任务工具的会话；启动时由 AppWiring 接上
+    static var prepare: (RewriteAgent, Bool, @escaping Reply) -> Void = { _, _, done in
+        Log.info("任务会话还没接上（AppWiring.connect 没有跑）")
+        done(.failure(ACPRewriteError.cancelled))
+    }
     static let local = Self(available: { ACPRewriter.agentMCP != nil && TapKiteMCPServer.shared.isRunning },
-                            connect: { Coordinator.shared.prepareTaskSession(agent: $0, keep: $1, completion: $2) })
+                            connect: { prepare($0, $1, $2) })
     static let preview = Self(available: { true }, connect: { _, _, done in done(.failure(ACPRewriteError.cancelled)) })
 }
 

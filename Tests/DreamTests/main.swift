@@ -8,10 +8,10 @@
 // 接着办之后的记账、无人值守的那一轮不会触发接着办、睡过头补跑的调度、记忆的改动（按 git 差异核对、改了什么 / 为什么 / 来自哪次对话、卡片和地址）；最后用构造的十来份对话跑两天加一个周一「TapKite 这一侧」的全流程，
 // 产物写到独立临时目录；其它项目的进展（模型交回的核对和兜底、提示语里有活动才出现、日报一节和一张卡、周报汇一周、不许自己读会话记录），
 // 再用造的 Claude Code / Codex 会话和 git 仓库跑一遍全流程，产物也写到独立临时目录
-//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift \
-//     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift \
-//     Sources/MemoryEvidence.swift Sources/History.swift Sources/Matters.swift Sources/DreamGuard.swift Sources/DreamReport.swift \
-//     Sources/MemoryDream.swift Sources/AgentSessions.swift Sources/DreamProjects.swift Tests/DreamTests/main.swift -o build/dream-tests && ./build/dream-tests
+//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift \
+//     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift \
+//     Sources/MemoryEvidence.swift Sources/History.swift Sources/Matters.swift Sources/Dream*.swift \
+//     Sources/MemoryDream*.swift Sources/AgentSession*.swift Tests/DreamTests/main.swift -o build/dream-tests && ./build/dream-tests
 // 不开 Agent 会话、不调模型、不读写 ~/tapkite 和真的对话记录：记忆、事项、日报、对话记录都建在临时目录里（AgentMemory.root 换成临时目录，
 // History 用临时目录里的那份，MemoryDream 的对话记录和后端都换成假的）
 import Foundation
@@ -4749,6 +4749,92 @@ section("工作目录的选择") {
     mkdir(current.appendingPathComponent("tasks"))
     try! Data().write(to: current.appendingPathComponent("tasks/tasks.json"))
     eq(AgentMemory.workspace(in: home).path, current.path, "~/tapkite 用过就优先用它")
+}
+
+section("设置变了以后这一轮还能不能接着做（DreamRunRules）") {
+    let started = AgentSessionsConfig(agents: [AgentSessions.claudeCode, AgentSessions.codex], projects: ["/p/a", "/p/b"], firstOn: lastNight)
+    func review(manual: Bool = false, auto: Bool = true, scanning: AgentSessionsConfig? = nil, activity: AgentActivity? = nil, now: AgentSessionsConfig? = nil) -> DreamRunRules.Review {
+        DreamRunRules.review(manual: manual, canRunAutomatic: { auto }, scanning: scanning, activity: activity, config: { now ?? started })
+    }
+    eq(review(auto: false), .revoked, "自动的一轮，自动整理关了：作废")
+    eq(review(manual: true, auto: false), .allowed, "手动的一轮不看自动整理开没开")
+    eq(review(scanning: started), .allowed, "扫描时名单没变：接着做")
+    var more = started; more.projects.append("/p/c"); more.known.append("/p/c")
+    eq(review(scanning: started, now: more), .allowed, "只是多勾了一个、标了见过：不影响")
+    var fewer = started; fewer.projects = ["/p/a"]
+    eq(review(scanning: started, now: fewer), .revoked, "去掉一个项目：作废")
+    var oneAgent = started; oneAgent.agents = [AgentSessions.codex]
+    eq(review(manual: true, scanning: started, now: oneAgent), .revoked, "去掉一个 Agent：手动的也作废")
+    eq(review(scanning: started, now: started.turningOff()), .revoked, "总开关关了：作废")
+    var fresh = AgentSessionsConfig(); fresh.initialThrough = lastNight
+    let chosen = fresh.turningOn(discovered: ["/p/a"], now: today)
+    eq(review(scanning: fresh, now: chosen), .rescoped(chosen), "扫描时才第一次选好项目：之后按新名单核对")
+    // 扫完了：看摘录里有没有刚去掉的项目
+    let log = AgentActivity(since: lastNight, until: today, projects: [AgentProjectExcerpt(key: "P1", root: "/p/b", name: "b", isGit: true, sessions: [])])
+    eq(review(activity: log), .allowed, "摘录里的项目都还勾着")
+    eq(review(activity: log, now: fewer), .revoked, "摘录里的项目去掉了：作废")
+    eq(review(activity: AgentActivity(since: lastNight, until: today), now: started.turningOff()), .allowed, "摘录是空的：设置怎么变都不影响")
+    // 发送前再核对一次
+    func maySend(_ a: AgentActivity?, manual: Bool = false, auto: Bool = true, _ c: AgentSessionsConfig? = nil) -> Bool {
+        DreamRunRules.maySend(a, manual: manual, canRunAutomatic: { auto }, config: { c ?? started })
+    }
+    check(maySend(log) && maySend(nil), "都还许：发")
+    check(!maySend(log, manual: true, fewer), "范围缩小了：手动的也不发")
+    check(!maySend(nil, auto: false) && maySend(nil, manual: true, auto: false), "自动整理关了：自动的不发，手动的照发")
+}
+
+section("后端不许自动执行：手动的都说，自动的同一天同一个原因只说一次") {
+    var last = DreamAttempts(day: "2026-12-08"); last.lastError = "要先登录"
+    check(DreamRunRules.tellsBlock("要先登录", manual: false, last: nil, day: "2026-12-08"), "第一次：说")
+    check(!DreamRunRules.tellsBlock("要先登录", manual: false, last: last, day: "2026-12-08"), "同一天同一个原因：不再说")
+    check(DreamRunRules.tellsBlock("没装", manual: false, last: last, day: "2026-12-08"), "换了原因：说")
+    check(DreamRunRules.tellsBlock("要先登录", manual: false, last: last, day: "2026-12-09"), "第二天：说")
+    check(DreamRunRules.tellsBlock("要先登录", manual: true, last: last, day: "2026-12-08"), "手动的：说")
+}
+
+section("一轮怎么算结束：要不要再追一句、算不算做成、材料留不留（DreamFinishRules）") {
+    let b = DreamBudget()
+    check(DreamFinishRules.mayNudge("end_turn", nudges: 0, budget: b) && DreamFinishRules.mayNudge("end_turn", nudges: b.maxNudges - 1, budget: b), "正常说完、没追够：可以追")
+    check(!DreamFinishRules.mayNudge("end_turn", nudges: b.maxNudges, budget: b), "追够了：不追")
+    check(!DreamFinishRules.mayNudge("cancelled", nudges: 0, budget: b), "不是正常说完的：不追")
+    eq(DreamFinishRules.ending("end_turn", delivered: true, said: "写好了"), "end_turn", "日报交回来了")
+    eq(DreamFinishRules.ending("end_turn", delivered: false, said: "写好了"), "no_report", "嘴上说写好了、没交日报：不算正常结束")
+    eq(DreamFinishRules.ending("end_turn", delivered: false, said: " \n"), "end_turn", "一个字没说：照原来的原因走")
+    eq(DreamFinishRules.ending("timeout", delivered: false, said: "写"), "timeout", "别的原因不改")
+    check(DreamFinishRules.succeeded("end_turn", delivered: true), "说完了、也交了：做成")
+    check(!DreamFinishRules.succeeded("end_turn", delivered: false) && !DreamFinishRules.succeeded("timeout", delivered: true), "少一样都不算")
+    func drops(revoked: Bool = false, keep: Bool = true, blocked: Bool = false, session: Bool = true) -> Bool {
+        DreamFinishRules.dropsMaterials(revoked: revoked, keepHistory: keep, blocked: blocked, hasSession: session)
+    }
+    check(!drops(), "普通的没做成：材料留着排查")
+    check(drops(revoked: true) && drops(keep: false) && drops(blocked: true) && drops(session: false), "作废的、不存记录的、后端不许的、会话没建起来的：清掉")
+}
+
+section("没收尾的对话、这一轮的计划：来源要不要跳过、那天有没有日报都由外面给（DreamCarryRules、DreamPlanRules）") {
+    let c = waiting()
+    var other = waiting("别的应用里的"); other.app = "某应用"
+    func open(_ skip: Set<String>) -> [UUID] { ids(DreamCarryRules.openItems([c, other], marks: [:], since: lastNight, now: today, skip: skip)) }
+    eq(Set(open([])), [c.id, other.id], "不跳过：两件都带")
+    eq(open(["某应用"]), [c.id], "跳过的来源不带")
+    func plan(_ hadDaily: @escaping (Date, Date) -> Bool) -> DreamRoundPlan {
+        DreamPlanRules.plan(all: [c], state: DreamState(), matters: [], now: today, budget: DreamBudget(), hadDaily: hadDaily, external: nil, inbox: true, skip: [])
+    }
+    let direct = plan { _, _ in false }
+    let named = MemoryDream.plan(all: [c], state: .init(), matters: [], now: today, budget: DreamBudget(), reports: nil)
+    eq(ids(direct.reviewed), ids(named.reviewed), "和原来的入口结果一样：细看的")
+    check(direct.mode == named.mode && direct.weekly?.name == named.weekly?.name, "和原来的入口结果一样：做不做、出不出周报")
+}
+
+section("后台整理拆出来的文件里也没有发消息的路径") {
+    let dir = URL(fileURLWithPath: #filePath).standardizedFileURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+    let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { ($0.hasPrefix("Dream") || $0.hasPrefix("MemoryDream")) && $0.hasSuffix(".swift") }.sorted()
+    check(files.contains("DreamRound.swift") && files.contains("DreamPrompt.swift"), "找得到拆出来的文件：\(files)")
+    for file in files {
+        let src = (try? String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)) ?? ""
+        let code = src.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
+        let found = ["RecordConversations", "DreamResume", "AICardLinks.shared", ".send(.text", ".send(.action", "resumeID("].filter(code.contains)
+        check(!src.isEmpty && found.isEmpty, "\(file) 里没有发消息的写法：\(found)")
+    }
 }
 
 print(failed == 0 ? "\n全部通过：\(passed) 项" : "\n失败 \(failed) 项（通过 \(passed) 项）")

@@ -20,10 +20,10 @@
 // ⚠️ 日报、事项、对话记录都建在临时目录 / 内存里（AgentMemory.root 指过去），不碰 ~/tapkite 和真的对话记录；不开 Agent 会话、不调模型、
 //   普通截图用未入窗的 NSHostingView。另可设 DAILY_PAGE_INTERACTION_DIR，用透明非激活离屏 NSPanel 做本进程交互检查。
 //   mkdir -p build && swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -framework SwiftUI -framework WebKit -framework MapKit \
-//     Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
-//     Sources/AIViewSpec.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvasSandbox.swift \
-//     Sources/AICardViews.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Sources/MemoryEvidence.swift Sources/History.swift \
-//     Sources/Matters.swift Sources/DreamGuard.swift Sources/DreamReport.swift Sources/MemoryDream.swift Sources/AgentSessions.swift Sources/DreamProjects.swift \
+//     Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
+//     Sources/AIViewSpec.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvas*.swift \
+//     Sources/AICardView*.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift Sources/MemoryEvidence.swift Sources/History.swift \
+//     Sources/Matters.swift Sources/Dream*.swift Sources/MemoryDream*.swift Sources/AgentSession*.swift \
 //     Sources/RecordConversations.swift Sources/DesignSystem.swift Sources/MarkdownText.swift Sources/Daily*.swift \
 //     Tests/DailyPageTests/main.swift -o build/daily-page-tests \
 //     && DAILY_PAGE_SNAPSHOT_DIR=/tmp/tapkite-daily-story/page ./build/daily-page-tests

@@ -5,8 +5,8 @@
 // 手动的当场放回、用户停的不算、重启接着重试、有对话在跑就等、总开关关着不排、条件命中的条目一路带着）
 // ⚠️ 不开 Agent 会话、不碰 ~/tapkite/tasks（清单都建在临时目录里）、不写对话记录（收尾用假的存记录、删会话、放回）、不弹窗口，可以随时跑。
 //   需要本机有 git（没有的话 git 那几段跳过）
-//   mkdir -p build && swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift \
-//     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift \
+//   mkdir -p build && swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift \
+//     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift \
 //     Sources/History.swift Sources/TaskStore.swift Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift \
 //     Sources/TaskRecovery.swift Tests/TaskTests/main.swift -o build/task-tests && ./build/task-tests
 import Foundation

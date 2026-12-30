@@ -250,7 +250,7 @@ final class PracticeSession: ObservableObject {
 
     private var interruption: String? {
         if !Settings.shared.enabled { return "全局手势已暂停，请恢复后再试" }
-        if !Coordinator.shared.isIdle || SpeechEngine.shared.isRunning { return "请等当前语音操作结束后再试" }
+        if !Conversations.isIdle || SpeechEngine.shared.isRunning { return "请等当前语音操作结束后再试" }
         return nil
     }
 

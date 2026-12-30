@@ -246,6 +246,42 @@ eq(lp.paragraph.count, 800, "段落太长：只取按下处前后各 400 字")
 eq(lp.before.count + lp.paragraph.count + lp.after.count, 2000, "拆开后一个字不少")
 check(TextInputProbe.splitParagraph("", at: 0) == ("", "", ""), "空文本")
 
+// MARK: - 7d. 终端画面取哪一截、AI 场景怎么写给模型看
+
+eq(AppContextRules.text("  \n 有字 \t"), "有字", "去掉首尾空白")
+check(AppContextRules.text(" \n\t ") == nil && AppContextRules.text(nil) == nil, "只有空白当作没有")
+eq(AppContextRules.lastLines("一\r\n二\n  \n\n"), "一\n二", "终端画面：换行统一、末尾的空行去掉，中间的留着")
+eq(AppContextRules.lastLines("一\n\n二"), "一\n\n二", "终端画面：中间的空行留着")
+check(AppContextRules.lastLines("\n \n") == nil, "终端画面全是空行：当作没有")
+eq(AppContextRules.lastLines((1...100).map(String.init).joined(separator: "\n"))?.components(separatedBy: "\n").first, "41", "终端画面：只要最后 60 行")
+eq(AppContextRules.lastLines(String(repeating: "长", count: 5000))?.count, 4000, "终端画面：最多 4000 字")
+
+do {
+    var c = AppContext(app: "Safari", bundleID: "com.apple.Safari")
+    eq(c.brief, "在「Safari」里", "简短场景：只有应用")
+    eq(c.full, "应用：Safari（com.apple.Safari）", "完整场景：只有应用")
+    c.windowTitle = "发布说明"
+    c.windowID = 12
+    c.pageTitle = "说明"
+    c.url = "https://example.com"
+    c.selection = "选中的一段"
+    c.fingerOnSelection = true
+    c.before = "前文"
+    c.links = ["https://a.com", "https://b.com"]
+    eq(c.brief, "在「Safari」里，窗口「发布说明」\n选中的文字：选中的一段", "简短场景：窗口和选中的字")
+    eq(c.full, "应用：Safari（com.apple.Safari）\n窗口：「发布说明」，窗口号 12\n网页：「说明」 https://example.com\n"
+        + "\n【选中的文字（手指按在选区上）】\n选中的一段\n\n【选区前面的内容（上下文）】\n前文\n链接：https://a.com\n链接：https://b.com", "完整场景：选区、前文、链接")
+    check(!c.summary.contains("选中的一段") && c.summary.contains("选中 5 字（手指在选区上）") && c.summary.contains("前后文 2+0 字"), "日志里只写多长，不写内容")
+    c.selection = nil
+    c.fingerOnSelection = nil
+    c.before = nil
+    c.pointed = "图旁边的字"
+    c.image = PointedImage(path: "/tmp/p.jpg", frame: R(100, 100, 200, 100), isImage: false, finger: CGPoint(x: 150, y: 175))
+    check(c.full.contains("手指在截图里从左数约 25%、从上数约 75% 处") && c.full.contains("【图片周围的文字（不是图片里的内容）】\n图旁边的字"), "没有文字的一块画面：写明手指在截图的哪里")
+    c.image = PointedImage(path: "/tmp/p.jpg", frame: R(100, 100, 200, 100), isImage: true, finger: CGPoint(x: 150, y: 175))
+    check(c.full.contains("【手指按住的是一张图片】") && !c.full.contains("从左数"), "认得出是图片：不用写手指在哪")
+}
+
 // MARK: - 8. 剪贴板快照 / 恢复（独立命名剪贴板，不碰系统通用剪贴板）
 
 let pbName = NSPasteboard.Name("app.tapkite.vt-tests.\(getpid())")
@@ -346,6 +382,27 @@ do {
     check(gone.device == builtin && gone.following, "选中的不在：退回系统默认")
     let none = AudioInputDevice.choose("usb", from: [], systemDefault: nil)
     check(none.device == nil && none.following, "一个麦克风都没有")
+}
+
+// MARK: - 语音会话里的几条判断（VoiceRules）
+
+do {
+    eq(VoiceRules.join("", " 再说话 "), "再说话", "前面没字：就是新说的")
+    eq(VoiceRules.join("先打字", " \n"), "先打字", "没说话：原来的不变")
+    eq(VoiceRules.join("先打字", "再说话"), "先打字再说话", "中文直接接上")
+    eq(VoiceRules.join("send to", "Bob"), "send to Bob", "英文之间加空格")
+    eq(VoiceRules.join("send to ", "Bob"), "send to Bob", "已经有空格就不再加")
+    eq(VoiceRules.join("发给", "Bob"), "发给Bob", "中文后面接英文不加")
+    let box = R(100, 100, 200, 40)
+    eq(VoiceRules.clickPoint(CGPoint(x: 150, y: 120), in: box), CGPoint(x: 150, y: 120), "长按在框里：就点那里")
+    eq(VoiceRules.clickPoint(CGPoint(x: 50, y: 200), in: box), CGPoint(x: 104, y: 137), "长按在留白里：点框里最近的位置")
+    eq(VoiceRules.clickPoint(CGPoint(x: 0, y: 0), in: R(10, 10, 4, 2)), CGPoint(x: 12, y: 11), "框太小：点正中间")
+    check(!VoiceRules.missedRelease(silent: true, idle: 8, dictation: false) && VoiceRules.missedRelease(silent: true, idle: 8.1, dictation: true),
+          "一直没说话超过 8 秒：当作已松手")
+    check(!VoiceRules.missedRelease(silent: false, idle: 2.5, dictation: false) && VoiceRules.missedRelease(silent: false, idle: 2.6, dictation: false),
+          "说指令：2.5 秒没有新内容当作已松手")
+    check(!VoiceRules.missedRelease(silent: false, idle: 4, dictation: true) && VoiceRules.missedRelease(silent: false, idle: 4.1, dictation: true),
+          "语音输入：4 秒")
 }
 
 // MARK: - 结果

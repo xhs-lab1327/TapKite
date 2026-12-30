@@ -2,7 +2,9 @@ import SwiftUI
 
 /// 总览、指南、重温都进入此练习页。演示与试手感不创建此对象。
 struct OnboardingPractice: View {
-    @ObservedObject var m: SettingsModel
+    @ObservedObject var m: GestureSettings
+    /// 每次现读：m 一变这一页就重画，按住期间也要问到最新的
+    let ai: () -> PracticeService
     @ObservedObject var progress: OnboardingProgress
     @Binding var scene: PracticeScene
     @Binding var device: PracticeDevice
@@ -28,10 +30,13 @@ struct OnboardingPractice: View {
     private var typing: Bool { way == .type && scene.ai }
     private var layout: GestureLayout { fit.stage(scene,device,way:way) }
     private var preparationStatus: Readiness? {
-        if m.preparingService { return .preparing }
-        if m.serviceStarting { return .checking }
-        if m.serviceStartFailed { return .startFailed }
-        return m.preparationFailed ? .failed : nil
+        switch ai().hold {
+        case .preparing: return .preparing
+        case .checking: return .checking
+        case .startFailed: return .startFailed
+        case .failed: return .failed
+        case nil: return nil
+        }
     }
     private var blocked: Bool { !m.enabled || (scene.ai && (preparationStatus != nil || readiness != .ready)) }
     private var sample: String { scene == .rewrite ? "草稿" : "邮件选文" }
@@ -96,11 +101,11 @@ struct OnboardingPractice: View {
         .onChange(of:scene) { _,_ in reset() }
         .onChange(of:device) { _,_ in reset() }
         .onChange(of:m.enabled) { _,_ in reset() }
-        .onChange(of:m.rewriteAgent) { _,_ in reset() }
+        .onChange(of:ai().choice) { _,_ in reset() }
         .onChange(of:preparationStatus) { _,_ in
             if scene.ai { reset() }
         }
-        .onChange(of:m.agentReady) { _, ready in
+        .onChange(of:ai().ready) { _, ready in
             // 设置页和本页分别异步检查本机组件。较晚到达的相同就绪结果不能打断已经开始的练习。
             if scene.ai && (m.preview || !ready || readiness == .needsSetup || readiness == .unavailable) { reset() }
         }
@@ -296,17 +301,17 @@ struct OnboardingPractice: View {
         readiness = .unavailable
         guard scene.ai, m.enabled else { service = nil; return }
         if let preparationStatus {
-            service = m.modelAgent
+            service = ai().agent()
             readiness = preparationStatus
             return
         }
         if m.preview {
-            service = m.modelAgent
-            if m.agentReady && ACPRewriter.supportsPractice(m.modelAgent) { readiness = .ready }
+            service = ai().agent()
+            if ai().ready && ACPRewriter.supportsPractice(ai().agent()) { readiness = .ready }
             return
         }
         // 外部客户端登录后返回引导时，及时更新可用性，不等待登录缓存过期。
-        if ["auto", "codex", "claude"].contains(m.rewriteAgent) { _ = AIAgentSelector.detect(force:true) }
+        if ["auto", "codex", "claude"].contains(ai().choice) { _ = AIAgentSelector.detect(force:true) }
         let agent = AIAgentSelector.effective
         service = agent
         guard ACPRewriter.supportsPractice(agent), AIAgentSelector.ready(agent) else { return }
@@ -341,10 +346,7 @@ struct OnboardingPractice: View {
 
     /// 开始一次按住之后的那一段（鼠标 / 触控板按够了，或者连按两下 ⌘ 直接开始）
     private func begin(at point: CGPoint, delay: TimeInterval) {
-        session.press(scene,point:point,delay:delay,service:service,typing:typing, canUseAI: { [weak m] in
-            guard let m else { return false }
-            return !m.serviceStarting && !m.serviceStartFailed && !m.preparingService && !m.preparationFailed
-        }) { [weak progress] item in
+        session.press(scene,point:point,delay:delay,service:service,typing:typing, canUseAI: { [ai] in ai().hold == nil }) { [weak progress] item in
             progress?.completed.insert(item)
         }
     }

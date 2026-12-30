@@ -1,6 +1,6 @@
 // ACPDirectProbe — 自带 ACP 的命令行（Antigravity / Kimi Code / DeepSeek Harness）真实联调：会真的调用本机装的那个命令、用它登录的账号
-//   swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift \
-//     Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Tests/ACPDirectProbe/main.swift -o build/acp-direct-probe
+//   swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift \
+//     Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AgentMemory.swift Tests/ACPDirectProbe/main.swift -o build/acp-direct-probe
 //   ./build/acp-direct-probe agy        （或 kimi / dsh；加 rewrite / agent 只测其一）
 // 测三件事：改写（不动手、只出文字）、AI 模式的意图判断、完整 Agent 会话（TapKite 的说明带没带到：让它出一张决策卡）
 import Foundation
@@ -42,6 +42,7 @@ if only.contains("resume") {
         _ = wait(180) { end != nil }
         return (message, end)
     }
+    ACPRewriter.agentMemory = (AgentMemory.located, AgentMemory.guide)   // 应用里由 AppWiring 接上
     let cwd = AgentMemory.workDir   // 探针默认用临时的 ~/tapkite 替身，不碰用户真的那个
     try? FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true)
     print("=== \(agent.displayName)：留着会话、重启后接回来 ===")
