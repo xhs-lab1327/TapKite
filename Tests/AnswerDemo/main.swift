@@ -157,8 +157,10 @@ func geomCheck(_ ok: Bool, _ what: String) {
     if !ok && screenLocked { log("⚠︎ 跳过（锁屏/显示器休眠，窗口移动不生效）：" + what); return }
     check(ok, what)
 }
+/// 要开窗口的那部分从这一刻起算：前面的纯逻辑检查要跑几秒，照 t0 算的话开头那几步会挤在一起、一口气全到点
+var stageStart = t0
 func at(_ t: TimeInterval, _ block: @escaping () -> Void) {
-    let timer = Timer(fire: t0.addingTimeInterval(t), interval: 0, repeats: false) { _ in block() }
+    let timer = Timer(fire: stageStart.addingTimeInterval(t), interval: 0, repeats: false) { _ in block() }
     timer.tolerance = 0
     RunLoop.main.add(timer, forMode: .common)
 }
@@ -1565,6 +1567,8 @@ if ProcessInfo.processInfo.environment["ANSWER_DEMO_ONLY"] == "static" {
     log(failures.isEmpty ? "纯逻辑检查全部通过" : "纯逻辑检查失败 \(failures.count) 项：\(failures)")
     exit(failures.isEmpty ? 0 : 1)
 }
+
+stageStart = Date()
 
 let screen = NSScreen.main ?? NSScreen.screens[0]
 // 实时读取：锁屏时菜单栏高度会变，可见区随之变化
