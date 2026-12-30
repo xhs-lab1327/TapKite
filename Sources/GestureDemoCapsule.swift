@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 示范和练习里的胶囊：照真的那只画（HUD.swift 的 HUDCardView）——黑底、11×5 点阵声纹、白字，
+/// 示范和练习里的胶囊：照真的那只画（HUDCapsuleView.swift 的 HUDCardView）——黑底、11×5 点阵声纹、白字，
 /// AI 的手势多一圈转着的彩虹描边和柔光。
 /// 不引用 HUD 的类型（练习的离线测试不编译 HUD.swift）：尺寸、颜色、点阵怎么亮都照那边抄，改了那边记得看这边。
 struct GestureCapsule: View {
