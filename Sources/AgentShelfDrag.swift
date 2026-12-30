@@ -9,8 +9,8 @@ final class AgentShelfDrag {
     private var longTimer: Timer?
     private(set) var zone: AgentShelfZone?
     private var ghost: AgentShelfDragGhost?
-    /// 正按着 / 拖着胶囊：胶囊架先不换屏幕
-    var holdsDisplay: Bool { press != nil || zone != nil || ghost != nil }
+    /// 正按着 / 拖着胶囊、拖着卡片顶栏（虚线框露着）：胶囊架先不换屏幕。两个窗口用完只藏起来、留着下次用，不能看有没有建过
+    var holdsDisplay: Bool { press != nil || zone?.isShown == true }
 
     init(shelf: AgentShelf) { self.shelf = shelf }
 
@@ -115,7 +115,12 @@ final class AgentShelfDrag {
         longTimer = nil
         guard let s = press else { return }
         press = nil
-        guard let it = s.item else { return }
+        guard let it = s.item else {
+            // 拖着的时候胶囊没了（对话被关掉）：跟着出来的两样也收起来
+            ghost?.hide()
+            hideZone()
+            return
+        }
         switch s.mode {
         case .none:
             shelf.tap(it)

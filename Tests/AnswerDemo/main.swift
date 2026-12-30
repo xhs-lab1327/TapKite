@@ -4919,11 +4919,13 @@ g4(0.2) {
     panel.touchDragMoved(to: drop4)
     check(shelf.zone?.isShown == true && shelf.zone?.isHot == false, "拖着：右上角出现虚线框（没进去）")
     check(it.lifted, "原位只留一个淡影")
+    check(shelf.drag.holdsDisplay, "拖着胶囊：胶囊架先不换屏幕")
 }
 g4(0.1) {
     panel.touchDragEnded()
     let b = cards4["整理这周的邮件"]!
     check(b.impl.dock == .float && b.impl.isPinned, "往外拖松手：一张独立的卡，自动钉住")
+    check(!shelf.drag.holdsDisplay, "松手了：胶囊架照常跟着换屏幕")
 }
 w4("拖出来的卡长出来", 3) { cards4["整理这周的邮件"].map { $0.impl.window.isVisible && !$0.impl.animBusy } ?? false }
 g4(0.3) {
@@ -4940,6 +4942,7 @@ g4(0.3) {
     check(shelf.zone?.isShown == true && shelf.zone?.isHot == false && shelf.zone?.text == "拖到这里 = 收回右上角", "拖顶栏：虚线框「拖到这里 = 收回右上角」")
     panel.touchDragMoved(to: CGPoint(x: vis.maxX - 120, y: vis.minY + 30))
     check(shelf.zone?.isHot == true && shelf.zone?.text == "松手 → 收回右上角", "拖进去：虚线框亮蓝「松手 → 收回右上角」")
+    check(shelf.drag.holdsDisplay, "拖着顶栏：胶囊架先不换屏幕")
     if let z = shelf.zone, let zv = z.window.contentView {
         // 卡片跟着手指挪到了虚线框里（问题胶囊在手指下面）
         let target = CGPoint(x: vis.maxX - 120, y: vis.minY + 30)
@@ -4956,6 +4959,7 @@ w4("邮件胶囊落地", 3) { cards4["整理这周的邮件"].map { !$0.impl.ani
 g4(0.2) {
     let b = cards4["整理这周的邮件"]!
     check(shelf.zone?.isShown == false, "虚线框收起")
+    check(!shelf.drag.holdsDisplay, "拖过顶栏、松手了：胶囊架照常跟着换屏幕")
     check(order4(b).firstIndex(of: "整理这周的邮件") != nil, "按状态排回去（\(order4(b))）")
     // 往右快速一划：在跑的停止并移除
     guard let it = item4(b) else { return }
