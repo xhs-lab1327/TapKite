@@ -3963,8 +3963,10 @@ let Q4_8 = json8(["id": "q4", "type": "view", "title": "Q4 花钱节奏", "icon"
                              ["line": ["series": [["name": "实际", "points": [["2026-10-01", 0], ["2026-10-20", 30], ["2026-11-10", 66], ["2026-11-23", 86]], "area": true]],
                                        "cap": 124, "now": "2026-11-23", "unit": "万"]]]])
 let ROUTE8 = canvas8("route", "骑行路线", ROUTE_SVG, alt: "早高峰走滨海步道，14.2 km，约 52 分钟", primary: true)
-let ROUTE2_8 = canvas8("route2", "备选路线", ROUTE_SVG, alt: "平时走沙河绿道，11 km，约 45 分钟")
 var flowCheckRows = 0
+let ROUTE2_8 = canvas8("route2", "备选路线", ROUTE_SVG, alt: "平时走沙河绿道，11 km，约 45 分钟")
+/// 画布换走以前的那份（换走以后查它停没停）
+var canvas8Was: AICanvasView?
 
 fthen(0.4) {
     agent8 = panel.openAgentCard(question: "这季度花钱节奏和骑行路线画出来看看", near: CGPoint(x: vis.midX - 260, y: vis.minY + 110), agentName: "Codex", appBundleID: "com.apple.iWork.Numbers")
@@ -3976,15 +3978,11 @@ fthen(0.4) {
 }
 fthen(0.35) {
     let r = s8.rail
-    check(v8("q4")?.viewBlocksView?.shownBlockNames == ["stats", "line"] && v8("q4")?.canvasView == nil, "积木卡流进卡片栏：stats + 折线，原生画（\(v8("q4")?.viewBlocksView?.shownBlockNames ?? [])）")
-    check(v8("q4").map { $0.height(forWidth: 380) > 200 } ?? false, "积木卡有高度（\(Int(v8("q4")?.height(forWidth: 380) ?? 0))pt）")
+    check(nowRows(s8) == ["route", "q4", "route2"] && r.folder.readingID == "route", "三张图流进清单；要你拍板的那张自己点开（\(nowRows(s8))）")
     let st = cv8("route")?.state
     check(st == .checking || st == .idle, "画布一到：先自检（\(String(describing: st))）")
     check(visibleTexts(in: r.window).contains("画好了，先自己看一眼"), "标题旁写「画好了，先自己看一眼」")
     check(!s8.conclusion.isHidden && s8.current.conclusion.hasPrefix("这季度已经花了 86 万"), "结论不等画布，先出来")
-    check(st8("route2")?.canvasLimited == true && cv8("route2") == nil && v8("route2")?.viewBlocksView?.showsAlt == true,
-          "同一次回复的第 2 张画布：不开网页，只显示 alt")
-    check(visibleTexts(in: r.window).contains("平时走沙河绿道，11 km，约 45 分钟"), "卡片上写的是它的 alt")
     check(v8("route")?.accessibilityLabel() == "骑行路线：早高峰走滨海步道，14.2 km，约 52 分钟", "朗读用 alt（\(v8("route")?.accessibilityLabel() ?? "")）")
     snapshotPair(s8, "3c_canvas_checking")
     agent8.setRunning(false)        // 这一轮先结束了，画布还在查
@@ -4019,9 +4017,24 @@ fthen(0.25) {
     check(s8.handoffs["route"] != nil && st8("route")?.usedAt != nil, "照样等回报（自动重试的那套）、决策卡用完")
 }
 fthen(0.6) {
-    check(s8.rail.usedOrder.contains("route") && v8("route") == nil, "0.4 秒后飞进「用过的」，卡片里的画布停掉（\(s8.rail.usedOrder)）")
+    check(place("route", s8) == .waiting && marks("route", s8).contains(.working("在办")) && cv8("route")?.liveWebView != nil, "还在办：留在「现状」读着，画布照常")
+    canvas8Was = cv8("route")
     say8(block(#"{"op":"status","id":"route","ok":true,"line":"已存到地图收藏"}"#))
     agent8.setRunning(false)
+}
+fthen(0.6) {
+    check(place("route", s8) == .decided && v8("route") == nil && canvas8Was != nil && canvas8Was?.liveWebView == nil, "办好了：挪到「已完成」，阅读区收起，卡片里的画布停掉")
+    // 积木卡、第 2 张画布：点开看
+    check(openRow("q4", s8), "点开「Q4 花钱节奏」")
+    check(v8("q4")?.viewBlocksView?.shownBlockNames == ["stats", "line"] && v8("q4")?.canvasView == nil, "积木卡：stats + 折线，原生画（\(v8("q4")?.viewBlocksView?.shownBlockNames ?? [])）")
+    check(v8("q4").map { $0.height(forWidth: 380) > 200 } ?? false, "积木卡有高度（\(Int(v8("q4")?.height(forWidth: 380) ?? 0))pt）")
+}
+fthen(0.3) {
+    snapshotPair(s8, "3c_blocks")
+    check(openRow("route2", s8), "点开「备选路线」")
+    check(st8("route2")?.canvasLimited == true && cv8("route2") == nil && v8("route2")?.viewBlocksView?.showsAlt == true,
+          "同一次回复的第 2 张画布：不开网页，只显示 alt")
+    check(visibleTexts(in: s8.rail.window).contains("平时走沙河绿道，11 km，约 45 分钟"), "卡片上写的是它的 alt")
     let h = agent8.hiddenContext(includeLedger: true) ?? ""
     check(h.contains("route2「备选路线」") && h.contains("一次最多 1 张画布"), "账本：多出来的画布告诉 Agent「一次最多 1 张画布」（\(h.prefix(120))…）")
     // 第二轮：画布没过 → 交回改
@@ -4029,6 +4042,11 @@ fthen(0.6) {
     agent8.setRunning(true)
     buf8 = ""
     say8("报销分 4 步，财务审核最慢。" + block(canvas8("flow", "报销流程", flowSVG("v1") + BAD_SCRIPT, height: 180, alt: "填单 → 主管 → 财务 → 打款，财务最慢")))
+}
+fthen(0.2) {
+    // 没点开的图还没载、也没查：点开才查
+    check(marks("flow", s8).contains(.fresh("新")) && s8.sentLog.last?.contains("（id: flow）") != true, "流程图在清单里标「新」")
+    check(openRow("flow", s8), "点开流程图")
 }
 fwait("流程图自检没过、交回 Agent 改") { cv8("flow")?.state == .waitingFix && s8.sentLog.last?.hasPrefix("【画布自检】") == true }
 fthen(0.2) {
@@ -4038,7 +4056,6 @@ fthen(0.2) {
     check(msgs8.last == m, "走卡片按钮那条路（onCardAction）")
     check(!s8.handoffs.values.contains { $0.cardId == "flow" }, "不进自动重试那套（不等 status）")
     check(visibleTexts(in: s8.rail.window).contains("有问题，在改…"), "标题旁「有问题，在改…」")
-    check(s8.rail.pileTopID == "flow", "结果卡 3 张 → 摞起，新到的流程图在最上面")
     snapshotPair(s8, "3c_canvas_fixing")
     say8("改好了。" + block(canvas8("flow", "报销流程", flowSVG("v2"), height: 180, alt: "填单 → 主管 → 财务 → 打款，财务最慢")))
     agent8.setRunning(false)
@@ -4050,39 +4067,20 @@ fthen(1.0) {
           "进度：…交回去改 → 改好了 → … → 都对了（\(c?.progressLines.joined(separator: " → ") ?? "")）")
     check(s8.current.conclusion.hasPrefix("报销分 4 步") && !s8.current.conclusion.contains("改好了"), "结论还是原来那句（改画布回的那句不顶掉它）")
     check(c?.spec.html.contains("v2") == true, "显示的是改好的那版")
-    flowCheckRows = c?.progressLines.count ?? 0
-    snapshotPair(s8, "3c_pile")
-    check(press("下一张", in: s8.rail.window), "摞里翻到下一张")
+    canvas8Was = c
+    check(openRow("q4", s8), "换读另一张")
 }
 fthen(1.0) {
-    let c = cv8("flow")
-    check(c?.parked == true && c?.liveWebView == nil && c?.state == .shown, "流程图压到下面看不见了：网页进程停掉，留着截图")
-    check(press("上一张", in: s8.rail.window), "翻回来")
+    check(v8("flow") == nil && canvas8Was != nil && canvas8Was?.liveWebView == nil, "流程图没在读了：网页进程停掉")
+    check(openRow("flow", s8), "再点开流程图")
 }
-fwait("翻回来：用查过的 html 重新载入", 6) { cv8("flow")?.liveWebView != nil && cv8("flow")?.parked == false }
+fwait("再点开：用查过的 html 重新载入", 6) { cv8("flow")?.liveWebView != nil && cv8("flow")?.state == .shown }
 fthen(0.3) {
-    check(cv8("flow")?.state == .shown && cv8("flow")?.progressLines.count == flowCheckRows, "不再自检（进度没变）")
-    check(press("摊开", in: s8.rail.window), "栏头点「摊开」")
-}
-fthen(1.0) {
-    if s8.rail.isTwo {
-        check(v8("flow")?.width == 340 && cv8("flow").map { abs($0.width - 308) < 0.5 } == true && s8.rail.innerBlocks.contains { $0 === v8("flow") },
-              "两列：视图卡在里面那列（340），画布跟着变窄（\(Int(cv8("flow")?.width ?? 0))pt）")
-        check(v8("q4")?.viewBlocksView.map { abs($0.width - 308) < 0.5 } == true, "积木也跟着变窄")
-        check(cv8("flow")?.state == .shown, "换宽度不重查")
-    } else {
-        log("⚠︎ 屏幕不够宽，摊开没变两列：只查一列")
-    }
-    snapshotPair(s8, "3c_two_column")
-    // 在操作：指针在画布上、在里面点了一下
-    hover8("flow", true)
+    check(cv8("flow")?.progressLines.isEmpty == true && cv8("flow")?.spec.html.contains("v2") == true, "不再自检（\(cv8("flow")?.progressLines.joined(separator: " → ") ?? "-")）")
     clickCanvas8("flow", "svg", "在画布里点一下（在操作）")
 }
 fthen(0.4) {
-    check(s8.hoverHolds("flow") && st8("flow")?.seenVersion ?? 0 >= 1, "指针在画布上、刚点过：算在操作，也算看过")
-    CursorHider.isHidden = true          // 随航触摸：指针藏着，但手指刚在画布里点过
-    check(!s8.hoverHolds("flow") && s8.isOperated("flow", st8("flow")!), "指针被触摸藏起来时：在画布里刚点过 / 拖过照样算在操作")
-    CursorHider.isHidden = false
+    check(s8.isOperated("flow", st8("flow")!) && st8("flow")?.seenVersion ?? 0 >= 1, "正读着、刚点过：算在操作，也算看过")
     say8(block(canvas8("flow", "报销流程", flowSVG("v3"), height: 180, alt: "填单 → 主管 → 财务 → 打款，财务最慢（已标出卡点）")))
 }
 fthen(0.15) {
@@ -4099,8 +4097,6 @@ fthen(0.2) {
 fthen(0.2) {
     check(cv8("flow")?.spec.html.contains("v3") == true && cv8("flow")?.state == .shown && st8("flow")?.pendingCard == nil,
           "换上新版：不再自检，载完淡过去")
-    hover8("flow", false)
-    s8.timing.hoverHold = 0.6            // 不操作了：0.6 秒后不再算在操作
 }
 fwait("新版的网页载完", 6) { cv8("flow")?.liveWebView != nil }
 fthen(1.3) {
@@ -4114,9 +4110,14 @@ fthen(0.2) {
           "隐藏消息交回改，旧的（v3）照样显示")
     say8("改好了。" + block(canvas8("flow", "报销流程", flowSVG("v4"), height: 180, alt: "填单 → 主管 → 财务 → 打款")))
 }
-fwait("改好的新版查过 → 你没在操作：原地换上") { cv8("flow")?.spec.html.contains("v4") == true }
+fwait("改好的新版查过 → 正读着：挂「有更新 · 换上」") { st8("flow")?.pendingCard != nil }
+fthen(0.2) {
+    check(cv8("flow")?.spec.html.contains("v3") == true && press("换上", in: s8.rail.window), "点「换上」")
+}
+fwait("改好的新版换上") { cv8("flow")?.spec.html.contains("v4") == true && cv8("flow")?.liveWebView != nil }
 fthen(0.8) {
     check(st8("flow")?.changes.contains { $0.key == "说明" || $0.key == "图" } == true, "看过的卡：换上、标「刚更新 · 改了啥」")
+    check(cv8("flow")?.state == .shown, "换上的那版不再查")
     agent8.setRunning(false)
     check(press("放大画布", in: s8.rail.window), "点 ⤢ 放大")
 }
@@ -4172,6 +4173,7 @@ fthen(0.3) {
     buf8 = ""
     say8("周三去上海，见两个客户。" + block(canvas8("trip", "出差行程", flowSVG("t1") + BAD_SCRIPT, height: 180, alt: "周三上海：10:30 客户 A，15:00 客户 B")))
 }
+fthen(0.3) { check(openRow("trip", s8), "点开行程图") }
 fwait("行程图第 1 轮没过") { cv8("trip")?.state == .waitingFix && s8.sentLog.last?.contains("（id: trip）") == true }
 fthen(0.2) {
     check(s8.sentLog.last?.contains("第 1 / 2 轮") == true, "第 1 / 2 轮")
@@ -4206,6 +4208,68 @@ fthen(0.8) {
     }
 }
 fthen(0.7) {}
+// 旧排法才有的：摞起时新到的图在最上面、翻走停掉翻回再载、摊开两列画布变窄、指针停在画布上算在操作
+fthen(0.4) {
+    inOldRail = true
+    msgs8 = []
+    buf8 = ""
+    agent8 = oldRail { panel.openAgentCard(question: "把报销流程画成图", near: CGPoint(x: vis.midX - 260, y: vis.minY + 110), agentName: "Codex", appBundleID: "com.apple.iWork.Numbers") }
+    s8.timing.hoverHold = 30
+    agent8.setRunning(true)
+    say8("报销分 4 步，财务审核最慢。" + block(Q4_8) + block(RES("memo", "备忘", "带发票")))
+}
+fthen(1.7) {
+    say8(block(canvas8("flow", "报销流程", flowSVG("v2"), height: 180, alt: "填单 → 主管 → 财务 → 打款，财务最慢")))
+    agent8.setRunning(false)
+}
+fwait("流程图查过、出图") { cv8("flow")?.state == .shown }
+fthen(1.0) {
+    flowCheckRows = cv8("flow")?.progressLines.count ?? 0
+    check(s8.rail.pileTopID == "flow", "结果卡 3 张 → 摞起，新到的流程图在最上面")
+    snapshotPair(s8, "3c_pile")
+    check(press("第 1 张", in: s8.rail.window), "摞里翻到别的一张")
+}
+fthen(1.0) {
+    let c = cv8("flow")
+    check(c?.parked == true && c?.liveWebView == nil && c?.state == .shown, "流程图压到下面看不见了：网页进程停掉，留着截图")
+    check(press("第 3 张", in: s8.rail.window), "翻回来")
+}
+fwait("翻回来：用查过的 html 重新载入", 6) { cv8("flow")?.liveWebView != nil && cv8("flow")?.parked == false }
+fthen(0.3) {
+    check(cv8("flow")?.state == .shown && cv8("flow")?.progressLines.count == flowCheckRows, "不再自检（进度没变）")
+    check(press("摊开", in: s8.rail.window), "栏头点「摊开」")
+}
+fthen(1.0) {
+    if s8.rail.isTwo {
+        check(v8("flow")?.width == 340 && cv8("flow").map { abs($0.width - 308) < 0.5 } == true && s8.rail.innerBlocks.contains { $0 === v8("flow") },
+              "两列：视图卡在里面那列（340），画布跟着变窄（\(Int(cv8("flow")?.width ?? 0))pt）")
+        check(v8("q4")?.viewBlocksView.map { abs($0.width - 308) < 0.5 } == true, "积木也跟着变窄")
+        check(cv8("flow")?.state == .shown, "换宽度不重查")
+    } else {
+        log("⚠︎ 屏幕不够宽，摊开没变两列：只查一列")
+    }
+    snapshotPair(s8, "3c_two_column")
+    // 在操作：指针在画布上、在里面点了一下
+    hover8("flow", true)
+    clickCanvas8("flow", "svg", "在画布里点一下（在操作）")
+}
+fthen(0.4) {
+    check(s8.hoverHolds("flow") && st8("flow")?.seenVersion ?? 0 >= 1, "指针在画布上、刚点过：算在操作，也算看过")
+    CursorHider.isHidden = true          // 随航触摸：指针藏着，但手指刚在画布里点过
+    check(!s8.hoverHolds("flow") && s8.isOperated("flow", st8("flow")!), "指针被触摸藏起来时：在画布里刚点过 / 拖过照样算在操作")
+    CursorHider.isHidden = false
+    hover8("flow", false)
+    s8.timing.hoverHold = 0.6            // 不操作了：0.6 秒后不再算在操作
+}
+fthen(1.3) {
+    say8(block(canvas8("flow", "报销流程", flowSVG("v4"), height: 180, alt: "填单 → 主管 → 财务 → 打款")))
+}
+fwait("新版查过 → 你没在操作：原地换上") { cv8("flow")?.spec.html.contains("v4") == true }
+fthen(0.5) {
+    check(press("关闭", in: s8.window), "关闭")
+    inOldRail = false
+}
+fthen(0.5) {}
 
 // 收尾时工具后面没写字：整段当结论
 var agent5: AgentCard!
