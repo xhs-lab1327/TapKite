@@ -2,7 +2,7 @@
 ACPTests 154
 AgentSessionsTests 251
 CardProtocolTests 784
-ComposerTests 191
+ComposerTests 236
 DailyPageTests 627
 DreamProtocol 263
 DreamTests 2223
@@ -17,7 +17,7 @@ OfflineSpeech 131
 ParserTests 415
 PermissionGuideTests 27
 PiBridge 30
-PointerHitTests 27
+PointerHitTests 70
 PointerPressTests 151
 RecordDriverTests 96
 RouterTests 49
@@ -27,7 +27,7 @@ TaskTests 990
 TaskToolTests 616
 TaskWatchTests 237
 UpdaterTests 19
-VoiceTypingTests 167
+VoiceTypingTests 181
 AnswerLogic 277
 DemosCompile 13
 WiringTests 19

@@ -78,18 +78,26 @@ TAPKITE_UPDATES=1 ./build.sh fast     # 开发构建里也带上，用来试
 
 | 文件 | 职责 |
 |---|---|
-| `Sources/TouchLayer.swift` | 触控层：桌面层、标题栏触控条、全屏层，手势识别，鼠标穿透，触摸转发、滚动模拟，自愈，隐藏指针 |
+| `Sources/TouchLayer.swift` | 触控层：启停、被动的指针监听、认出来的手势怎么办（轻点、拖动、长按、转发），自愈 |
+| `Sources/TouchSurfaces.swift`、`TouchSurface.swift`、`HeaderWindows.swift` | 触控层铺在屏幕上的窗口：桌面层、标题栏触控条、全屏层，什么时候接触摸、什么时候穿透；扫描普通窗口、量标题栏、挪窗口 |
+| `Sources/TouchRecognizer.swift`、`TouchHub.swift`、`TouchGestureRules.swift` | 手势识别：数手指、等长按、分滚动 / 捏合 / 滑动；落在本工具浮窗上的手指并进来一起认。多久、多远、几根手指算什么都在 `TouchGestureRules`（纯计算） |
+| `Sources/TouchScroll.swift`、`ContentDrag.swift` | 全屏层上的滚动（带惯性）和捏合；窗口内容区长按之后的拖拽 / 右键 |
+| `Sources/PointerPressMonitor.swift` | 指针长按（Apple Pencil / 触控板 / 鼠标）：扣住或旁听按下，按住不动就接管，不是长按的交还应用，丢了的抬起补上 |
+| `Sources/CursorHider.swift` | 用手指时隐藏鼠标指针；设置窗口接收事件的区域 |
 | `Sources/PointerGate.swift` | 主动事件 tap 的独立线程：扣不扣一次按下最多等主线程 80ms（已在处理的 250ms），等不到就放行，已扣下的由它补发给应用；主线程卡住不拖住别的应用的点按 |
 | `Sources/PointerHit.swift` | 指针长按时判断按下点下面是什么（桌面 / 普通窗口 / 菜单、程序坞等），跳过点击会穿过的透明覆盖层 |
 | `Sources/Coordinator.swift` | 会话调度：长按 → 聆听 → 识别 → 解析 → 执行 → 反馈；语音输入会话 |
 | `Sources/SpeechEngine.swift` | 语音识别（SFSpeechRecognizer + AVAudioEngine），按住说话 / 静音自动结束；长按成立前提前开麦克风留一段预录（`warmUp`）、松手后多听一小段（`finish` 的 `tail`） |
 | `Sources/AudioInputDevice.swift` | 用哪个麦克风：列出、挑选、跟着插拔更新；选了就直接从那个设备录（`AudioDeviceRecorder`），跟随系统时才用 AVAudioEngine |
 | `Sources/HUD.swift` | TapKite 风格浮层：触点波纹、聆听卡片、窗口高亮 |
-| `Sources/Composer.swift`、`ComposerModel.swift`、`ComposerHotkey.swift` | 字条：AI 手势之后打字的那张小条（和说话的胶囊是两样东西，不属于语音会话）。左边是去向（默认自动，Tab 自己选：新对话 / 某个对话 / 改写输入框；⌘N 直接选新对话，⌘1、⌘2… 选右上角那一排从左往右数第几个对话，`AgentShelf.rowLeftToRight` 给顺序），上面一排是打开时自动带上的那一处（长按处的场景 / 输入框）；写的时候另外带上的是插在光标处的小标签（输入框里的附件字符 `ComposerTokenCell`，删掉 = 不带，发出时换成〔第 2 处：…〕〔附件 1：…〕，编号和提示词里的各块对应）：字条开着时再长按的别处、话筒旁「指一处」按钮点的地方（「＋」里也有；正在写时再按一次唤起的快捷键也是进指一处，`Coordinator.summonAgain`，正在指时那个修饰键再按一下取消，`ComposerHotkeyMonitor.onTap`）、「＋」里「截一块屏幕」截的图、贴进来 / 拖进来 / 截下来的图和文件；鼠标停在标签上（上面那排的、句子里的都一样）或者点一下，字条旁边出它的预览（`ComposerPreview`：原文开头一段、终端最后几行、截下来的图；没给全的写明还有多少；点出来的留着），抓边能拖，1~6 行自己长高（字条所在的透明窗口比字条大得多，给列表和预览留地方；伸到另一块屏幕上的那一截要裁掉，`ComposerCanvasFit`，不然系统把整个窗口只画在占得多的那块屏幕上、字条开着却看不见），有内容时点别处只是停着，Esc 丢掉的 10 分钟内 ↑ 拿回来，点话筒说的话直接进字条。`ComposerModel` 是纯逻辑（去向列表和选去向的快捷键、标签上的字、标签的预览给多少原文、另外指的几处怎么写进提示词、连按两下修饰键的判断），`ComposerHotkey` 监听唤起的快捷键（默认连按两下左 ⌘，或录一个组合键）。发出时回到 `Coordinator.submitComposer`：自己选了去向 / 不在输入框上直接 `ask`，按着输入框的走 `handleAI`（处理中的胶囊接在字条的位置上） |
+| `Sources/Composer.swift`、`ComposerWindow.swift`、`ComposerLayout.swift`、`ComposerInput.swift`、`ComposerCarry.swift`、`ComposerRouting.swift`、`ComposerCapture.swift`、`ComposerViews.swift`、`ComposerMenuView.swift`、`ComposerStyle.swift`、`ComposerFlight.swift`、`ComposerSnapshots.swift`、`ComposerModel.swift`、`ComposerHotkey.swift` | 字条：AI 手势之后打字的那张小条（和说话的胶囊是两样东西，不属于语音会话）。左边是去向（默认自动，Tab 自己选：新对话 / 某个对话 / 改写输入框；⌘N 直接选新对话，⌘1、⌘2… 选右上角那一排从左往右数第几个对话，`AgentShelf.rowLeftToRight` 给顺序），上面一排是打开时自动带上的那一处（长按处的场景 / 输入框）；写的时候另外带上的是插在光标处的小标签（输入框里的附件字符 `ComposerTokenCell`，删掉 = 不带，发出时换成〔第 2 处：…〕〔附件 1：…〕，编号和提示词里的各块对应）：字条开着时再长按的别处、话筒旁「指一处」按钮点的地方（「＋」里也有；正在写时再按一次唤起的快捷键也是进指一处，`Coordinator.summonAgain`，正在指时那个修饰键再按一下取消，`ComposerHotkeyMonitor.onTap`）、「＋」里「截一块屏幕」截的图、贴进来 / 拖进来 / 截下来的图和文件；鼠标停在标签上（上面那排的、句子里的都一样）或者点一下，字条旁边出它的预览（`ComposerPreview`：原文开头一段、终端最后几行、截下来的图；没给全的写明还有多少；点出来的留着），抓边能拖，1~6 行自己长高（字条所在的透明窗口比字条大得多，给列表和预览留地方；伸到另一块屏幕上的那一截要裁掉，`ComposerCanvasFit`，不然系统把整个窗口只画在占得多的那块屏幕上、字条开着却看不见），有内容时点别处只是停着，Esc 丢掉的 10 分钟内 ↑ 拿回来，点话筒说的话直接进字条。`Composer` 只把几块接起来（开、停、收、按键）：窗口 `ComposerWindow`、输入框和小标签 `ComposerInput`、带着哪些东西 `ComposerCarry`（纯计算）、摆在哪 `ComposerPlacement`（纯计算）、去向 `ComposerRouting`。`ComposerModel` 是纯逻辑（去向列表和选去向的快捷键、标签上的字、标签的预览给多少原文、另外指的几处怎么写进提示词、连按两下修饰键的判断），`ComposerHotkey` 监听唤起的快捷键（默认连按两下左 ⌘，或录一个组合键）。发出时回到 `Coordinator.submitComposer`：自己选了去向 / 不在输入框上直接 `ask`，按着输入框的走 `handleAI`（处理中的胶囊接在字条的位置上） |
 | `Sources/Core.swift` | 共享类型、设置、日志、坐标换算；`SpaceGuard`：「所有桌面都在」的面板被钉在一个桌面上时补回来（程序坞重启后统一补，拿到前面时发现不在当前桌面也补） |
 | `Sources/AppCatalog.swift`、`CommandParser.swift` | 应用目录（本地化名、别名、拼音同音匹配）与中文指令解析 |
 | `Sources/CommandExecutor.swift`、`WindowManager.swift`、`SystemActions.swift` | 指令执行、窗口布局（AX）、系统动作与快捷键发送 |
-| `Sources/VoiceTyping.swift` | 输入框探测、焦点跟踪、麦克风按钮、文字插入（AX / 键入 / 粘贴） |
+| `Sources/VoiceTyping.swift`、`FocusTracker.swift`、`MicBubble.swift`、`VoiceAX.swift` | 输入框探测、焦点跟踪、麦克风按钮，和它们共用的 AX 小工具 |
+| `Sources/TextInserter.swift`、`ClipboardKeeper.swift` | 文字插入（AX / 键入 / 粘贴），粘贴时临时占用剪贴板、稍后放回 |
+| `Sources/AppContextReader.swift`、`AppContext.swift` | AI 手势时读长按处的场景（应用、窗口、网页、选中的字、手指按住的内容、截图、终端画面），怎么写给模型看 |
+| `Sources/VoiceTypingRules.swift` | 语音输入的纯规则：哪些元素算输入框、文字怎么整理切段、插入前后有没有变、麦克风按钮摆在哪 |
 | `Sources/ExternalVoice.swift` | 外部听写引擎预设、快捷键模拟、输入源切换、快捷键录制；按语音键前等多久（`keyDelay`）、松手后语音键晚多久松（`releaseTail`） |
 | `Sources/VoiceRouter.swift` | 统一管道：暂存输入框、意图判断、本地编辑、终端光标行替换、改写 |
 | `Sources/ACPRewriter.swift` | ACP 客户端的入口：常驻 Codex / Claude Code 适配器进程，改写与 AI 回答（意图由模型判断，顺便判断接着哪个对话问）；后台判断（条件任务的筛选，排在用户的调用后面） |
@@ -205,11 +213,11 @@ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sour
 - `ExecutorTests`：窗口几何、快捷键解析、按键序列
 - `RouterTests`：语音意图判断
 - `VoiceTypingTests`：按钮定位、文本分段、剪贴板快照
-- `PointerHitTests`：指针长按的命中判断（菜单、程序坞、透明覆盖层、本工具的卡片）
+- `PointerHitTests`：指针长按的命中判断（菜单、程序坞、透明覆盖层、本工具的卡片），手势的判断（`TouchGestureRules`：滑动、滚动 / 捏合、点一下再按住、滑开取消、事件晚到多久、滚动和惯性）
 - `MenuChoiceTests`：菜单里点了不收起的选项行。默认不开窗口：行的尺寸和系统的行对不对得上（拿系统菜单自己报的大小比）、勾那一栏留没留出来、菜单开着时就地更新（种类没变的不换行、变了的整层换）、点一下的回调；`live [目录]` 真开三个菜单各不到一秒（主屏幕右下角，不碰鼠标键盘）：合成出来的窗口里，同样内容的系统行和自绘行裁出来逐像素比（平时、选中、带小字），往自绘行上点一下菜单还开着、勾挪过去，全都没勾时系统的行也留着勾那一栏。换了系统大版本后先跑一遍 `live`。主程序 `--menu-dump` 打印整棵菜单（⟲ 标出点了不收的行），并核对照现在的设置再建一份去更新时各行都是就地改
 - `UpdaterTests`：自动更新里什么时候可以重启、重启后弹不弹窗口、设置和菜单里怎么说（不带 Sparkle，不联网）
 - `HUDDemo`：浮层演示
-- `ComposerTests`：字条的纯逻辑——去向列表和左边那一小块、选去向的快捷键（⌘N / ⌘1~9）、带上的东西的标签和预览（原文给多少、还有多少没给）、交给 Agent 的话里「另外指的几处」和附件、没发的草稿留多久、连按两下修饰键（和单按一下）、指一处的那几句说明、快捷键设置怎么解读、字条的窗口别伸到另一块屏幕上
+- `ComposerTests`：字条的纯逻辑——去向列表和左边那一小块、选去向的快捷键（⌘N / ⌘1~9）、带上的东西的标签和预览（原文给多少、还有多少没给）、交给 Agent 的话里「另外指的几处」和附件、没发的草稿留多久、连按两下修饰键（和单按一下）、指一处的那几句说明、快捷键设置怎么解读、字条的窗口别伸到另一块屏幕上、带着哪些东西（`ComposerCarry`）、按了回车能不能发、字条摆在哪（`ComposerPlacement`）
 - `ComposerDemo`：字条的面板。`snapshot <目录>` 离屏画出各个状态（主程序 `--composer-snapshot <目录>` 同样）；`selftest [目录]` 真开面板走一遍（不拿键盘焦点）：打字长高、带东西换行、Tab 选去向、⌘N / ⌘1、⌘2… 选去向、鼠标停在标签上出预览、再按一次快捷键进指一处、发出的内容、Esc 留草稿再拿回来、输入框上选改写、说话进字条，接着两块屏幕上下排着时字条开在上面那块的底边附近、系统把窗口算在哪块屏幕（只有一块屏幕时这一步跳过）；`live` 在鼠标处开一张真的可以打字
 - `PermissionGuideTests`：权限引导条的纯逻辑——每个隐私面板要用户做什么、贴在「系统设置」窗口的哪儿、什么时候露面
 - `PermissionGuideDemo`：权限引导条的演示。`[accessibility|screen|microphone|speech|automation|files]` 打开「系统设置」的那个面板并贴上引导条（不管开没开都贴，不改任何权限；能拖的两项可以真的拖进列表试）；`snapshot <目录>` 离屏画出各个样子（主程序 `--permission-guide-snapshot <目录>` 同样）

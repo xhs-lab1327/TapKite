@@ -127,12 +127,20 @@
     },
     "Voice": {
       "files": [
+        "AppContext.swift",
+        "AppContextReader.swift",
         "AudioInputDevice.swift",
+        "ClipboardKeeper.swift",
         "ExternalVoice.swift",
+        "FocusTracker.swift",
+        "MicBubble.swift",
         "MicLevelMonitor.swift",
         "SpeechEngine.swift",
+        "TextInserter.swift",
+        "VoiceAX.swift",
         "VoiceRouter.swift",
-        "VoiceTyping.swift"
+        "VoiceTyping.swift",
+        "VoiceTypingRules.swift"
       ],
       "tests": [
         "VoiceTypingTests",
@@ -144,8 +152,19 @@
     "Composer": {
       "files": [
         "Composer.swift",
+        "ComposerCapture.swift",
+        "ComposerCarry.swift",
+        "ComposerFlight.swift",
         "ComposerHotkey.swift",
-        "ComposerModel.swift"
+        "ComposerInput.swift",
+        "ComposerLayout.swift",
+        "ComposerMenuView.swift",
+        "ComposerModel.swift",
+        "ComposerRouting.swift",
+        "ComposerSnapshots.swift",
+        "ComposerStyle.swift",
+        "ComposerViews.swift",
+        "ComposerWindow.swift"
       ],
       "tests": [
         "ComposerTests",
@@ -156,10 +175,20 @@
     },
     "Gestures": {
       "files": [
+        "ContentDrag.swift",
+        "CursorHider.swift",
         "HIDTouchMonitor.swift",
+        "HeaderWindows.swift",
         "PointerGate.swift",
         "PointerHit.swift",
+        "PointerPressMonitor.swift",
+        "TouchGestureRules.swift",
+        "TouchHub.swift",
         "TouchLayer.swift",
+        "TouchRecognizer.swift",
+        "TouchScroll.swift",
+        "TouchSurface.swift",
+        "TouchSurfaces.swift",
         "TrackpadContacts.swift"
       ],
       "tests": [
@@ -273,8 +302,11 @@
     "AIViewSpec.swift",
     "AgentFolderModel.swift",
     "AgentRouter.swift",
+    "AppContext.swift",
     "CarryModel.swift",
     "CommandParser.swift",
+    "ComposerCarry.swift",
+    "ComposerLayout.swift",
     "ComposerModel.swift",
     "PermissionGuideModel.swift",
     "PointerHit.swift",
@@ -282,7 +314,9 @@
     "RecordDriveRules.swift",
     "TaskToolArgs.swift",
     "TaskToolText.swift",
-    "TasksDisplay.swift"
+    "TasksDisplay.swift",
+    "TouchGestureRules.swift",
+    "VoiceTypingRules.swift"
   ],
   "maxLines": 1500,
   "legacyLines": {
@@ -295,15 +329,12 @@
     "AgentSessions.swift": 1600,
     "AgentShelf.swift": 3021,
     "AnswerPanel.swift": 2677,
-    "Composer.swift": 3211,
     "Coordinator.swift": 3076,
     "DailyPage.swift": 1848,
     "DreamReport.swift": 1963,
     "HUD.swift": 1631,
     "MemoryDream.swift": 3282,
-    "MemoryPage.swift": 2325,
-    "TouchLayer.swift": 2835,
-    "VoiceTyping.swift": 2717
+    "MemoryPage.swift": 2325
   },
   "legacyCross": {
     "Composer -> Conversation": [
