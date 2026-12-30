@@ -329,5 +329,54 @@ do {
     check([0, 0.3, 1, 2.4, 10].map(R.secs) == ["0", "0.3", "1", "2", "10"], "秒数的写法")
 }
 
+section("只看文字、只看记录的几条规则")
+do {
+    typealias T = AgentReplyText
+    check(T.firstSentence("查好了。明天去。", complete: false) == "查好了。" && T.firstSentence("还没写完", complete: true) == nil && T.firstSentence("还没写完", complete: false) == "还没写完" && T.firstSentence("  \n", complete: false) == nil, "第一句：到句号为止；没写完的看要不要")
+    check(T.firstSentence("**重点**\n下一行", complete: true) == "重点", "第一句：换行也算完，去掉粗体记号")
+    check(T.lastSentence("先看文件。\n- 再改一处") == "再改一处" && T.lastSentence("---") == nil && T.lastSentence("好！真的好？") == "真的好？", "最后一句：去掉列表记号，分隔线不算")
+    check(T.clip(String(repeating: "字", count: 61)).count == 61 && T.clip(String(repeating: "字", count: 61)).hasSuffix("…") && T.clip(String(repeating: "字", count: 60)).count == 60, "太长的截到 60 个字")
+    check(T.replyText(" **好** 的\n第二行 ") == "好 的\n第二行" && T.replyText(" ") == nil, "插话的回复：整段留着")
+
+    typealias P = AgentInsertPhrases
+    check(["插进去", "插进去吧。", "帮我插入", "就这么回！", "直接插上去"].allSatisfy(P.isInsertCommand) && !["插进去之前改短", "回复他", ""].contains(where: P.isInsertCommand), "「插进去」这类话")
+    check(["帮我写封信", "翻译一下", "Draft a reply", "这句润色下"].allSatisfy(P.isWritingRequest) && !["谁写的", "写了什么", "明天天气"].contains(where: P.isWritingRequest), "写作类要求")
+
+    // 插回去的先后：原来的 → 那个应用现在聚焦的 → 没找到
+    final class Box { var texts = ["a": "你好", "b": ""]; var gone: Set<String> = []; var keys = 0 }
+    let box = Box()
+    let flow = AgentInsertFlow<String>(alive: { !box.gone.contains($0) }, focused: { _ in box.gone.contains("b") ? nil : "b" }, read: { box.texts[$0] },
+                                       insert: { t, f in box.gone.contains(f) ? (false, "failed:target-gone") : { box.texts[f]! += t; return (true, "ax") }() },
+                                       write: { t, f in box.texts[f] = t; return true }, undoKey: { _ in box.keys += 1; return true }, appName: { $0.uppercased() })
+    if case .inserted(let f, let app, let elsewhere, let before) = flow.run("！", origin: "a") {
+        check(f == "a" && app == "A" && !elsewhere && before == "你好" && box.texts["a"] == "你好！", "原来的输入框还在：插在那儿")
+        check(flow.undo("！", field: f, before: before) && box.texts["a"] == "你好" && box.keys == 0, "撤销：整段写回")
+        box.texts["a"] = "你好！又打了字"
+        check(flow.undo("！", field: f, before: before) && box.keys == 1, "后来又打了字：不整段写回，发 ⌘Z")
+    } else { check(false, "没插进去") }
+    box.gone = ["a"]
+    if case .inserted(let f, _, let elsewhere, _) = flow.run("字", origin: "a") { check(f == "b" && elsewhere, "原来的不在了：插到现在聚焦的") } else { check(false, "没插到聚焦的那个") }
+    box.gone = ["a", "b"]
+    if case .notFound = flow.run("字", origin: "a") { check(true, "都不在了：没找到") } else { check(false, "都不在了：没找到") }
+    if case .notFound = flow.run("字", origin: nil) { check(true, "一开始就没有输入框") } else { check(false, "一开始就没有输入框") }
+
+    // 换轮带卡
+    func card(_ id: String, _ type: AICardType) -> AICard { AICard(id: id, type: type, title: id) }
+    let r = AgentShellRound(question: "上一轮")
+    for i in 0..<10 { let id = "m\(i)"; r.order.append(id); r.cards[id] = card(id, .metric); r.states[id] = AICardState() }
+    r.order.append("d"); r.cards["d"] = card("d", .choice); r.states["d"] = AICardState()
+    r.permIDs = ["perm-1"]; r.cards["perm-1"] = card("perm-1", .confirm); r.states["perm-1"] = AICardState()
+    r.states["m0"]?.dropped = "不用了"
+    r.railMode = .pile; r.pileTop = "m9"
+    let typed = AgentShellRound(question: "你打的字")
+    AgentRoundCarry.carry(from: [r], into: typed, all: false)
+    check(typed.carried.count == 8 && typed.carried.first == "d" && !typed.carried.contains("m0") && !typed.carried.contains("perm-1"), "你打字开的：最多 8 张，要拍板的在前，撤回的、权限确认不带")
+    check(typed.states["d"] === r.states["d"] && typed.railMode == .pile, "状态是同一个，排法跟过来")
+    check(AgentRoundCarry.leftBehind([r, typed]).count == 2, "留下的 2 张还找得到")
+    let all = AgentShellRound(question: "后台任务有结果了")
+    AgentRoundCarry.carry(from: [r], into: all, all: true)
+    check(all.carried.count == 10 && all.pileTop == "m9", "不是你打字开的：全部带过去")
+}
+
 print(failed == 0 ? "全部通过：\(passed) 项" : "失败 \(failed) 项（通过 \(passed) 项）")
 exit(failed == 0 ? 0 : 1)

@@ -83,547 +83,6 @@ import Cocoa
 import UniformTypeIdentifiers
 import QuartzCore
 
-// MARK: - 公开 API
-
-extension AnswerPanel {
-    /// 新开一张 Agent 对话卡片（手边那张有内容的收到右上角、空的关掉；钉住的、右上角的不动）。
-    /// appBundleID：发起应用（问题胶囊左边、胶囊架的圆点上显示它的图标）；originWindow：发起时手指下的窗口（点圆点时亮一下它的边框）；
-    /// agentName 不显示（卡片上不写是哪个 AI）。docked = 直接在右上角展开（从「最近」重新打开）。
-    /// restoring = 按记录直接收在胶囊架上（重启后放回上次开着的、自动任务的结果、设置页在后台接着办）：不展开、不让别的卡让位
-    /// （archived：归档着；hidden：圆点先藏着，等从发起处飞过去落地再露出来，见 AgentShelf.arrived）；放好后调 AgentCard.finishRestore。
-    /// 返回的句柄绑定一个 Agent 会话；卡片关闭（含点别处关闭、划走）时回调 onClose。
-    func openAgentCard(question: String, near point: CGPoint, agentName: String, appBundleID: String? = nil,
-                       originWindow: CGWindowID? = nil, docked: Bool = false,
-                       restoring: (archived: Bool, main: Bool)? = nil, hidden: Bool = false) -> AgentCard {
-        if let restoring, shelf.enabled {
-            let impl = register(AgentCardShell(appBundleID: appBundleID))
-            impl.current.question = question.trimmingCharacters(in: .whitespacesAndNewlines)
-            shelf.placeRestored(impl, archived: restoring.archived, main: restoring.main, hidden: hidden)
-            updateMonitors()
-            return AgentCard(impl)
-        }
-        closeDismissable(except: nil)
-        let impl = register(AgentCardShell(appBundleID: appBundleID))
-        impl.originWindow = originWindow
-        if docked && shelf.enabled {
-            impl.current.question = question.trimmingCharacters(in: .whitespacesAndNewlines)
-            impl.shelfDisplay = (ScreenGeometry.screen(containing: point) ?? NSScreen.main)?.tapkiteDisplayID
-            impl.dock = .shelf
-            shelf.expand(impl, auto: false, animated: false)
-            impl.markShown()
-        } else {
-            impl.present(question: question, near: point)
-        }
-        updateMonitors()
-        return AgentCard(impl)
-    }
-}
-
-/// Agent 对话卡片句柄（主线程使用）。卡片关闭后，对句柄的调用都会被安全忽略。
-final class AgentCard {
-    let impl: AgentCardShell
-    init(_ impl: AgentCardShell) { self.impl = impl }
-
-    /// 接着问：这一轮掉进「往前 N 轮」，开新的一轮（运行中调用 = 插话）
-    func appendUser(_ text: String) { impl.appendUser(text) }
-    /// Agent 自己开的一轮（后台任务跑完接着做）：开新一轮，但不当成用户说的话
-    func beginAgentRound(_ text: String) { impl.beginAgentRound(text) }
-    /// 输入胶囊里带着的东西（指的几处取到的场景、贴进来 / 截下来的图片和文件的路径）：发这句话之前取走
-    func takeCarried() -> (scenes: [Any], files: [String]) { impl.takeCarried() }
-    /// 点了输入胶囊上的「指一处」/「＋」里的「截一块屏幕」（或按了 ⌘⇧P / ⌘⇧S）。正在指时再来一次指一处（或按 Esc）= 不指了
-    var onCarryTool: ((AgentCardShell.CarryTool) -> Void)? { get { impl.onCarryTool } set { impl.onCarryTool = newValue } }
-    /// 正在为这张卡指一处：「指一处」亮着，占位字说怎么做
-    func setPicking(_ on: Bool) { impl.setPicking(on) }
-    /// 正在为这张卡截一块屏幕（系统的框选开着）
-    func setCapturing(_ on: Bool) { impl.capturing = on }
-    /// 指了一处：先占一个位置（「正在看这里…」）。flying：光球还在路上，落下（revealCarried）标签才出来。带不了 / 带满了返回 nil
-    func beginCarriedScene(flying: Bool) -> Int? { impl.beginCarriedScene(flying: flying) }
-    func revealCarried(_ id: Int) { impl.revealCarried(id) }
-    /// 那一处取到了（payload 为 nil = 没取到：去掉）
-    func finishCarriedScene(_ id: Int, title: String, preview: ComposerPreview?, payload: Any?) {
-        impl.finishCarriedScene(id, title: title, preview: preview, payload: payload)
-    }
-    /// 带上图片 / 文件（截下来的一块屏幕）
-    @discardableResult
-    func addAttachments(_ paths: [String], screenshot: Bool = false) -> Int { impl.addAttachments(paths, screenshot: screenshot) }
-    /// 新带上的东西在输入胶囊里落在哪（CG）；卡片没露着时是 nil
-    var carryLanding: CGPoint? { impl.carryLanding }
-    var carryFull: Bool { impl.carryFull }
-    /// 卡片下面写了的标注：「标注「标题」：…」几行（调用方接在这句后面一起发），取过就清掉；没有是 nil。隐藏前缀的 id 由 hiddenContext 带上
-    func takeNoteLines() -> String? { impl.takeNoteLines() }
-    /// 运行中又说了一句：不开新一轮，过程块里记一行。steering = 会话能插话（不能插话时会先打断这一轮再带上这句重发）
-    func interject(_ text: String, steering: Bool, splittable: Bool = false) { impl.interject(text, steering: steering, splittable: splittable) }
-    /// 点了插话那行的「改成新对话」/ 把那一行从这个对话里拿掉
-    var onSplitInterjection: (() -> Void)? { get { impl.onSplitInterjection } set { impl.onSplitInterjection = newValue } }
-    func removeLastInterjection() { impl.removeLastInterjection() }
-    /// 当前这一段回答（累计全文，流式频繁调用）：tapkite 块变成卡片，其余是结论
-    func setMessage(_ markdown: String) { impl.setMessage(markdown) }
-    /// 记进对话记录的回答：结论正文（去掉卡片块）+ 这一段报过的卡片标题
-    var recordedReply: String { impl.recordedReply }
-    /// 记进对话记录的原文（结论 + 这一轮的 tapkite 块）：从记录重新打开时喂回 setMessage，卡片照样出来
-    var restorableReply: String { impl.restorableReply }
-    /// 卡片上做过的事（键「第几轮/卡片 id」）/ 从记录重新打开时放回去（都记成看过）
-    func cardStateRecords() -> [String: AICardStateRecord] { impl.cardStateRecords() }
-    func restoreCardStates(_ records: [String: AICardStateRecord]) { impl.restoreCardStates(records) }
-    /// 从记录重新打开：一轮一轮放回去 —— 每句用户的话开一轮（首问打开卡片时已放好），进下一轮之前先放回卡片上做过的事（带到下一轮的卡按当时的样子挑），
-    /// 每段回答的原文喂回 setMessage（卡片「更新于」按那一轮的时间）；一轮里你点了按钮之后 Agent 又更新的卡照记录出更正卡。最后把做过的事全放回去、
-    /// 记成看过。放的这段时间不排版，放完一次排好。Coordinator.continueConversation 和演示都走这里
-    func replay(_ turns: [AgentReplayTurn], states: [String: AICardStateRecord]) { impl.replay(turns, states: states) }
-    /// 每次排完一遍：调用方把卡片状态记进对话记录
-    var onFlushed: (() -> Void)? { get { impl.onFlushed } set { impl.onFlushed = newValue } }
-    /// 当前轮思考 / 进度摘要（过程块的标题、展开后的步骤里用）
-    func setThought(_ text: String) { impl.setThought(text) }
-    /// 工具行（同 id 更新）。parent：子 Agent 里的调用 = 发起它的那次调用的 id（挂在那一步下面，不算主 Agent 的一步）。
-    /// 返回这一行是不是主 Agent 的一步（子 Agent 里的、挂到了发起它的那一步下面的 = false）
-    @discardableResult
-    func upsertTool(id: String, title: String, kind: AgentToolKind, status: String, detail: String?, images: [AgentToolImage] = [], parent: String? = nil) -> Bool {
-        impl.upsertTool(id: id, title: title, kind: kind, status: status, detail: detail, images: images, parent: parent)
-    }
-    /// 作废的工具调用（插话时还没写完、没执行）：拿掉那一行，不算一步
-    func dropTool(id: String) { impl.dropTool(id: id) }
-    /// 待办列表（completed ✓ / in_progress ● / pending ○）
-    func setPlan(_ items: [(content: String, status: String)]) { impl.setPlan(items) }
-    /// 运行中：输入胶囊右端是 ■，发出的话是插话
-    func setRunning(_ on: Bool) { impl.setRunning(on) }
-    /// 这一轮结束以后还在后台跑的东西（名字；空 = 没有）：回答下面一行、右上角的胶囊 / 圆点上都看得出「还没完」
-    func setBackgroundTasks(_ names: [String]) { impl.setBackgroundTasks(names) }
-    /// 这次结束的是一次卡片操作、而且升成了正式的一轮：返回那一轮的问题（「在卡片「…」上点了「…」」），取一次就清掉
-    func takePromotedAction() -> String? { impl.takePromotedAction() }
-    /// 刚因为点卡片按钮开了新的一轮：返回那一轮的问题（取一次就清掉），调用方记进对话记录
-    func takeActionRoundQuestion() -> String? { impl.takeActionRoundQuestion() }
-    var isRunning: Bool { impl.running }
-    /// 还在等确认的权限请求一律拒绝（插话时：用户说了新的要求，就是「不要这样做，听我的」）
-    func declinePermissions() { impl.declinePermissions() }
-    func showError(_ message: String) { impl.showError(message) }
-    /// 权限确认：卡片栏顶上一张确认卡（琥珀），按 options 顺序出按钮（allow_* 主按钮 / 普通、reject_* 只有字），
-    /// 点了回调 optionId；卡片关闭时回调 nil
-    /// outlivesRound：这张确认卡不跟着这一轮结束而取消。后端来的权限请求一轮结束时会话那边就作废了，卡要跟着收；
-    /// TapKite 自己问的（建 / 改 / 删自动任务）等的是用户，和这一轮跑没跑完无关——Agent 等不及先把话说完了，卡还得留着让用户点
-    @discardableResult
-    func askPermission(title: String, detail: String?, options: [(id: String, name: String, kind: String)],
-                       outlivesRound: Bool = false, trial: Bool = false, rows: [(key: String, value: String)] = [],
-                       completion: @escaping (String?) -> Void) -> ((String) -> Void)? {
-        impl.askPermission(title: title, detail: detail, options: options, outlivesRound: outlivesRound,
-                           trial: trial, rows: rows, completion: completion)
-    }
-    var onStop: (() -> Void)? { get { impl.onStop } set { impl.onStop = newValue } }
-    /// 输入胶囊发出的话（回车 / ↑；运行中也能发 = 插话）。卡片不会自己开新一轮，由调用方 appendUser / interject
-    var onFollowUp: ((String) -> Void)? { get { impl.onFollowUp } set { impl.onFollowUp = newValue } }
-    /// 点了卡片上交回 Agent 的按钮：参数是要发给 Agent 的隐藏消息（【卡片操作】…），不算用户的一句话、不开新一轮。
-    /// 调用方：运行中 steer，否则 send 并 setRunning(true)
-    var onCardAction: ((String) -> Void)? { get { impl.onCardAction } set { impl.onCardAction = newValue } }
-    /// 这版画布 Agent 是不是已经用工具查过、通过了（是 → 收到时不再自检，直接出图）
-    var canvasPreviewed: ((AICanvasSpec) -> Bool)? { get { impl.canvasPreviewed } set { impl.canvasPreviewed = newValue } }
-    /// 发给 Agent 前要加在用户这句话前面的隐藏内容（用户看不见）：【卡片标注】这句里标注了哪几张卡（id；先调 takeNoteLines），
-    /// includeLedger 时再带上【卡片状态】账本（接着问时带，插话不带）。在 appendUser 之前调用；取过就清掉
-    func hiddenContext(includeLedger: Bool) -> String? { impl.hiddenContext(includeLedger: includeLedger) }
-    /// 输入胶囊右端的麦克风（点一下）
-    var onFollowUpVoice: (() -> Void)? { get { impl.onFollowUpVoice } set { impl.onFollowUpVoice = newValue } }
-    /// 按住麦克风 / 按住输入胶囊：true = 开始按住，false = 松开
-    var onFollowUpVoiceHold: ((Bool) -> Void)? { get { impl.onFollowUpVoiceHold } set { impl.onFollowUpVoiceHold = newValue } }
-    /// 取消进行中的追问 / 重说语音（Esc、按住后滑开松手）：停止听写，结果不要送回来
-    var onFollowUpVoiceCancel: (() -> Void)? { get { impl.onFollowUpVoiceCancel } set { impl.onFollowUpVoiceCancel = newValue } }
-    /// 按住麦克风时滑出 / 滑回取消范围（用来换语音提示）
-    var onFollowUpVoiceHoldOutside: ((Bool) -> Void)? { get { impl.onFollowUpVoiceHoldOutside } set { impl.onFollowUpVoiceHoldOutside = newValue } }
-    /// 卡片关闭（关闭按钮 / ESC / 点别处 / 被新卡片替换）
-    var onClose: (() -> Void)? { get { impl.onClose } set { impl.onClose = newValue } }
-    /// 修改了第 index 句（从 0 数，首问是 0）后发出：调用方负责 rewind 并重新发给 Agent。设置后才有「修改 / 重说」
-    var onEditMessage: ((Int, String) -> Void)? { get { impl.onEditMessage } set { impl.onEditMessage = newValue } }
-    /// 正在修改某一句（这时语音追问的结果应交给 submitEdit）
-    var isEditing: Bool { impl.editingIndex != nil }
-    /// 修改中：用这段文字（语音结果）发出
-    func submitEdit(_ text: String) { impl.submitEdit(text) }
-    /// 第 index 句用户说的话
-    func userText(at index: Int) -> String? { impl.userText(at: index) }
-    /// 去掉第 index 句及之后的所有轮次，换成新的一句
-    func rewind(to index: Int, with text: String) { impl.rewind(to: index, with: text) }
-    /// 中间一列的位置（CG）
-    var frame: CGRect { impl.columnFrameCG }
-    /// 追问语音进行中：输入胶囊右端变成 ↑（再点一下结束）。重说时语音结束却没有 submitEdit，自动退出重说
-    func setListening(_ on: Bool) { impl.setListening(on) }
-    /// 实际生效的「模型 · 推理强度」（如「Sonnet 5.5 · medium」）：问题胶囊左边图标的提示里显示
-    func setModelInfo(_ info: String) { impl.setModelInfo(info) }
-    /// 钉住：点别处不收起
-    func setPinned(_ on: Bool) { impl.setPinned(on) }
-    /// 主会话（问题胶囊右边的锚；同时只有一个，关掉就解除）：不变淡、不归档，点别处只收到右上角，胶囊上一个小「主」
-    var isMain: Bool { get { impl.isMain } set { impl.isMain = newValue } }
-    /// 关掉以后在任务面板「最近」里点了重新打开（调用方用记录接着聊）
-    var onReopen: (() -> Void)? { get { impl.reopenHandler } set { impl.reopenHandler = newValue } }
-
-    // 接着问还是新开（阶段 4b）
-    /// 对话记录的 id：关掉后「最近」里那一行认得是哪个对话（接着问关掉不久的对话时把它从「最近」里拿掉）
-    var conversationKey: String? { get { impl.conversationKey } set { impl.conversationKey = newValue } }
-    /// 星标（问题胶囊右端）：nil = 没有对话记录、不显示；点了星回调 onStar(要改成的样子)
-    var starred: Bool? { get { impl.starred } set { impl.starred = newValue } }
-    var onStar: ((Bool) -> Void)? { get { impl.onStar } set { impl.onStar = newValue } }
-    /// 重启后放回的接上会话了（成没成都调）：看过没看过照上次的，从这时起照常找你
-    func finishRestore(seen: Bool) { finishRestore(as: seen ? .seen : .unseen) }
-    /// 按记录直接收在胶囊架上的接上会话了（成没成都调）：放回去之后是什么样子见 AgentShelfArrival
-    func finishRestore(as arrival: AgentShelfArrival) { impl.shelf?.finishRestore(impl, as: arrival) }
-    /// 从记录重新打开、照着放回每一轮时：卡片的「更新于」按那一轮当时的时间记（nil = 现在）
-    var cardClock: Date? { get { impl.cardClock } set { impl.cardClock = newValue } }
-    /// 从记录重新打开、一轮一轮放回去的这段时间：先不排版（几十轮的对话每放一轮就整个重排一遍，要卡好一会），放完设回 false 时一次排好
-    var replaying: Bool { get { impl.replaying } set { impl.replaying = newValue } }
-    /// 胶囊上写的主题（第一问）、这一轮的问题
-    var topic: String { impl.topic }
-    var lastQuestion: String { impl.current.question }
-    /// 发起应用（问题胶囊左边的图标）
-    var bundleID: String? { impl.bundleID }
-    /// 用户最近一次碰它（点、滚、按键、按钮、说话、打字）
-    var lastTouched: Date { impl.lastTouched }
-    var isClosed: Bool { impl.isClosing }
-    /// 有几轮（首问那轮也算）：接着问之前记下（接进来的就是第 roundCount 轮，从 0 数），「改成新对话」时 dropRounds(from:) 回到这里
-    var roundCount: Int { impl.rounds.count }
-    /// 去掉第 index 轮和之后的（不换上新的一句）：回到第 index - 1 轮做完时的样子（「改成新对话」）
-    func dropRounds(from index: Int) { impl.dropRounds(from: index) }
-    /// 这一轮是在别的窗口长按接进来的：过程块第一行「接着问 · 带上了 Numbers「Q4 预算」的内容」+「改成新对话」（appendUser 之后调）
-    func markContinued(_ via: AgentRoundVia) { impl.markContinued(via) }
-    /// 点了「改成新对话」：调用方停掉这一轮、回滚、在原处另开
-    var onSplit: (() -> Void)? { get { impl.onSplit } set { impl.onSplit = newValue } }
-    /// 接着问：收着 / 右上角展开着 / 归档的拿到手边（near 附近，像刚问完一样）；已经在手边的不挪
-    func bringToHand(near p: CGPoint) {
-        if let s = impl.shelf { s.bringToHand(impl, near: p) } else { impl.window.orderFrontRegardless() }
-    }
-    /// 停下这一轮（和 ■ 一样走 onStop；会话随后以 cancelled 结束这一轮）
-    func requestStop() { impl.requestStop() }
-    func close() { impl.close(animated: true) }
-
-    // 插入到发起时的输入框（阶段 5b）
-    /// 发起对话时手指下的输入框：有 → 草稿卡的主按钮是「插入到 <App>」，写作类要求的结论行也给「插入到 <App>」；nil → 主按钮是「复制」。
-    /// 接着问时从别的输入框长按，换成那个（Agent 不用知道，按钮在显示前由 TapKite 改写）
-    var insertTarget: AgentInsertTarget? { get { impl.insertTarget } set { impl.insertTarget = newValue } }
-    /// 点了「插入到 <App>」（草稿卡、结论行、输入胶囊里说「插进去」）：把这段字插回去，completion（主线程）报结果。没设 = 只复制
-    var onInsert: ((String, @escaping (AgentInsertOutcome) -> Void) -> Void)? { get { impl.onInsert } set { impl.onInsert = newValue } }
-    /// 输入胶囊里说的这句是不是本地就办了（「插进去」「就这么回」= 按最近那张草稿卡的插入）：true = 办了，别发给 Agent。
-    /// 打字发的外壳自己先查过；语音追问的结果调用方发之前先问一下
-    func handleLocalCommand(_ text: String) -> Bool { impl.handleLocalCommand(text) }
-}
-
-/// 从记录重新打开时放回去的一句（AgentCard.replay）：用户的话（开一轮），或一段回答（原文，带 tapkite 块；date：那一轮当时的时间）
-struct AgentReplayTurn {
-    var user: Bool
-    var text: String
-    var date: Date? = nil
-    /// 用户这一句是插话（上一段回答还在跑时说的）：不另开一轮，记成这一轮里的一句插话
-    var interject = false
-}
-
-// MARK: - 参数
-
-enum AgentShellMetrics {
-    static let column: CGFloat = 360
-    /// 窗口四周留的透明边（确认卡的琥珀光晕画在块外约 20pt；阴影是窗口服务器画的，不占这里）
-    static let margin = NSEdgeInsets(top: 16, left: 24, bottom: 34, right: 24)
-    static let gap: CGFloat = 8
-    static let row: CGFloat = 44
-    static let circle: CGFloat = 36
-    static let capsule: CGFloat = 48
-    static let maxHeightRatio: CGFloat = 0.76
-    static let gapToPoint: CGFloat = 24
-    static let screenMargin: CGFloat = 12
-    static let railGap: CGFloat = 10
-    /// 决策卡用完多久飞进「用过的」
-    static let usedDelay: TimeInterval = 0.4
-}
-
-/// 一摞和交回 Agent 的几个时间（照稿里 UNDO_MS / UNDO_MAX、0.3 秒翻页、2 / 5 / 10 秒重试；测试里调短）
-struct AgentShellTiming: Equatable {
-    /// 一摞里拍了板，多久后交出去（这段时间里能撤销）；5 秒内又拍了别的就重新计时，但从第一件算最多等 undoMax
-    var undo: TimeInterval = 5
-    var undoMax: TimeInterval = 15
-    /// 按下到翻到下一张
-    var flip: TimeInterval = 0.3
-    /// 交回 Agent 没回报 / 报了没成功：第 1、2、3 次自动重试前各等多久（空 = 不自动重试，第一次就标琥珀）
-    var retries: [TimeInterval] = [2, 5, 10]
-    /// 指针停在卡上算「在操作」：最近这么久里在它上面动过（停着不动的、触摸藏起来的指针不算）
-    var hoverHold: TimeInterval = 2
-    /// 没插成、复制了：「已复制，没找到能插入的地方」挂多久再换回「插入到 <App>」
-    var insertNote: TimeInterval = 3
-}
-
-/// 一摞里拍过板的一件：「处理过 N 件」里的一行
-final class AgentDeckRow {
-    typealias Phase = AgentProcessedModel.Phase
-    let id: String
-    let key: String
-    let action: AICardAction
-    /// 补充的话（草稿换过语气）
-    let extra: String?
-    var phase: Phase = .pending
-    /// 翻走了（按下 0.3 秒后）：这之前它还在一摞最上面，「处理过」里还没有这一行
-    var shown = false
-    /// 重试时那一行的小字（「网络超时 · 2 秒后自动重试」「自动重试第 1 次…」）
-    var note: String?
-
-    init(id: String, key: String, action: AICardAction, extra: String?) {
-        self.id = id
-        self.key = key
-        self.action = action
-        self.extra = extra
-    }
-}
-
-// MARK: - 插入到发起时的输入框（阶段 5b，审阅页 #insert）
-
-/// 发起对话时手指下的输入框（长按落在可编辑的文本框上时有）：草稿卡的主按钮写「插入到 <app>」
-struct AgentInsertTarget: Equatable {
-    /// 输入框所在的应用（「Mail」）
-    var app: String
-    /// 输入框在屏幕上的位置（CG）：知道就让插入的文字往那儿飞
-    var frame: CGRect?
-}
-
-/// 「插入到 <App>」的结果（AgentCard.onInsert 的回调；Coordinator 接到 VoiceTyping，测试里假装）
-enum AgentInsertOutcome {
-    /// 插进去了：app = 插到哪个应用；elsewhere = 原来的输入框不在了，插到了那个应用现在聚焦的输入框；
-    /// undo = 撤销（恢复插入前的文本，做不到就对那个应用发 ⌘Z），回调成没成
-    case inserted(app: String, elsewhere: Bool, undo: (@escaping (Bool) -> Void) -> Void)
-    /// 没插成：外壳复制这段字，按钮上写「已复制，<why>」（nil = 没找到能插入的地方）
-    case copied(String?)
-}
-
-/// 插回去在系统里怎么做（审阅页 #insert「其他说法」）：原来的输入框还在 → 插回去（激活原窗口、恢复光标由 insert 负责）；
-/// 不在了（窗口关了、页面跳了）→ 插到那个应用现在聚焦的输入框；再没有 → 没找到（外壳复制、提示）。
-/// 撤销：插之前读到了全文、之后又只多了插进去的那段 → 整段写回；否则对那个应用发 ⌘Z。
-/// 这里只有先后和兜底（同步执行，调用方放在后台队列）；Coordinator 用 VoiceTyping 填这几个钩子，测试里换成假的
-struct AgentInsertFlow<Field> {
-    /// 这个输入框还在不在
-    var alive: (Field) -> Bool
-    /// 那个应用现在聚焦的输入框（原来的不在了时用；应用都不在了 = nil）
-    var focused: (Field) -> Field?
-    /// 插进去之前读一下全文（原生输入框；网页 / 终端 / 读不到 = nil，撤销就只能 ⌘Z）
-    var read: (Field) -> String?
-    /// 插进去：成没成、怎么插的（失败时 "failed:原因"，同 TextInserter）
-    var insert: (String, Field) -> (ok: Bool, method: String)
-    /// 写回插入前的全文
-    var write: (String, Field) -> Bool
-    /// 激活那个应用、发 ⌘Z
-    var undoKey: (Field) -> Bool
-    var appName: (Field) -> String
-
-    enum Result {
-        case inserted(field: Field, app: String, elsewhere: Bool, before: String?)
-        case notFound
-        case failed(String)
-    }
-
-    func run(_ text: String, origin: Field?) -> Result {
-        guard let origin else { return .notFound }
-        var field = origin, elsewhere = false
-        if !alive(origin) {
-            guard let f = focused(origin) else { return .notFound }
-            field = f
-            elsewhere = true
-        }
-        var before = read(field)
-        var r = insert(text, field)
-        // 插的时候才发现原来的不在了：再找一次那个应用现在聚焦的
-        if !r.ok, !elsewhere, r.method.hasSuffix("target-gone"), let f = focused(origin) {
-            field = f
-            elsewhere = true
-            before = read(f)
-            r = insert(text, f)
-        }
-        if r.ok { return .inserted(field: field, app: appName(field), elsewhere: elsewhere, before: before) }
-        return r.method.hasSuffix("target-gone") || r.method.hasSuffix("app-gone") ? .notFound : .failed(r.method)
-    }
-
-    /// 撤销：inserted 是插进去的那段（去掉首尾空白之后的）
-    func undo(_ inserted: String, field: Field, before: String?) -> Bool {
-        if let b = before, let cur = read(field) {
-            if cur == b { return true }            // 已经没了（你自己删了 / 撤销了）
-            if Self.canRestore(current: cur, before: b, inserted: inserted), write(b, field) { return true }
-        }
-        return undoKey(field)
-    }
-
-    /// 现在的全文是不是「插入前的 + 插进去的那段」：只多了那么长、插入点前后和原来一样（键入时换行会变成空格，所以只比长度和两头）。
-    /// 之后又打了字 / 删了字就不整段写回（会把你后来改的弄丢），改发 ⌘Z
-    static func canRestore(current: String, before: String, inserted: String) -> Bool {
-        let c = Array(current.utf16), b = Array(before.utf16)
-        let n = inserted.utf16.count
-        guard n > 0, c.count == b.count + n else { return false }
-        var p = 0
-        while p < b.count && c[p] == b[p] { p += 1 }
-        return Array(c[(p + n)...]) == Array(b[p...])
-    }
-}
-
-/// 结论行整段插进去的那一下（写作类要求、没有草稿卡时）
-final class AgentAnswerInsertState {
-    var look: AgentAnswerInsert
-    var undo: ((@escaping (Bool) -> Void) -> Void)?
-    init(_ look: AgentAnswerInsert) { self.look = look }
-}
-
-// MARK: - 一轮
-
-final class AgentShellRound {
-    enum SegmentKind: Equatable {
-        case question
-        case interjection
-        /// 卡片上点的交回 Agent；idle = 当时没在运行（Agent 只是回一句，不当结论）
-        case cardAction(idle: Bool)
-        /// 画布自检交回 Agent 改（【画布自检】）：回的是改好的画布，不当结论
-        case canvasFix(idle: Bool)
-
-        var isCanvasFix: Bool { if case .canvasFix = self { return true } else { return false } }
-    }
-    struct Segment {
-        var kind: SegmentKind
-        /// 卡片上点的交回 Agent 的这一段：点的是什么（「在卡片「挑一个时间」上点了「发邀请」」）。Agent 回了一整段时这一段升成正式的一轮，
-        /// 这句就是那一轮的问题；自动重试问的「做了吗」没有
-        var label: String?
-        var prose = ""
-        var cardIDs: [String] = []
-        /// 最后一次工具调用开始时已经写出来的正文：算过程（「我查一下明天两地的天气。」），不进结论
-        var cutText = ""
-        /// 这一轮跑完了（之后工具后面还是没字，就整段当结论）
-        var finished = false
-        /// Agent 发来的原文（带 tapkite 块）：记进对话记录，从记录重新打开时卡片照样出来
-        var raw = ""
-
-        /// 工具调用之后写的（结论那部分）
-        var after: String {
-            guard !cutText.isEmpty else { return prose }
-            if prose.hasPrefix(cutText) { return String(prose.dropFirst(cutText.count)) }
-            // 正文前面变了一点（收尾时末尾半个围栏露出来之类）：按相同的前缀切
-            var i = prose.startIndex, j = cutText.startIndex
-            while i < prose.endIndex, j < cutText.endIndex, prose[i] == cutText[j] {
-                i = prose.index(after: i)
-                j = cutText.index(after: j)
-            }
-            return String(prose[i...])
-        }
-    }
-    final class Interjection {
-        let text: String
-        /// Agent 接到这句以后说的第一段话（整段，到它接着去动手为止；边写边更新）
-        var reply: String?
-        /// 那段话说完了（Agent 接着去调工具了）：不再跟着后面写的字变
-        var replyDone = false
-        let cut: Bool
-        /// 长按说的、被接进这个正在跑的对话的：可以「改成新对话」
-        var splittable = false
-        init(text: String, cut: Bool) { self.text = text; self.cut = cut }
-    }
-    struct ToolInfo {
-        var title: String
-        var kind: AgentToolKind
-        var status: String
-    }
-
-    var question: String
-    let started = Date()
-    var ended: Date?
-    /// 运行中收到过 Agent 的东西（回放的旧轮次没有，不显示用时）
-    var live = false
-    /// 这一轮是在别的窗口长按接进来的（过程块第一行「接着问 · 带上了 …」+「改成新对话」）
-    var via: AgentRoundVia?
-    // 过程
-    var thought: AgentThoughtView?
-    var plan: AgentPlanView?
-    var steps: [AgentItemView] = []
-    var toolOrder: [String] = []
-    var toolInfo: [String: ToolInfo] = [:]
-    /// 子 Agent 里的每一步：按发起它的那一步（主 Agent 的一步）的 id 挂着，按先后（不在 steps / toolOrder 里，不算主 Agent 的步数）
-    var subSteps: [String: [AgentToolRow]] = [:]
-    /// 子 Agent 里的一步挂在哪一步下面（子 Agent 里又开的子 Agent 也挂在最外面那一步下面）
-    var subParent: [String: String] = [:]
-    var errors: [String] = []
-    var stopped = false
-    var cardPlan: [(id: String, title: String)] = []
-    /// 过程块点开 / 收起：nil = 没点过，照默认（在跑问题 / 插话时开着，Agent 过程中说的话看得见；跑完收起），见 AgentCardShell.processShown
-    var processOpen: Bool?
-    // 结论（每段的正文）
-    var segments: [Segment]
-    var interjections: [Interjection] = []
-    var interjectionsOpen = false
-    // 卡片
-    var order: [String] = []
-    var cards: [String: AICard] = [:]
-    var states: [String: AICardState] = [:]
-    var permIDs: [String] = []
-    var openUsed: String?
-    /// 上一轮带过来的卡（和上一轮是同一个 AICardState 对象）：没拍的决策卡在前、结果卡在后（你打字开的一轮最多 8 张），再是你拿回来的；
-    /// 卡片和状态也放在 cards / states 里，按钮、回报、账本照常按 id 找
-    var carried: [String] = []
-    /// 拍过板的卡又被更新：旧的过时，换成更正卡（id-fix）；之后 Agent 再报旧 id，就是在说那张更正卡
-    var alias: [String: String] = [:]
-    /// 卡片栏：手动选过的排法（nil = 没选过：结果卡到设置里的张数就自动摞起）、摞起时最上面那张（换轮时跟着带过来的卡一起过来，见 carry）
-    var railMode: AgentRailModel.Mode?
-    var pileTop: String?
-    /// 卡片夹：这一轮你点过的那一栏（nil = 没点过：有结果停在「现状」，还没有停在「计划」）
-    var folderTab: AgentFolderTab?
-    /// 「往前 N 轮」里这一轮那一项（做好的留着，内容没变不重做）
-    var historyCache: (key: String, item: AgentHistoryItem)?
-    /// 交回 Agent 的事做完后写的字（过程块标题；在做时的「发送中…」按还在办的那件现算）
-    var actionDone: String?
-    var actionReply: String?
-    // 一摞（要你拍板的 ≥ 2 张时叠起来，这一轮不在边做边报时才叠；叠过以后这一轮一直按一摞办，只剩 1 张时照常展开）
-    var deckOn = false
-    /// 一摞里的卡（最上面那张在前；确认类排前面，再按到的先后；「稍后」放到最后，撤销回到最上面）
-    var deckQueue: [String] = []
-    /// 拍过板的（「处理过 N 件」，按翻走的先后）
-    var deckRows: [AgentDeckRow] = []
-    /// 摊开了（全部整张排出来）
-    var deckSpread = false
-    /// 「处理过」里点开看原卡的那一行
-    var openRow: String?
-    /// 上一轮带过来、还没办完的「处理过」那几行的卡（只在「处理过」里，不当卡片排）
-    var rowCarried: [String] = []
-    /// 写作类要求、没有草稿卡时，结论行「插入到 <App>」插成什么样了（nil = 还没按）
-    var answerInsert: AgentAnswerInsertState?
-
-    init(question: String) {
-        self.question = question
-        segments = [Segment(kind: .question)]
-    }
-
-    var tools: [AgentToolRow] { steps.compactMap { $0 as? AgentToolRow } }
-
-    /// 结论：最近一段工具调用之后写的正文（之前写的是过程，放进过程块）；这一段跑完了工具后面还是没字，就整段当结论。
-    /// 没在运行时点的按钮，Agent 回的那句不算结论
-    var conclusion: String {
-        // 画布自检交回去改时回的那几句（「改好了」）不顶掉原来的结论；之前一句结论都没有时才用
-        for skipFix in [true, false] {
-            for s in segments.reversed() where s.kind != .canvasFix(idle: true) && !(skipFix && s.kind.isCanvasFix) {
-                // 卡片上点的按钮：Agent 只回一句的（「发出去了」）放在过程块里，不顶掉结论；回了一整段的（办完的结果、接下来怎么办）
-                // 就是新的结论 —— 原来那段说的是拍板之前的事（「有两条路…」），再留着就和卡片对不上了
-                if s.kind == .cardAction(idle: true), !Self.substantial(s.prose) { continue }
-                let a = s.after
-                if !a.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return a }
-                if s.finished && !s.prose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return s.prose }
-            }
-        }
-        return ""
-    }
-
-    /// 不只是一句话的回答（超过 80 个字，或者分了段）
-    static func substantial(_ prose: String) -> Bool {
-        let t = prose.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.count > 80 || t.contains("\n")
-    }
-
-    /// 这一段的过程那部分（最后一次工具调用之前写的）
-    var progress: String { segments.last?.cutText ?? "" }
-
-    var hasBusyCards: Bool { states.values.contains { !$0.busy.isEmpty } }
-
-    /// 这一轮的卡 + 带过来的卡（卡片栏的顺序；不含权限确认卡）
-    var allIDs: [String] { order + carried }
-
-    /// 卡片和状态（账本用；含带过来的、「处理过」里带过来的，不含权限确认卡）
-    var cardStates: [(AICard, AICardState)] { (allIDs + rowCarried).compactMap { id in cards[id].flatMap { c in states[id].map { (c, $0) } } } }
-
-    /// Agent 说的 id 现在指哪张（拍过板后更正了的，指更正卡）
-    func resolve(_ id: String) -> String {
-        var cur = id, n = 0
-        while let next = alias[cur], next != cur, n < 8 { cur = next; n += 1 }
-        return cur
-    }
-}
-
 // MARK: - 外壳
 
 final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
@@ -1186,6 +645,14 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         layer.add(spring, forKey: "pop")
     }
 
+    // 规则在 AgentReplyText / AgentRoundCarry / AgentInsertPhrases；这几个名字留着给测试和别处用
+    static func lastSentence(_ text: String) -> String? { AgentReplyText.lastSentence(text) }
+    static func carryCandidates(_ prev: AgentShellRound) -> [String] { AgentRoundCarry.carryCandidates(prev) }
+    static func carry(from rounds: [AgentShellRound], into r: AgentShellRound, all: Bool) { AgentRoundCarry.carry(from: rounds, into: r, all: all) }
+    static func leftBehind(_ rounds: [AgentShellRound]) -> [String] { AgentRoundCarry.leftBehind(rounds) }
+    static func isInsertCommand(_ text: String) -> Bool { AgentInsertPhrases.isInsertCommand(text) }
+    static func isWritingRequest(_ q: String) -> Bool { AgentInsertPhrases.isWritingRequest(q) }
+
     static func centeredScale(_ s: CGFloat, in layer: CALayer) -> CATransform3D { AIMotion.centered(s, in: layer) }
 
     // MARK: 轮次
@@ -1229,7 +696,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let r = AgentShellRound(question: t)
         settlePending(current)
         // 卡片上点按钮另开的、Agent 自己开的一轮：没换话题，卡全部带过去（你打字开的最多 8 张）
-        Self.carry(from: rounds, into: r, all: !byUser)
+        AgentRoundCarry.carry(from: rounds, into: r, all: !byUser)
         rounds.append(r)
         carryConfirms(into: r)
         // 阅读区里正读着、这一轮没带过来的那张（你打字开的一轮最多带 8 张）：拿到这一轮，不然它的按钮按不动
@@ -1278,63 +745,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         }
     }
 
-    /// 跨轮带卡（照稿里 carryOf / carryIn）：上一轮（含它带过来的）还在栏里的结果卡、还没拍的决策卡（权限确认卡不带），
-    /// 决策卡优先；状态是同一个对象。用过的、撤回的、过时的留在原来那轮（「往前 N 轮」里）。
-    /// all = 不是你打字开的一轮（卡片上点按钮另开的、Agent 自己开的）：全部带过去；你打字开的最多 8 张，留下的几张卡片栏里写
-    /// 「还有 N 张留在上一轮」，点了拿回来（bringBack）。从记录重新打开时，拿回来过的在开这一轮时就带上（AICardReplay.backInto）。
-    /// 挑哪几张用 AICardReplay.carryPick：只凭记录取卡（日报、设置页）照同一套规矩重放，两边带过去的一样。
-    /// rounds：到上一轮为止的所有轮（新一轮是第 rounds.count 轮）
-    static func carry(from rounds: [AgentShellRound], into r: AgentShellRound, all: Bool) {
-        guard let prev = rounds.last else { return }
-        let keep = AICardReplay.carryPick(carryCandidates(prev), all: all, card: { prev.cards[$0] }, state: { prev.states[$0] })
-        for id in keep {
-            r.cards[id] = prev.cards[id]
-            r.states[id] = prev.states[id]
-        }
-        r.carried = keep
-        for b in AICardReplay.backInto(rounds.count, rounds: rounds.map { x in (x.allIDs, { x.cards[$0] }, { x.states[$0] }) },
-                                       has: { r.cards[$0] != nil }) {
-            r.cards[b.id] = b.card
-            r.states[b.id] = b.state
-            r.carried.append(b.id)
-        }
-        // 一摞：还没办完的「处理过」那几行跟过来（待发的照常计时、在办的照常等回报）；办好了的留在上一轮。
-        // 一摞还在的话照样叠着、顺序照旧
-        let unfinished = prev.deckRows.filter { $0.phase != .done }
-        for row in unfinished where r.cards[row.id] == nil {
-            r.cards[row.id] = prev.cards[row.id]
-            r.states[row.id] = prev.states[row.id]
-            r.rowCarried.append(row.id)
-        }
-        r.deckRows = unfinished
-        r.deckQueue = prev.deckQueue.filter { keep.contains($0) }
-        r.deckOn = prev.deckOn && (!r.deckQueue.isEmpty || !unfinished.isEmpty)
-        // 眼前的排法也跟过来：手动选过的排法、摞起时翻到的那张、一摞摊开着没有。没在跑时点了卡片上交回 Agent 的按钮会马上另开一轮，
-        // 以前这几样留在上一轮，新一轮的摞起回到第一张——翻到第 7 张点了「采用」，卡片一下跳回第 1 张。这一轮新到的结果卡照旧放到最上面（liveArrived）
-        r.railMode = prev.railMode
-        if let top = prev.pileTop, keep.contains(top) { r.pileTop = top }
-        r.deckSpread = prev.deckSpread && r.deckOn && r.deckQueue.count >= 2
-    }
-
-    /// 上一轮里能带过去的那些（去掉权限确认卡和一摞里「处理过」的那几行，它们另外跟过来）
-    static func carryCandidates(_ prev: AgentShellRound) -> [String] {
-        let rowIDs = Set(prev.deckRows.map(\.id))
-        return prev.allIDs.filter { !prev.permIDs.contains($0) && !rowIDs.contains($0) }
-    }
-
     /// 你打字开的这一轮没带过来、留在上一轮的几张（还能带的、这一轮里没有的）：卡片栏写「还有 N 张留在上一轮」
-    var leftBehindIDs: [String] { Self.leftBehind(rounds) }
-
-    /// 最近那次你打字开的一轮没带过来的几张，眼前这一轮里还没有的。之后点卡片按钮另开的、Agent 自己开的几轮全部带过去，
-    /// 留下的那几张照样算（不然点一下「采用」，「还有 4 张留在上一轮」那一行就没了，那几张再也找不回来）
-    static func leftBehind(_ rounds: [AgentShellRound]) -> [String] {
-        guard let r = rounds.last else { return [] }
-        var j = rounds.count - 1
-        while j > 0, AICardReplay.notSaidByUser(rounds[j].question) { j -= 1 }
-        guard j >= 1 else { return [] }
-        let prev = rounds[j - 1]
-        return AICardReplay.leftBehind(carryCandidates(prev), card: { prev.cards[$0] }, state: { prev.states[$0] }, has: { r.cards[$0] != nil })
-    }
+    var leftBehindIDs: [String] { AgentRoundCarry.leftBehind(rounds) }
 
     /// 把更早的轮里的几张拿回到眼前这一轮（卡片栏「还有 N 张留在上一轮 · 拿回来」；设置页里按了这张卡上交回 Agent 的按钮）：
     /// 和带过来的一样排在这一轮的卡后面、状态是同一个对象，记下拿回到第几轮（重新打开时照样在这一轮）。
@@ -1399,7 +811,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         // 拿回到被换掉的那几轮的不再算（新的这一轮从头带）
         for x in rounds { for st in x.states.values where st.broughtBack.contains(where: { $0 >= index }) { st.broughtBack = st.broughtBack.filter { $0 < index } } }
         let r = AgentShellRound(question: t)
-        if let prev = rounds.last { settlePending(prev); Self.carry(from: rounds, into: r, all: false) }
+        if let prev = rounds.last { settlePending(prev); AgentRoundCarry.carry(from: rounds, into: r, all: false) }
         rounds.append(r)
         carryConfirms(into: r)
         resetLive()
@@ -1554,50 +966,11 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         switch seg.kind {
         case .interjection:
             // 插话下面写 Agent 接到这句以后说的第一段话（整段，边写边更新；它接着去调工具时定下来，见 cutProgress），证明它回应了、回应的是什么
-            if let it = r.interjections.last, !it.replyDone, let s = Self.replyText(seg.prose) { it.reply = s }
+            if let it = r.interjections.last, !it.replyDone, let s = AgentReplyText.replyText(seg.prose) { it.reply = s }
         case .cardAction(idle: true):
-            if let s = Self.firstSentence(seg.prose, complete: !final) { r.actionReply = s }
+            if let s = AgentReplyText.firstSentence(seg.prose, complete: !final) { r.actionReply = s }
         default: break
         }
-    }
-
-    /// 插话的回复：整段（去掉 Markdown 的粗体记号，不截断；过程块里长的先折起来、点开看全文）
-    static func replyText(_ text: String) -> String? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "**", with: "")
-        return t.isEmpty ? nil : t
-    }
-
-    /// 第一句（到句号 / 问号 / 叹号 / 换行）；complete = 句子写完了才算
-    static func firstSentence(_ text: String, complete: Bool) -> String? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return nil }
-        var out = ""
-        for ch in t {
-            if ch == "\n" { return out.isEmpty ? nil : clip(out) }
-            out.append(ch)
-            if "。！？!?；".contains(ch) { return clip(out) }
-        }
-        return complete ? nil : clip(out)
-    }
-
-    private static func clip(_ s: String) -> String {
-        let t = s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "**", with: "")
-        return t.count > 60 ? String(t.prefix(60)) + "…" : t
-    }
-
-    /// 最后一句（到句号 / 问号 / 叹号 / 分号 / 换行为止的最后一段）
-    static func lastSentence(_ text: String) -> String? {
-        var parts: [String] = [], cur = ""
-        for ch in text {
-            if ch == "\n" { parts.append(cur); cur = ""; continue }
-            cur.append(ch)
-            if "。！？!?；".contains(ch) { parts.append(cur); cur = "" }
-        }
-        parts.append(cur)
-        let last = parts.map { $0.trimmingCharacters(in: .whitespaces) }
-            .map { $0.hasPrefix("- ") || $0.hasPrefix("* ") ? String($0.dropFirst(2)) : $0 }
-            .last { !$0.isEmpty && $0 != "---" }
-        return last.map(clip)
     }
 
     /// 一次新的工具调用开始了：这一段到现在写出来的正文算过程 —— 新写的那部分记成过程里的一行，结论从这里往后算
@@ -1619,9 +992,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     /// 过程块运行中的灰字：Agent 动手前说的最后一句（插话的回复已经写在插话那行的不重复）
     private func progressLine(_ r: AgentShellRound) -> String? {
-        guard let s = Self.lastSentence(r.progress), !s.isEmpty else { return nil }
+        guard let s = AgentReplyText.lastSentence(r.progress), !s.isEmpty else { return nil }
         if let reply = r.interjections.last?.reply, case .interjection = r.segments.last?.kind,
-           reply == s || Self.replyText(r.progress) == reply { return nil }
+           reply == s || AgentReplyText.replyText(r.progress) == reply { return nil }
         return s
     }
 
@@ -2892,7 +2265,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 结论行的「插入到 <App>」：这一轮做完了、有字、这一轮没有草稿卡、问的是写作类要求、发起时在输入框上（精简卡不给）
     private func canInsertAnswer(_ r: AgentShellRound) -> Bool {
         guard insertTarget != nil, !running, !compact, r === current,
-              !r.conclusion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, Self.isWritingRequest(r.question) else { return false }
+              !r.conclusion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, AgentInsertPhrases.isWritingRequest(r.question) else { return false }
         return !r.order.contains { r.cards[$0]?.type == .draft }
     }
 
@@ -2958,7 +2331,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 输入胶囊里说的「插进去」「就这么回」：按最近那张草稿卡的插入（这一轮的从后往前，再是带过来的）；没有草稿卡、但结论行能插 → 整段插。
     /// 返回 false = 不是这句话 / 没有能插的（照常发给 Agent）
     func handleLocalCommand(_ text: String) -> Bool {
-        guard editingIndex == nil, !isClosing, Self.isInsertCommand(text) else { return false }
+        guard editingIndex == nil, !isClosing, AgentInsertPhrases.isInsertCommand(text) else { return false }
         let r = current
         for id in Array(r.order.reversed()) + r.carried {
             guard let c = r.cards[id], c.type == .draft, let st = r.states[id], st.dropped == nil, !st.stale,
@@ -2980,32 +2353,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             return true
         }
         return false
-    }
-
-    /// 「插进去」「就这么回」这类：去掉空白、标点和句末的语气词再比（不是这几句的照常发给 Agent）
-    static func isInsertCommand(_ text: String) -> Bool {
-        var t = text.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.punctuationCharacters.contains($0) && !CharacterSet.symbols.contains($0) }
-            .map(String.init).joined()
-        while let last = t.last, "吧啊呀哈了嘛呗".contains(last), t.count > 2 { t.removeLast() }
-        if t.hasPrefix("帮我") || t.hasPrefix("直接") { t.removeFirst(2) }
-        return insertPhrases.contains(t)
-    }
-
-    private static let insertPhrases: Set<String> = [
-        "插进去", "插进来", "插回去", "插入", "插上", "插上去", "插到输入框", "插到输入框里", "插进输入框", "插进输入框里",
-        "就这么回", "就这样回", "就这么回复", "就这样回复", "这么回", "就这么写", "就这样写", "就用这个回", "就这么发",
-    ]
-
-    /// 写作类要求（写 / 回 / 起草 / 翻译 / 改写…）：没用草稿卡时整段回答就算草稿（结论行给「插入到 <App>」）。
-    /// 「谁写的」「写了什么」「写在哪」这种问写的内容的不算
-    static func isWritingRequest(_ q: String) -> Bool {
-        let t = q.lowercased()
-        if t.range(of: #"写(?![的着了在过])"#, options: .regularExpression) != nil { return true }
-        let words = ["回复", "回一下", "回个", "回封", "回条", "回句", "回他", "回她", "回它", "回信", "回邮件", "回消息", "帮我回", "替我回", "怎么回",
-                     "起草", "草拟", "拟一", "拟个", "拟封", "翻译", "译成", "译为", "翻成", "改写", "重写", "润色", "缩写", "扩写",
-                     "改短", "改简", "措辞"]
-        if words.contains(where: { t.contains($0) }) { return true }
-        return t.range(of: #"\b(write|reply|respond|draft|translate|rewrite|rephrase|polish|compose)\b"#, options: .regularExpression) != nil
     }
 
     // MARK: 视图卡的画布（自检交回改、新版先查再换、桥、放大）
@@ -5202,7 +4549,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
         let c = r.conclusion
-        let one = Self.firstSentence(c, complete: false) ?? r.order.first.flatMap { r.cards[$0]?.title } ?? ""
+        let one = AgentReplyText.firstSentence(c, complete: false) ?? r.order.first.flatMap { r.cards[$0]?.title } ?? ""
         // 插过的话写在前面（「⤷ 你插话：…—— 回复」），再是结论
         let md = NSMutableAttributedString()
         for it in r.interjections {
@@ -5406,7 +4753,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                 let runningTool = r.toolOrder.last { AgentToolRow.isRunningStatus(r.toolInfo[$0]?.status ?? "") }
                 let step = (runningTool ?? r.toolOrder.last).flatMap { r.toolInfo[$0]?.title }
                     ?? r.thought?.text.split(whereSeparator: \.isNewline).last.map(String.init)
-                m.title = step.map { Self.clip($0) + (runningTool != nil || r.toolOrder.isEmpty ? "…" : "") } ?? "正在思考…"
+                m.title = step.map { AgentReplyText.clip($0) + (runningTool != nil || r.toolOrder.isEmpty ? "…" : "") } ?? "正在思考…"
                 m.sub = said ?? (r.toolOrder.isEmpty ? (r.thought == nil ? "刚开始" : "在想怎么做") : "第 \(r.toolOrder.count) 步")
                 // 点开着：眼前这一步写在最下面那行（live），标题不再重复
                 m.openTitle = "进行中"
@@ -6118,135 +5465,5 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if window.frame != ns { window.setFrame(ns, display: false) }   // 卡片栏是子窗口：会跟着挪，之后再按自己的位置放
         root.frame = NSRect(origin: .zero, size: ns.size)
         if relayoutRail, let r = lastRail, rail.window.parent != nil { rail.layout(x: r.x, top: r.top, height: r.height, animated: false) }
-    }
-}
-
-private extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
-}
-
-// MARK: - 中间一列左右边框上拖动改宽度的那条
-
-/// 看不见的一条（边框两边各 6pt）：指针停上去 / 拖着时边框上露出一小条白色把手，指针换成左右箭头；双击回到默认宽度。
-/// 窗口是透明的，完全透明的地方点击会穿透到下面的应用：铺一层看不见的底（和 AnswerWindow 不透明时一样 0.012）才接得到。
-/// 滚轮交给中间的滚动区（停在边上滚也照样滚）
-final class AgentResizeEdge: NSView {
-    /// 横着的一条（底边，拖动改高度）：指针是上下箭头，把手横着、跟着指针左右走
-    let horizontal: Bool
-    var onBegan: ((CGPoint) -> Void)?
-    var onMoved: ((CGPoint) -> Void)?
-    var onEnded: (() -> Void)?
-    var onReset: (() -> Void)?
-    weak var scrollTarget: NSView?
-
-    private let grip = CALayer()
-    private var tracking: NSTrackingArea?
-    private var hovering = false
-    private var active = false
-    private var dragging = false
-
-    init(horizontal: Bool = false) {
-        self.horizontal = horizontal
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 0.5, alpha: 0.012).cgColor
-        grip.backgroundColor = NSColor(white: 1, alpha: 0.6).cgColor
-        grip.cornerRadius = 1.5
-        grip.opacity = 0
-        layer?.addSublayer(grip)
-        setAccessibilityElement(false)
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) 未实现") }
-
-    override var isFlipped: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    private var cursor: NSCursor { horizontal ? .resizeUpDown : .resizeLeftRight }
-    /// 把手沿着这条边的位置（竖的看 y，横的看 x）
-    private func along(_ p: NSPoint) -> CGFloat { horizontal ? p.x : p.y }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let t = tracking { removeTrackingArea(t) }
-        let t = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
-                               owner: self, userInfo: nil)
-        addTrackingArea(t)
-        tracking = t
-    }
-
-    override func cursorUpdate(with event: NSEvent) { cursor.set() }
-
-    override func mouseEntered(with event: NSEvent) {
-        hovering = true
-        cursor.set()
-        showGrip(at: along(convert(event.locationInWindow, from: nil)))
-    }
-    override func mouseMoved(with event: NSEvent) {
-        guard hovering, !dragging else { return }
-        showGrip(at: along(convert(event.locationInWindow, from: nil)))
-    }
-    override func mouseExited(with event: NSEvent) {
-        hovering = false
-        guard !dragging, !active else { return }
-        hideGrip()
-        NSCursor.arrow.set()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { onReset?(); return }
-        dragging = true
-        onBegan?(ScreenGeometry.toCG(NSEvent.mouseLocation))
-    }
-    override func mouseDragged(with event: NSEvent) {
-        guard dragging else { return }
-        cursor.set()
-        onMoved?(ScreenGeometry.toCG(NSEvent.mouseLocation))
-    }
-    override func mouseUp(with event: NSEvent) {
-        guard dragging else { return }
-        dragging = false
-        onEnded?()
-        if !hovering { NSCursor.arrow.set() }
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        if let t = scrollTarget { t.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
-    }
-
-    /// 正在拖（鼠标或全屏层转来的触摸）：把手跟着指针 / 手指（CG）；松手收起
-    func setActive(_ on: Bool, at p: CGPoint?) {
-        active = on
-        if on, let p, let w = window {
-            showGrip(at: along(convert(w.convertPoint(fromScreen: ScreenGeometry.toNS(p)), from: nil)))
-        } else if !on && !hovering {
-            hideGrip()
-        }
-    }
-
-    private func showGrip(at pos: CGFloat) {
-        let h: CGFloat = 36
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if horizontal {
-            grip.frame = CGRect(x: min(max(0, pos - h / 2), max(0, bounds.width - h)), y: (bounds.height - 3) / 2, width: min(h, bounds.width), height: 3)
-        } else {
-            grip.frame = CGRect(x: (bounds.width - 3) / 2, y: min(max(0, pos - h / 2), max(0, bounds.height - h)), width: 3, height: min(h, bounds.height))
-        }
-        CATransaction.commit()
-        guard grip.opacity < 1 else { return }
-        let a = CABasicAnimation(keyPath: "opacity")
-        a.fromValue = grip.presentation()?.opacity ?? grip.opacity
-        a.duration = 0.12
-        grip.opacity = 1
-        grip.add(a, forKey: "fade")
-    }
-
-    private func hideGrip() {
-        guard grip.opacity > 0 else { return }
-        let a = CABasicAnimation(keyPath: "opacity")
-        a.fromValue = grip.presentation()?.opacity ?? grip.opacity
-        a.duration = 0.18
-        grip.opacity = 0
-        grip.add(a, forKey: "fade")
     }
 }

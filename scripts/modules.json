@@ -6,6 +6,13 @@
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
+        "AgentRoundCarry.swift",
+        "AgentReplyText.swift",
+        "AgentInsertRules.swift",
+        "AgentResizeEdge.swift",
+        "AgentShellRound.swift",
+        "AgentShellMetrics.swift",
+        "AgentCard.swift",
         "AgentFolder.swift",
         "AgentFolderModel.swift",
         "AgentHandoffReducer.swift",
@@ -233,6 +240,9 @@
     }
   },
   "domain": [
+    "AgentRoundCarry.swift",
+    "AgentReplyText.swift",
+    "AgentInsertRules.swift",
     "AICardModel.swift",
     "AICardProtocol.swift",
     "AIViewFlow.swift",
