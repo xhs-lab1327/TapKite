@@ -88,4 +88,14 @@ extension MemoryDream {
         DreamMaterials.prepare(plan, dir: dir, all: all, skip: skipApps)
     }
     static func prompt(dir: String, plan: DreamPlan, budget: DreamBudget) -> String { DreamPrompt.prompt(dir: dir, plan: plan, budget: budget) }
+
+    typealias DreamOutput = DreamHandback
+    static func gaps(plan: DreamPlan, output: String?, after: [String: Matter], memoryDir: URL = AgentMemory.memoryDir,
+                     budget: DreamBudget = DreamBudget()) -> [String] {
+        DreamFinishRules.gaps(plan: plan, output: output, after: after, budget: budget, chars: DreamMemoryFiles.counter(memoryDir))
+    }
+    static func uncheckedDue(plan: DreamPlan, checks: [String], after: [String: Matter]) -> [Matter] {
+        DreamFinishRules.uncheckedDue(plan: plan, checks: checks, after: after)
+    }
+    static func nudge(_ gaps: [String]) -> String { DreamFinishRules.nudge(gaps) }
 }
