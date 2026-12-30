@@ -22,7 +22,7 @@ case "$root/" in /private/tmp/*|/private/var/*)
 esac
 
 # 链接上面那个库的测试：Tests/<名字>/main.swift
-LINKED="WiringTests RouterTests ParserTests ExecutorTests VoiceTypingTests PointerHitTests PointerPressTests ComposerTests PermissionGuideTests
+LINKED="WiringTests AgentShellTests RouterTests ParserTests ExecutorTests VoiceTypingTests PointerHitTests PointerPressTests ComposerTests PermissionGuideTests
   RecordDriverTests CardProtocolTests RouteTests DreamTests MemoryPageTests TaskTests TaskToolTests TaskWatchTests
   AgentSessionsTests DailyPageTests TasksPageTests MenuChoiceTests UpdaterTests ACPTests ShelfTests UIBaseline DemosCompile"
 # 自己带脚本的测试：要取源码片段和替身一起编，或者用 node 跑

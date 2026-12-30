@@ -311,7 +311,7 @@ final class AgentShelf: AnswerPanelCard {
                     c.countdown = nil
                     continue
                 }
-                switch AgentShelfRules.timed(quiet: c.dock == .float && c.executingQuietly, now: now, idleSince: c.idleSince, replyAt: c.replyAt, timing) {
+                switch AgentShelfRules.timed(quiet: c.dock == .float && c.executingQuietly, now: now, idleSince: c.idleSince, replyAt: c.output.replyAt, timing) {
                 case .waiting(let left):
                     c.countdown = left
                 case .overdue:

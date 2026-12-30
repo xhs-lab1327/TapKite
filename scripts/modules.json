@@ -98,7 +98,48 @@
         "RecordDriveRules.swift",
         "RecordDriver.swift",
         "RecordHost.swift",
-        "TapKiteMCPServer.swift"
+        "TapKiteMCPServer.swift",
+        "AgentRecordReplay.swift",
+        "AgentTurnOutput.swift",
+        "AgentRoundFlow.swift",
+        "AgentCardPresses.swift",
+        "AgentCardCommands.swift",
+        "AgentCardDrag.swift",
+        "AgentColumnSizer.swift",
+        "AgentColumnRules.swift",
+        "AgentStickyCollapse.swift",
+        "AgentBlockStage.swift",
+        "AgentAttention.swift",
+        "AgentShelfStatusRules.swift",
+        "AgentRoundText.swift",
+        "AgentProcessContent.swift",
+        "AgentRailContent.swift",
+        "AgentFolderController.swift",
+        "AgentCapsuleController.swift",
+        "AgentCapsuleRules.swift",
+        "AgentQuestionEditor.swift",
+        "AgentPermissionCards.swift",
+        "AgentCarryBag.swift",
+        "AgentCarryPreview.swift",
+        "AgentCardNotes.swift",
+        "AgentLiveUpdates.swift",
+        "AgentDeckController.swift",
+        "AgentDeckRules.swift",
+        "AgentCardOpener.swift",
+        "AgentOpenRules.swift",
+        "AgentBlockRepair.swift",
+        "AgentCanvasController.swift",
+        "AgentInsertController.swift",
+        "AgentRoundCarry.swift",
+        "AgentReplyText.swift",
+        "AgentInsertRules.swift",
+        "AgentResizeEdge.swift",
+        "AgentShellRound.swift",
+        "AgentShellMetrics.swift",
+        "AgentCard.swift",
+        "AgentHandoffReducer.swift",
+        "AgentHandoffState.swift",
+        "AgentHandoffStore.swift"
       ],
       "tests": [
         "AnswerLogic",
@@ -113,7 +154,8 @@
         "MCPDiscovery",
         "DemosCompile",
         "WiringTests",
-        "UIBaseline"
+        "UIBaseline",
+        "AgentShellTests"
       ]
     },
     "Cards": {
@@ -529,12 +571,19 @@
     "TasksDisplay.swift",
     "TouchGestureRules.swift",
     "VoiceRules.swift",
-    "VoiceTypingRules.swift"
+    "VoiceTypingRules.swift",
+    "AgentColumnRules.swift",
+    "AgentShelfStatusRules.swift",
+    "AgentCapsuleRules.swift",
+    "AgentDeckRules.swift",
+    "AgentRoundCarry.swift",
+    "AgentReplyText.swift",
+    "AgentInsertRules.swift",
+    "AgentHandoffReducer.swift",
+    "AgentHandoffState.swift"
   ],
   "maxLines": 1500,
-  "legacyLines": {
-    "AgentCardShell.swift": 6503
-  },
+  "legacyLines": {},
   "legacyCross": {
     "Composer -> Conversation": [
       "AgentRouter",
