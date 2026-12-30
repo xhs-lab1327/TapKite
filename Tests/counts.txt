@@ -5,7 +5,7 @@ CardProtocolTests 784
 ComposerTests 236
 DailyPageTests 627
 DreamProtocol 263
-DreamTests 2223
+DreamTests 2289
 ExecutorTests 272
 LogPrivacy 3
 MCPDiscovery 21

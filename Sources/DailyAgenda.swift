@@ -6,8 +6,8 @@ struct DailyDecision {
     let title: String
 
     init?(record: ConversationRecord) {
-        let facts = MemoryDream.facts(record)
-        guard MemoryDream.nextAction(facts) == .decide else { return nil }
+        let facts = DreamFactRules.facts(record)
+        guard DreamFactRules.nextAction(facts) == .decide else { return nil }
         let decisions = DreamCards.extract(record).cards.filter(\.isDecision)
         if decisions.count == 1, let only = decisions.first, only.type == .choice,
            facts.undecided.count == 1, facts.deferred.isEmpty, !only.title.isEmpty, only.title.count <= 8,

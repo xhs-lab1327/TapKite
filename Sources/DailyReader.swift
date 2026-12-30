@@ -15,7 +15,7 @@ struct DailyReaderDocument {
 
     init(meta: ReportMeta, markdown: String?) {
         typealias L = DreamReportLayout
-        exclusionNotice = meta.kind == .daily ? MemoryDream.projectExclusionNotice(meta.unverifiedProjectSessions) : nil
+        exclusionNotice = meta.kind == .daily ? DreamProjectRules.projectExclusionNotice(meta.unverifiedProjectSessions) : nil
         let parts = DailyDisplay.docSections(markdown ?? "", kind: meta.kind)
         sections = parts + [DailyDisplay.notesSection(meta, id: parts.count)].compactMap { $0 }
         todo = parts.first { $0.layout == L.todo }

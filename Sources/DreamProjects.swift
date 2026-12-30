@@ -79,10 +79,10 @@ extension DreamReportLayout {
 
 // MARK: - 模型交回的 → 日报里的（TapKite 核对、兜底）
 
-extension MemoryDream {
+enum DreamProjectRules {
     /// 「停在哪」里 TapKite 凭记录定的那句（最后一轮没回完 / 被打断）；正常结束的为 nil
     static func projectStopFact(_ p: AgentProjectExcerpt) -> String? {
-        let said = p.lastRound.map { "你说「\(whole(MatterChat.plain($0.input)))」" } ?? "你说的那句"
+        let said = p.lastRound.map { "你说「\(DreamText.whole(MatterChat.plain($0.input)))」" } ?? "你说的那句"
         let more = p.otherCut > 0 ? "（另有 \(p.otherCut) 份会话也停在半路）" : ""
         switch p.ending {
         case .done: return nil
@@ -110,7 +110,7 @@ extension MemoryDream {
     /// 「其它项目的进展」每个项目：摘录里的项目（TapKite 排好的先后）配上模型交回的那条（按编号认，编号不对按名字认）。
     /// 做了什么：模型的过了把关才用，不然用最后一轮的回复；停在哪：最后一轮没回完 / 被打断由 TapKite 写，不然用模型的，没写用最后一轮。
     /// 事项：模型提的、事项真有的才留。不在摘录里的丢掉。漏了、补了、丢了什么都记进 notes（运行明细）
-    static func projectItems(_ given: [DreamOutput.Project], activity: AgentActivity?, after: [String: Matter], notes: inout [String]) -> [DreamProject] {
+    static func projectItems(_ given: [DreamHandback.Project], activity: AgentActivity?, after: [String: Matter], notes: inout [String]) -> [DreamProject] {
         guard let a = activity, !a.projects.isEmpty else {
             if !given.isEmpty { notes.append("其它项目的进展：交回了 \(given.count) 个项目，但这一轮没有摘录，没用上") }
             return []
@@ -127,12 +127,12 @@ extension MemoryDream {
             // 做了什么
             var did: String
             if let why = projectTalkProblem(g?.did) {
-                if let r = last?.reply, !r.isEmpty { did = "Agent 最后说：「\(whole(r))」" }
-                else if let r = last { did = "你最后说：「\(whole(r.input))」，Agent 没有文字回复" }
+                if let r = last?.reply, !r.isEmpty { did = "Agent 最后说：「\(DreamText.whole(r))」" }
+                else if let r = last { did = "你最后说：「\(DreamText.whole(r.input))」，Agent 没有文字回复" }
                 else { did = "有 \(p.rounds) 轮对话" }
                 notes.append(who + (g == nil ? "整理时没交回这个项目，做了什么用了最后一轮的回复" : "做了什么\(why)，用了最后一轮的回复"))
             } else {
-                did = whole(g!.did!)
+                did = DreamText.whole(g!.did!)
             }
             // 停在哪
             var stopped: String
@@ -140,10 +140,10 @@ extension MemoryDream {
                 stopped = fact
                 if let s = g?.stopped, !s.isEmpty, projectTalkProblem(s) == nil { notes.append(who + "停在哪按记录写的（最后一轮没收尾），没用整理写的") }
             } else if let why = projectTalkProblem(g?.stopped) {
-                stopped = last.map { "最后一轮你说「\(whole(MatterChat.plain($0.input)))」，Agent 回完了" } ?? "最后一轮回完了"
+                stopped = last.map { "最后一轮你说「\(DreamText.whole(MatterChat.plain($0.input)))」，Agent 回完了" } ?? "最后一轮回完了"
                 if g != nil { notes.append(who + "停在哪\(why)，按最后一轮写的") }
             } else {
-                stopped = whole(g!.stopped!)
+                stopped = DreamText.whole(g!.stopped!)
             }
             // 交付到哪一步：模型有依据才写；空话、太长的不用
             var delivery: String?
@@ -160,7 +160,7 @@ extension MemoryDream {
             // 等你定的：一件一句；空话、带路径命令、太长的不用，重复的去掉，最多列几件
             var asks: [String] = []
             for raw in g?.asks ?? [] {
-                let t = whole(raw)
+                let t = DreamText.whole(raw)
                 if let why = projectTalkProblem(t) { notes.append(who + "等你定的一件\(why)，没写"); continue }
                 if t.count > DreamReportLayout.askLength { notes.append(who + "等你定的一件太长（\(t.count) 字），没写"); continue }
                 if !asks.contains(t) { asks.append(t) }
@@ -229,15 +229,6 @@ extension MemoryDream {
         var out: [String] = []
         for r in c.known + skipped where !c.includes(project: r) && !out.contains(r) && !named.contains(where: { $0.contains(r) }) { out.append(r) }
         return out
-    }
-
-    /// 平时用的扫描：设置里关着为 nil（不读任何会话文件）。读到哪记在 ~/tapkite/.tapkite/agent-sessions.json（不在 git 里、整理那一轮写不到）
-    static func standardAgentScan() -> AgentScan? {
-        let c = AgentSessionsConfig.load()
-        guard c.enabled else { return nil }
-        let roots = AgentMemory.root == AgentMemory.realRoot ? [AgentMemory.realRoot] : [AgentMemory.realRoot, AgentMemory.root]
-        return AgentScan(sources: AgentSessions.sources(), config: c, exclusions: .standard(tapkiteRoots: roots),
-                         marks: AgentMarkStore(url: AgentMemory.metadata(in: AgentMemory.root).appendingPathComponent("agent-sessions.json")))
     }
 }
 

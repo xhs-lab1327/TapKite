@@ -65,8 +65,8 @@ compiler=(/usr/bin/swiftc -j 4 -Onone -swift-version 5 -target arm64-apple-macos
 common=(Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift
         Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift
         Sources/History.swift Sources/DesignSystem.swift)
-reports=(Sources/MemoryEvidence.swift Sources/Matters.swift Sources/DreamGuard.swift Sources/DreamReport.swift
-         Sources/MemoryDream.swift Sources/AgentSessions.swift Sources/DreamProjects.swift Sources/MarkdownText.swift)
+reports=(Sources/MemoryEvidence.swift Sources/Matters.swift Sources/Dream*.swift
+         Sources/MemoryDream*.swift Sources/AgentSession*.swift Sources/MarkdownText.swift)
 export_sample() {
     local suite="$1" target="$2"
     shift 2
@@ -78,7 +78,7 @@ export_sample DailyPageTests DAILY_PAGE_EXPORT_SAMPLE_DIR="$scratch/reports" "${
     -framework WebKit -framework MapKit Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift \
     Sources/AICanvasSandbox.swift Sources/AICardViews.swift Sources/RecordConversations.swift Sources/Daily*.swift
 export_sample MemoryPageTests TAPKITE_LIBRARY_FIXTURE_DIR="$scratch/library" "${reports[@]}" \
-    Sources/MemorySources.swift Sources/MemoryPage.swift
+    Sources/MemorySources.swift Sources/MemoryPage*.swift
 export_sample TasksPageTests TAPKITE_LIBRARY_FIXTURE_DIR="$scratch/library" \
     Sources/TaskStore.swift Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift \
     Sources/TaskRecovery.swift Sources/TasksDisplay.swift Sources/TasksPageRecords.swift Sources/TaskDetailView.swift Sources/TasksPage.swift

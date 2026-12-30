@@ -3,7 +3,7 @@
 // 不是人打的话按哪条规则滤掉了几条。用来核对解析有没有漏（某种 Agent 读了文件、轮数却是 0，就是没认对格式）。
 // 算进来的项目 = 这段时间里所有有会话的项目（TapKite 自己的、临时目录里的照样不算）；不改设置、不写 ~/tapkite，读到哪的记号写在临时目录里。
 //
-//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AgentSessions.swift Tests/AgentSessionsProbe/main.swift \
+//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AgentSession*.swift Tests/AgentSessionsProbe/main.swift \
 //     -o build/agent-sessions-probe && ./build/agent-sessions-probe
 //
 // 参数：
