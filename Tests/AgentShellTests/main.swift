@@ -263,5 +263,71 @@ do {
     check(d.hand("room") == nil && row("room")?.phase == .done && row("room")?.note == "改线上了", "撤回了：那一行当办完了，写原因")
 }
 
+section("AgentHandoffReducer：只看状态和要做的事")
+do {
+    typealias R = AgentHandoffReducer
+    let send = AICardAction(title: "发", kind: .agent)
+    var s = AgentHandoffState()
+    var facts = AgentHandoffFacts(cards: ["a": .init(title: "甲"), "b": .init(title: "乙")], retries: [2, 5])
+    func go(_ a: AgentHandoffAction) -> [AgentHandoffEffect] { R.reduce(&s, a, facts) }
+
+    check(go(.handedOff(cardId: "a", key: "a0", action: send, inDeck: false, at: 10)) == [.cancelTimer(.retry)], "交出去：没有要重试的，不定时")
+    _ = go(.handedOff(cardId: "b", key: "r2:0", action: send, inDeck: true, at: 11))
+    check(s.items.keys.sorted() == ["a", "b#r2:0"] && s.sorted.map(\.cardId) == ["a", "b"] && s.isBusy, "按回报 id 记着，按先后排")
+    check(s.find("b")?.key == "r2:0" && s.find("b#r2:0")?.cardId == "b" && s.find("b#r9:0") == nil && s.find("c") == nil, "回报只写卡片 id：算最近那件；写了哪一行的只认那一行")
+    check(go(.turnEnded(stopped: false, at: 20)).last == .startTimer(.retry, at: 22), "这一轮结束：2 秒后问")
+    check(s.items["a"]?.phase == .retry && s.items["b#r2:0"]?.phase == .retry, "两件都等着重试")
+    check(go(.retryDue(at: 21)) == [.startTimer(.retry, at: 22), .refresh], "没到点：什么都不问，接着等")
+    let asked = go(.retryDue(at: 22))
+    check(asked.count == 6 && asked.last == .refresh && asked[4] == .ask(s.sorted) && asked[3] == .cancelTimer(.retry), "到点：先改卡片、定好时，再发一条（\(asked.count)）")
+    check(s.sorted.map(\.tries) == [1, 1], "各算一次")
+    // 报了没成功：第 2 次等 5 秒；另一件办好了
+    check(go(.reported(target: "a", ok: false, reason: nil, at: 30)).last == .startTimer(.retry, at: 35) && s.items["a"]?.reason == "没成功", "没写原因：写「没成功」，第 2 次等 5 秒")
+    _ = go(.reported(target: "b#r2:0", ok: true, reason: nil, at: 31))
+    check(s.items["b#r2:0"] == nil, "办好了：拿掉")
+    facts.backgroundCount = 1
+    check(go(.retryDue(at: 35)) == [.startTimer(.retry, at: 40)] && s.items["a"]?.tries == 1, "后台还在跑：推 5 秒，不算次数")
+    facts.backgroundCount = 0
+    facts.connected = false
+    let lost = go(.retryDue(at: 40))
+    check(s.items["a"]?.phase == .failed && s.items["a"]?.tries == 2 && !lost.contains { if case .ask = $0 { return true } else { return false } }, "没连上：不发，算一次没成功")
+    check(go(.retryTapped(target: "a", at: 41)).isEmpty, "没连上时点「重试」：不动")
+    facts.connected = true
+    _ = go(.acknowledged(targets: ["a", "没有的"]))
+    check(s.items["a"]?.acknowledged == true && !s.isBusy, "点开看过")
+    check(go(.retryTapped(target: "a", at: 50)).suffix(3) == [.cancelTimer(.retry), .ask(s.sorted), .refresh] && s.items["a"]?.started == 50, "点「重试」：先定时再问，算最近按的")
+    facts.retries = []
+    _ = go(.turnEnded(stopped: false, at: 51))
+    check(s.items["a"]?.phase == .failed && s.items["a"]?.acknowledged == false, "又没成功：重新找你")
+
+    // 还在做
+    _ = go(.progressed(target: "a", note: "在弄", at: 60))
+    let id = s.items["a"]!.id
+    check(go(.turnEnded(stopped: false, at: 61)) == [.cancelTimer(.retry)] && s.items["a"]?.phase == .waiting, "说了还在做：这一轮结束不算没回报")
+    check(go(.progressTimedOut(id: id, idle: false, at: 60 + R.inProgressMax)).isEmpty, "15 分钟到了但还在跑：接着等")
+    _ = go(.progressed(target: "a", note: "还在弄", at: 100))
+    check(go(.progressTimedOut(id: id, idle: true, at: 60 + R.inProgressMax)).isEmpty, "中间又报过一次：从那次重新算")
+    let replaced = go(.handedOff(cardId: "a", key: "a0", action: send, inDeck: false, at: 110))
+    check(replaced.first == .cancelTimer(.progress(id)) && s.items["a"]?.id != id, "同一个按钮又交一次：旧的那件不等了")
+    _ = go(.progressed(target: "a", note: "在弄", at: 120))
+    check(go(.progressTimedOut(id: id, idle: true, at: 120 + R.inProgressMax)).isEmpty, "旧的那件的定时不算数")
+    check(go(.progressTimedOut(id: s.items["a"]!.id, idle: true, at: 120 + R.inProgressMax)).last == .refresh && s.items["a"]?.reason == "没回报", "15 分钟没再报：按没回报算")
+
+    // 后台都跑完了还没动静、停下、卡片没了、关掉
+    _ = go(.handedOff(cardId: "b", key: "a0", action: send, inDeck: true, at: 200))
+    check(go(.backgroundWentQuiet(at: 220)).last == .refresh && s.items["b"]?.phase == .failed, "后台跑完好一会没动静：按没回报算")
+    check(go(.backgroundWentQuiet(at: 221)).isEmpty, "没有在等的：什么都不做")
+    _ = go(.handedOff(cardId: "b", key: "a0", action: send, inDeck: true, at: 230))
+    _ = go(.turnEnded(stopped: true, at: 231))
+    check(s.items["b"]?.phase == .failed && s.items["b"]?.reason == "停下了", "一摞里的停下：留着，能重试")
+    check(go(.cardsChanged).isEmpty, "卡片没变：不动")
+    facts.cards["b"]?.withdrawn = "改线上了"
+    facts.cards["a"] = nil
+    let gone = go(.cardsChanged)
+    check(s.items.isEmpty && gone.contains { if case .card(_, .withdrawn(reason: "改线上了")) = $0 { return true } else { return false } }, "撤回了的写原因，找不到卡的直接拿掉")
+    check(go(.closed) == [.cancelTimer(.retry)] && go(.reported(target: "a", ok: true, reason: nil, at: 1)).isEmpty, "关掉：定时取消；没在等的回报不管")
+    check([0, 0.3, 1, 2.4, 10].map(R.secs) == ["0", "0.3", "1", "2", "10"], "秒数的写法")
+}
+
 print(failed == 0 ? "全部通过：\(passed) 项" : "失败 \(failed) 项（通过 \(passed) 项）")
 exit(failed == 0 ? 0 : 1)

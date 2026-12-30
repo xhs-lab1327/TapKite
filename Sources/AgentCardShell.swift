@@ -363,45 +363,6 @@ final class AgentDeckRow {
     }
 }
 
-/// 交回 Agent 的一件事（单张卡上点的，或一摞里并批交出去的）：等它按 id 回报；这一轮结束了还没回报、或者报了没成功，
-/// 2 / 5 / 10 秒后各自动问一次「做了吗？」，3 次都不行才标琥珀找你。晚到的回报照样认
-final class AgentHandoff {
-    enum Phase: Equatable {
-        /// 交出去了，等回报
-        case waiting
-        /// 没回报 / 没成功，等着自动重试（retryAt 到点再问）
-        case retry
-        /// 自动重试也用完了：琥珀，「重试」「改一下」
-        case failed
-    }
-    let cardId: String
-    let key: String
-    let action: AICardAction
-    /// 回报用的 id（AICardProtocol.statusTarget）
-    let target: String
-    /// 一摞里交出去的（「处理过」里那一行）；nil = 单张卡上点的
-    let row: AgentDeckRow?
-    /// Agent 报过「还在做」（progress）的时间：这一轮结束时不算没回报，接着等（最多等 inProgressMax）
-    var progressAt: CFTimeInterval?
-    var phase: Phase = .waiting
-    /// 自动重试了几次
-    var tries = 0
-    var reason: String?
-    var retryAt: CFTimeInterval = 0
-    /// 交出去（或点「重试」）的时间：过程块标题写最近按的那件
-    var started = CACurrentMediaTime()
-    /// 没成功以后你点开看过了：收起来不再为它闪琥珀（再没成功一次重新算）
-    var acknowledged = false
-
-    init(cardId: String, key: String, action: AICardAction, row: AgentDeckRow?) {
-        self.cardId = cardId
-        self.key = key
-        self.action = action
-        self.target = AICardProtocol.statusTarget(cardId: cardId, key: key)
-        self.row = row
-    }
-}
-
 // MARK: - 插入到发起时的输入框（阶段 5b，审阅页 #insert）
 
 /// 发起对话时手指下的输入框（长按落在可编辑的文本框上时有）：草稿卡的主按钮写「插入到 <app>」
@@ -683,7 +644,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     var isDismissable: Bool { !isPinned && !isActive && !isClosing }
     /// 运行中、等你确认、卡片上点的还在办、一摞里还有待发的 / 交回 Agent 的还没结果：点别处不收起
     var isActive: Bool {
-        running || !pending.isEmpty || current.hasBusyCards || batch != nil || handoffs.values.contains { $0.phase != .failed }
+        running || !pending.isEmpty || current.hasBusyCards || batch != nil || handoff.state.isBusy
     }
 
     // 对外回调
@@ -843,11 +804,11 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 指针被触摸藏起来了（随航点完，指针停在卡上不该算在操作）；启动时由 AppWiring 接上
     static var pointerHiddenByTouch: () -> Bool = { false }
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
-    private(set) var handoffs: [String: AgentHandoff] = [:]
+    var handoffs: [String: AgentHandoff] { handoff.state.items }
+    private(set) lazy var handoff = AgentHandoffStore(self)
     /// 一摞里待发的一批：5 秒撤销期，再拍一件计时重来（从第一件算最多 15 秒）
     private var batch: (rows: [AgentDeckRow], first: CFTimeInterval, due: CFTimeInterval, window: TimeInterval)?
     private var batchGen = 0
-    private var retryTimer: Timer?
     /// 交回 Agent 的隐藏消息（按先后，测试用；含【画布自检】）
     private(set) var sentLog: [String] = []
     // 视图卡的画布
@@ -935,7 +896,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if let o = scrollObserver { NotificationCenter.default.removeObserver(o) }
         if let o = linkObserver { NotificationCenter.default.removeObserver(o) }
         liveTimer?.invalidate()
-        retryTimer?.invalidate()
     }
 
     /// 同一份对话记录在别处点了 tapkite:// 按钮的通知（见 AICardLinkEvent）
@@ -1771,16 +1731,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             }
             noteReply(r, final: true)
             for i in r.segments.indices { r.segments[i].finished = true }
-            // 交回 Agent 的事：这一轮结束了还没回报 = 没确认，和报错一样 → 2 / 5 / 10 秒后自动问「做了吗」；停下了的不重试
-            // 后台还有东西在跑（Agent 把活放到后台就停下了，跑完它会自己接着做、再回报）：这不算「没回报」，接着等；
-            // 不然会连着问三次「做了吗」、标成没成功，而它其实正在做
-            let waitBackground = !backgroundTasks.isEmpty && !r.stopped
-            for h in handoffs.values.sorted(by: { $0.started < $1.started }) where h.phase == .waiting {
-                if r.stopped { stopHandoff(h) } else if waitBackground || h.progressAt != nil { continue } else { handoffFailed(h, reason: "没回报") }
-            }
-            if waitBackground, handoffs.values.contains(where: { $0.phase == .waiting }) {
-                Log.info("AI 卡片：这一轮结束了、交回去的还没回报，但后台还在跑 \(backgroundTasks.count) 件 → 接着等，不问「做了吗」")
-            }
+            handoff.send(.turnEnded(stopped: r.stopped, at: CACurrentMediaTime()))
             // 没交给谁等回报的（旧的路子）：照旧当作办完了
             let tracked = Set(handoffs.values.map { $0.cardId + "\u{1}" + $0.key })
             for (id, st) in r.states where !st.busy.isEmpty {
@@ -1938,11 +1889,11 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                 if noteBrokenBlock(raw: raw, reason: reason, in: r) { changed = true }
             }
         }
-        if changed { pruneHandoffs(); notifyStateChanged() }
+        if changed { handoff.send(.cardsChanged); notifyStateChanged() }
     }
 
     /// 交回 Agent 的事有回报了：按回报的 id 找到那张卡和那个按钮（和在等的那件）。办好了 → ✓（一摞里那一行绿一下；
-    /// 单张卡重试后才办好的飞进「用过的」）；没办成 → 在等的算一次失败，自动重试（见 handoffFailed）。晚到的照样认
+    /// 单张卡重试后才办好的飞进「用过的」）；没办成 → 在等的算一次失败，自动重试（见 AgentHandoffReducer）。晚到的照样认
     /// 用户在对话里把这张决策卡定了（没按按钮）：记成拍过板、存档进「用过的」。选项卡按 pick（从 1 数的序号 / 标题）记选了哪个，
     /// 别的卡记主按钮按过；什么都不发给 Agent（它自己已经照着做了）。已经拍过 / 在办 / 撤回 / 过时的不动
     @discardableResult
@@ -2003,38 +1954,16 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         return true
     }
 
-    /// 报了「还在做」以后最多再等多久（过了还没报 status、也没在跑、后台也没东西 → 按没回报处理）
-    static let inProgressMax: TimeInterval = 15 * 60
-
     /// 交回 Agent 的事还在做（progress）：卡片接着转圈、下面写这一句，这一轮结束也不问「做了吗」；已经标了没成功的拉回「在办」
     private func noteProgress(_ id: String, line: String?) -> Bool {
-        let (cid, key) = AICardProtocol.splitStatusTarget(id)
-        guard let st = rounds.last(where: { $0.states[cid] != nil })?.states[cid] else {
+        let (cid, _) = AICardProtocol.splitStatusTarget(id)
+        guard rounds.contains(where: { $0.states[cid] != nil }) else {
             Log.info("AI 卡片：progress 的 id「\(id)」找不到对应的卡")
             return false
         }
-        guard let h = handoffs[id] ?? (key == nil ? handoffs.values.filter({ $0.cardId == cid }).max { $0.started < $1.started } : nil) else { return false }
+        guard let h = handoff.state.find(id) else { return false }
         let text = line?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "还在做…"
-        h.progressAt = CACurrentMediaTime()
-        h.phase = .waiting
-        h.tries = 0
-        st.busy.insert(h.key)
-        st.failed = nil
-        st.failedKey = nil
-        st.retried = 0
-        st.talked = false
-        // 进展那句也记在卡上：一摞里拍过的那件，「处理过」那一行写着新的进展，点开看原卡时卡上也要有这一句（以前只写在那一行上）
-        if let row = h.row { row.phase = .sending; row.note = text }
-        st.retryNote = text
-        Log.info("AI 卡片：「\(rounds.last(where: { $0.cards[cid] != nil })?.cards[cid]?.title ?? cid)」Agent 说还在做（\(text)）→ 接着等，不问「做了吗」")
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.inProgressMax) { [weak self, weak h] in
-            guard let self, let h, !self.isClosing, h.phase == .waiting, let at = h.progressAt,
-                  CACurrentMediaTime() - at >= Self.inProgressMax - 1, !self.running, self.backgroundTasks.isEmpty,
-                  self.handoffs[h.target] === h else { return }
-            self.handoffFailed(h, reason: "没回报")
-            self.notifyStateChanged()
-            self.flush(animated: true)
-        }
+        handoff.send(.progressed(target: h.target, note: text, at: CACurrentMediaTime()))
         return true
     }
 
@@ -2044,14 +1973,14 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             Log.info("AI 卡片：回报的 id「\(id)」找不到对应的卡")
             return
         }
-        let h = handoffs[id] ?? (key == nil ? handoffs.values.filter { $0.cardId == cid }.max { $0.started < $1.started } : nil)
+        let h = handoff.state.find(id)
         var keys: Set<String> = h.map { Set([$0.key]) } ?? key.map { Set([$0]) } ?? st.busy.filter { !$0.hasPrefix("r") }
         if keys.isEmpty, key == nil, let last = lastPressed[cid] { keys = [last] }
         let text = line?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let row = h?.row ?? rounds.reversed().lazy.flatMap(\.deckRows).first { $0.id == cid && keys.contains($0.key) }
+        let row = rounds.reversed().lazy.flatMap(\.deckRows).first { $0.id == cid && keys.contains($0.key) }
         if ok {
             let wasRetried = h.map { $0.tries > 0 || $0.phase != .waiting } ?? false
-            if let h { dropHandoff(h) }
+            if let h { handoff.send(.reported(target: h.target, ok: true, reason: nil, at: CACurrentMediaTime())) }
             st.busy.subtract(keys)
             st.done.formUnion(keys)
             st.failed = nil
@@ -2077,12 +2006,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             }
         } else {
             let reason = text ?? "没成功"
-            if let h, h.phase == .waiting {
-                handoffFailed(h, reason: reason)
-            } else if let h {
-                // 已经在等重试 / 已经标了琥珀：只换原因
-                h.reason = reason
-                if h.phase == .failed { st.failed = reason }
+            if let h {
+                handoff.send(.reported(target: h.target, ok: false, reason: reason, at: CACurrentMediaTime()))
             } else {
                 // 没在等的（Agent 自己报的）：照旧直接标失败
                 st.busy.subtract(keys)
@@ -2572,7 +2497,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         case .deckUndo(let id):
             deckUndo(id)
         case .deckRetry(let id):
-            if let h = handoffs.values.first(where: { $0.row?.id == id && $0.phase == .failed }) { manualRetry(h) }
+            if let h = handoffs.values.first(where: { $0.inDeck && $0.cardId == id && $0.phase == .failed }) { handoff.send(.retryTapped(target: h.target, at: CACurrentMediaTime())) }
         case .deckRow(let id):
             r.openRow = r.openRow == id ? nil : id
             if r.openRow != nil { r.states[id]?.markSeen() }
@@ -2758,7 +2683,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         st.markSeen()
         // 自动重试用完了、点了琥珀的「重试」：先问 Agent 做了没有（不会做两遍）
         if st.failedKey == key, let h = handoffs[AICardProtocol.statusTarget(cardId: id, key: key)], h.phase == .failed {
-            manualRetry(h)
+            handoff.send(.retryTapped(target: h.target, at: CACurrentMediaTime()))
             return
         }
         // Agent 回报没带是哪个按钮时算到最近按的那个头上：只是去看的（打开、复制）不算
@@ -2790,7 +2715,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             if !key.hasPrefix("r") { st.failed = nil; st.failedKey = nil; st.retried = 0; st.retryNote = nil }   // 换了个按钮再交：之前那次的失败不再挂着
             r.actionDone = a.done
             r.actionReply = nil
-            handOff(id, key: key, action: a, row: nil)
+            handoff.send(.handedOff(cardId: id, key: key, action: a, inDeck: false, at: CACurrentMediaTime()))
             Log.info("AI 卡片：「\(card.title)」点了「\(a.title)」→ 交回 Agent")
             send(AICardProtocol.actionMessage(card: card, key: key, action: a, extra: toneExtra(card, st)), label: Self.actionLabel(card, a))
         case .open:
@@ -2820,7 +2745,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                 st.busy.insert(key)
                 st.done.remove(key)
                 r.actionDone = a.done
-                handOff(id, key: key, action: a, row: nil)
+                handoff.send(.handedOff(cardId: id, key: key, action: a, inDeck: false, at: CACurrentMediaTime()))
                 send(AICardProtocol.actionMessage(card: card, key: key, action: a), label: Self.actionLabel(card, a))
             }
             // 不同意：只在本地记一笔，下一轮账本里告诉 Agent
@@ -2835,7 +2760,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     }
 
     /// 发一条隐藏消息交回 Agent（新的一段：Agent 回的那句不当结论）
-    private func send(_ msg: String, label: String? = nil) {
+    func send(_ msg: String, label: String? = nil) {
         guard let out = onCardAction else { return }
         if !running, let label {
             // 没在跑的时候在卡片上点了按钮：马上另开一轮 —— 上一条回答进「往前 N 轮」（不再留在眼前，像是还没开始做），
@@ -3434,7 +3359,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             self.flushBatch()
         }
         rail.view(for: id)?.bounce(key: key)
-        Log.info("AI 卡片：一摞里「\(card.title)」点了「\(a.title)」→ 先放 \(Self.secs(b.window)) 秒，能撤销"
+        Log.info("AI 卡片：一摞里「\(card.title)」点了「\(a.title)」→ 先放 \(AgentHandoffReducer.secs(b.window)) 秒，能撤销"
                  + (b.rows.count > 1 ? "（和前面 \(b.rows.count - 1) 件并成一批，计时重来）" : ""))
         DispatchQueue.main.asyncAfter(deadline: .now() + timing.flip) { [weak self, weak row] in
             guard let self, let row, !row.shown, row.phase == .pending, st.deckPending == key, !self.isClosing else { return }
@@ -3529,7 +3454,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if !local.isEmpty { Log.info("AI 卡片：到点 → TapKite 本地办掉：\(local.joined(separator: "、"))") }
         if !items.isEmpty {
             if onCardAction != nil {
-                for row in sent { handOff(row.id, key: row.key, action: row.action, row: row) }
+                for row in sent { handoff.send(.handedOff(cardId: row.id, key: row.key, action: row.action, inDeck: true, at: CACurrentMediaTime())) }
                 current.actionDone = nil
                 current.actionReply = nil
                 Log.info("AI 卡片：到点 → 一条隐藏消息交给 Agent（\(items.count) 件）")
@@ -3566,172 +3491,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     /// 测试用：待发的那一批什么时候交出去、从第一件拍下算起
     var batchTimes: (first: CFTimeInterval, due: CFTimeInterval, count: Int)? { batch.map { ($0.first, $0.due, $0.rows.count) } }
-
-    // MARK: 交回 Agent：等回报、自动重试 3 次
-
-    /// 记下交回 Agent 的一件（同一个回报 id 之前那件不等了）
-    private func handOff(_ id: String, key: String, action a: AICardAction, row: AgentDeckRow?) {
-        let h = AgentHandoff(cardId: id, key: key, action: a, row: row)
-        handoffs[h.target] = h
-        scheduleRetryTimer()
-    }
-
-    private func dropHandoff(_ h: AgentHandoff) {
-        if handoffs[h.target] === h { handoffs[h.target] = nil }
-        scheduleRetryTimer()
-    }
-
-    /// 没回报（这一轮结束了）/ 报了没成功：还有次数就 2 / 5 / 10 秒后自动问「做了吗」（按钮 / 那一行照样转圈，一行小字）；
-    /// 用完了标琥珀：单张卡按钮「重试」+「改一下」，一摞里那一行琥珀 +「重试」「改一下」
-    private func handoffFailed(_ h: AgentHandoff, reason: String) {
-        guard let r = rounds.last(where: { $0.states[h.cardId] != nil }), let st = r.states[h.cardId], let card = r.cards[h.cardId] else {
-            dropHandoff(h)
-            return
-        }
-        h.reason = reason
-        if h.tries < timing.retries.count {
-            let w = timing.retries[h.tries]
-            h.phase = .retry
-            h.retryAt = CACurrentMediaTime() + w
-            st.busy.insert(h.key)
-            let note = reason + " · \(Self.secs(w)) 秒后自动重试"
-            if let row = h.row {
-                row.phase = .retrying
-                row.note = note
-            } else {
-                st.retryNote = note
-                bringBack(st, key: h.key)
-            }
-            Log.info("AI 卡片：「\(card.title)」\(reason) → \(Self.secs(w)) 秒后自动重试（第 \(h.tries + 1) 次）")
-        } else {
-            h.phase = .failed
-            h.acknowledged = false
-            st.busy.remove(h.key)
-            st.failed = reason
-            st.failedKey = h.key
-            st.retryNote = nil
-            st.retried = h.tries
-            if let row = h.row { row.phase = .failed; row.note = nil } else { bringBack(st, key: h.key) }
-            Log.info("AI 卡片：「\(card.title)」\(reason)" + (h.tries > 0 ? "，自动重试了 \(h.tries) 次还是不行" : "") + " → 标琥珀，等你决定")
-        }
-        scheduleRetryTimer()
-    }
-
-    /// 单张卡没办成：用过了也拿回来（按钮照样在原处转圈 / 变琥珀），办好了再飞回「用过的」
-    private func bringBack(_ st: AICardState, key: String) {
-        if st.usedAt != nil {
-            st.usedAt = nil
-            st.usedLine = nil
-        }
-        if let p = st.picked { st.selected = p.option; st.picked = nil } else if let p = Self.optionPair(key) { st.selected = p.option }
-    }
-
-    /// 停下了（■）：在等的不再重试 —— 单张卡按钮复原，一摞里那一行琥珀「停下了」
-    private func stopHandoff(_ h: AgentHandoff) {
-        guard let st = rounds.last(where: { $0.states[h.cardId] != nil })?.states[h.cardId] else { dropHandoff(h); return }
-        st.busy.remove(h.key)
-        st.retryNote = nil
-        if let row = h.row {
-            h.phase = .failed
-            h.reason = "停下了"
-            row.phase = .failed
-            st.failed = "停下了"
-            st.failedKey = h.key
-        } else {
-            dropHandoff(h)
-        }
-    }
-
-    /// 卡片撤回了 / 过时了：交回去的那件不再等、不再重试（一摞里那一行当办完了，写原因）
-    private func pruneHandoffs() {
-        for h in Array(handoffs.values) {
-            guard let st = rounds.last(where: { $0.states[h.cardId] != nil })?.states[h.cardId] else { dropHandoff(h); continue }
-            guard st.dropped != nil || st.stale else { continue }
-            st.busy.remove(h.key)
-            st.retryNote = nil
-            if let row = h.row {
-                row.phase = .done
-                row.note = st.dropped ?? st.staleNote ?? "后来有更正"
-            }
-            dropHandoff(h)
-        }
-    }
-
-    private func scheduleRetryTimer() {
-        retryTimer?.invalidate()
-        retryTimer = nil
-        guard !isClosing, let next = handoffs.values.filter({ $0.phase == .retry }).map(\.retryAt).min() else { return }
-        let t = Timer(timeInterval: max(0.01, next - CACurrentMediaTime()), repeats: false) { [weak self] _ in self?.fireRetries() }
-        RunLoop.main.add(t, forMode: .common)
-        retryTimer = t
-    }
-
-    /// 到点的自动重试：问 Agent「做了吗？没做就做；做了就只回报 status」（同时到点的几件合成一条）
-    private func fireRetries() {
-        retryTimer = nil
-        let now = CACurrentMediaTime()
-        // 后台还在跑：先不问，过 5 秒再看
-        if !backgroundTasks.isEmpty {
-            for h in handoffs.values where h.phase == .retry && h.retryAt <= now + 0.05 { h.retryAt = now + 5 }
-            scheduleRetryTimer()
-            return
-        }
-        var items: [(card: AICard, key: String, action: AICardAction)] = []
-        for h in handoffs.values.filter({ $0.phase == .retry && $0.retryAt <= now + 0.05 }).sorted(by: { $0.started < $1.started }) {
-            guard let r = rounds.last(where: { $0.states[h.cardId] != nil }), let card = r.cards[h.cardId], let st = r.states[h.cardId],
-                  st.dropped == nil, !st.stale else { dropHandoff(h); continue }
-            h.tries += 1
-            h.phase = .waiting
-            st.busy.insert(h.key)
-            let note = "自动重试第 \(h.tries) 次…"
-            if let row = h.row { row.phase = .sending; row.note = note } else { st.retryNote = note }
-            items.append((card, h.key, h.action))
-        }
-        if !items.isEmpty {
-            if onCardAction != nil {
-                Log.info("AI 卡片：自动重试 → 问 Agent「做了吗」（\(items.map { $0.card.title }.joined(separator: "、"))）")
-                send(AICardProtocol.retryMessage(items))
-            } else {
-                for it in items { if let h = handoffs[AICardProtocol.statusTarget(cardId: it.card.id, key: it.key)] { handoffFailed(h, reason: "还没连上 Agent") } }
-            }
-        }
-        scheduleRetryTimer()
-        notifyStateChanged()
-        flush(animated: true)
-    }
-
-    /// 点了「重试」（自动重试用完了以后）：重新数 3 次，先问做了没有
-    private func manualRetry(_ h: AgentHandoff) {
-        guard onCardAction != nil, let r = rounds.last(where: { $0.states[h.cardId] != nil }),
-              let card = r.cards[h.cardId], let st = r.states[h.cardId] else { return }
-        h.tries = 0
-        h.phase = .waiting
-        h.reason = nil
-        h.started = CACurrentMediaTime()
-        st.failed = nil
-        st.failedKey = nil
-        st.retried = 0
-        st.retryNote = nil
-        st.busy.insert(h.key)
-        if let row = h.row { row.phase = .sending; row.note = nil }
-        Log.info("AI 卡片：「\(card.title)」点了「重试」→ 先问 Agent 做了没有")
-        send(AICardProtocol.retryMessage([(card, h.key, h.action)]))
-        scheduleRetryTimer()
-        notifyStateChanged()
-        flush(animated: true)
-    }
-
-    /// 「2」「0.5」：重试提示里的秒数
-    static func secs(_ t: TimeInterval) -> String {
-        t >= 1 || t == 0 ? "\(Int(t.rounded()))" : String(format: "%.1f", t)
-    }
-
-    /// 单张卡上点的、交回 Agent 还在办的（最近按的那件）：过程块标题写它按钮上的「发送中…」
-    private func busyHandoff(_ r: AgentShellRound) -> AgentHandoff? {
-        handoffs.values.filter { h in
-            h.row == nil && h.phase != .failed && (r.states[h.cardId]?.busy.contains(h.key) ?? false)
-        }.max { $0.started < $1.started }
-    }
 
     /// 「用过的」那一行：选项卡写选了哪个 + 按钮做完的字，其它写按钮做完的字
     private func usedLine(_ c: AICard, key: String, action a: AICardAction) -> String {
@@ -4549,8 +4308,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         }
         liveTimer?.invalidate()
         liveTimer = nil
-        retryTimer?.invalidate()
-        retryTimer = nil
+        handoff.send(.closed)
         if let o = linkObserver { NotificationCenter.default.removeObserver(o); linkObserver = nil }
         batch = nil         // 关掉了：还在撤销期里的不交出去（会话也跟着关）
         batchGen += 1
@@ -4673,7 +4431,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         Self.copy(current.conclusion)
     }
 
-    private func notifyStateChanged() { onStateChanged?(self) }
+    func notifyStateChanged() { onStateChanged?(self) }
 
     // MARK: 命中（全屏层转来的触摸）
 
@@ -4981,7 +4739,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     /// 在干活：这一轮在跑、卡片上点的在办、一摞里有待发的、交回 Agent 的在等回报 / 等着重试
     var isWorking: Bool {
-        running || current.hasBusyCards || batch != nil || handoffs.values.contains { $0.phase != .failed } || !backgroundTasks.isEmpty
+        running || current.hasBusyCards || batch != nil || handoff.state.isBusy || !backgroundTasks.isEmpty
     }
 
     /// 有没发出去的：打了一半的字、带上的东西、卡片上的标注
@@ -4997,11 +4755,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if names.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
                 guard let self, !self.isClosing, !self.running, self.backgroundTasks.isEmpty else { return }
-                let waiting = self.handoffs.values.filter { $0.phase == .waiting }
-                guard !waiting.isEmpty else { return }
-                for h in waiting { self.handoffFailed(h, reason: "没回报") }
-                self.notifyStateChanged()
-                self.flush(animated: true)
+                self.handoff.send(.backgroundWentQuiet(at: CACurrentMediaTime()))
             }
         }
         conclusionKey = ""
@@ -5029,26 +4783,21 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 还没拍的板
     var undecidedCount: Int { undecidedStates.count }
 
-    /// 没成功的交回（琥珀「重试」）。你看到以后直接在对话里说了话的不算（talked：不再催，卡上的「重试」还在）
-    private var failedHandoffs: [AgentHandoff] {
-        handoffs.values.filter { h in
-            h.phase == .failed && !(rounds.last(where: { $0.states[h.cardId] != nil })?.states[h.cardId]?.talked ?? false)
-        }
-    }
-
     /// 交回 Agent 的、自动重试也没成功的
-    var failedCount: Int { failedHandoffs.count }
+    var failedCount: Int { handoff.failed.count }
 
     /// 你点开这段对话以后才有的（没拍的板、没成功的交回）：收着时只有这些让右上角闪琥珀；点开看过的还在、只是不再催
     private var newUndecidedCount: Int { undecidedStates.filter { !$0.acknowledged }.count }
-    private var newFailedCount: Int { failedHandoffs.filter { !$0.acknowledged }.count }
+    private var newFailedCount: Int { handoff.failed.filter { !$0.acknowledged }.count }
 
     /// 点开了这段对话：眼前没拍的板、没成功的交回都算你看过了，收起来以后不再为它们闪琥珀（换了新版 / 又没成功会重新算）。
     /// 等你确认的权限不算：Agent 卡在那儿等你，照样一直催
     func acknowledgeOutstanding() {
         var n = 0
         for st in undecidedStates where !st.acknowledged { st.ackVersion = st.version; n += 1 }
-        for h in failedHandoffs where !h.acknowledged { h.acknowledged = true; n += 1 }
+        let failed = handoff.failed.filter { !$0.acknowledged }.map(\.target)
+        handoff.send(.acknowledged(targets: failed))
+        n += failed.count
         guard n > 0 else { return }
         Log.info("AI 卡片：点开看过了，\(n) 件没拍板 / 没成功的收起来以后不再闪琥珀")
         notifyStateChanged()
@@ -5092,7 +4841,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 胶囊下面那行字（实时的这一步）和右边的小记号（照稿里 capStatus / capInd）
     func shelfStatus() -> AgentShelfStatus {
         let r = current
-        if let h = busyHandoff(r), !running { return .init(line: h.action.busy ?? (h.action.title + "…"), ind: "…") }
+        if let h = handoff.busy(in: r), !running { return .init(line: h.action.busy ?? (h.action.title + "…"), ind: "…") }
         if let pid = r.permIDs.first(where: { pending[$0] != nil }) {
             if pending[pid]?.trial == true, let c = r.cards[pid], !c.actions.contains(where: { $0.kind == .allow }) {
                 return .init(line: c.title, ind: "…")
@@ -5547,7 +5296,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// （接进来的一轮只留「接着问 · 带上了 …」+「改成新对话」那一行，见 AgentProcessModel.headless）
     private func processQuiet(_ r: AgentShellRound) -> Bool {
         guard !running, !r.hasBusyCards, doneTitle(r) == nil, r.plan == nil, r.interjections.isEmpty, r.steps.isEmpty,
-              r.deckRows.isEmpty, batch == nil, busyHandoff(r) == nil else { return false }
+              r.deckRows.isEmpty, batch == nil, handoff.busy(in: r) == nil else { return false }
         if r.permIDs.contains(where: { pending[$0] != nil }) { return false }
         if handoffs.values.contains(where: { $0.phase == .failed && r.states[$0.cardId] != nil }) { return false }
         return true
@@ -5606,10 +5355,10 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let pendingRows = r.deckRows.filter { $0.phase == .pending }.count
         let bgRows = r.deckRows.filter { $0.phase == .sending || $0.phase == .retrying }.count
         let failedHand = handoffs.values.filter { h in
-            h.phase == .failed && (h.row.map { row in r.deckRows.contains { $0 === row } } ?? (r.states[h.cardId] != nil))
+            h.phase == .failed && (h.inDeck ? r.deckRows.contains { $0.id == h.cardId && $0.key == h.key } : r.states[h.cardId] != nil)
         }
         let failedRows = r.deckRows.filter { $0.phase == .failed }.count
-        let failedN = failedRows + failedHand.filter { $0.row == nil }.count
+        let failedN = failedRows + failedHand.filter { !$0.inDeck }.count
         if let pid = waitingPerm, let c = r.cards[pid] {
             if pending[pid]?.trial == true, !c.actions.contains(where: { $0.kind == .allow }) {
                 m.title = c.title
@@ -5620,7 +5369,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                 m.sub = "确认后继续"
                 m.waiting = true
             }
-        } else if !questionRun, let h = busyHandoff(r) {
+        } else if !questionRun, let h = handoff.busy(in: r) {
             m.title = h.action.busy ?? (h.action.title + "…")
             m.sub = r.states[h.cardId]?.retryNote ?? "你在卡片上点的，交回 Agent 在做"
             m.spinning = true
@@ -5981,7 +5730,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             case .retrying: return row.note ?? "等着自动重试"
             case .done: return row.note ?? st?.statusLine ?? row.action.done ?? row.action.title
             case .failed:
-                let n = handoffs.values.first { $0.row === row }?.tries ?? 0
+                let n = handoffs.values.first { $0.inDeck && $0.cardId == row.id && $0.key == row.key }?.tries ?? 0
                 return (st?.failed ?? "没成功") + (n > 0 ? " · 自动重试了 \(n) 次" : "")
             }
         }
