@@ -24,7 +24,7 @@ RouterTests 49
 RouteTests 237
 TasksPageTests 301
 TaskTests 990
-TaskToolTests 588
+TaskToolTests 616
 TaskWatchTests 237
 UpdaterTests 19
 VoiceTypingTests 167

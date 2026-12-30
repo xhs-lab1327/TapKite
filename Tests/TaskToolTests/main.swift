@@ -6,7 +6,7 @@
 //   mkdir -p build && swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift \
 //     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift \
 //     Sources/History.swift Sources/TaskStore.swift Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift \
-//     Sources/TaskRecovery.swift Sources/TaskTools.swift Tests/TaskToolTests/main.swift -o build/task-tool-tests && ./build/task-tool-tests
+//     Sources/TaskRecovery.swift Sources/TaskToolArgs.swift Sources/TaskToolText.swift Sources/TaskTrial.swift Sources/TaskTools.swift Tests/TaskToolTests/main.swift -o build/task-tool-tests && ./build/task-tool-tests
 import Foundation
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -1170,6 +1170,12 @@ section("只等一次：参数、确认卡上写「等到一次就停 / 一直�
     check(((trigProps?["stop_after_hit"] as? [String: Any])?["description"] as? String)?.contains("等……的时候") == true, "参数说明里也写了")
 }
 
+/// 说法的函数在 TaskToolText；下面几条写在它还属于 TaskTools 的时候，照旧这么叫
+extension TaskTools {
+    static func when(_ d: Date, now: Date, calendar: Calendar) -> String { TaskToolText.when(d, now: now, calendar: calendar) }
+    static func whenSentence(_ t: TaskTrigger, now: Date, calendar: Calendar) -> String { TaskToolText.whenSentence(t, now: now, calendar: calendar) }
+}
+
 section("时间写法") {
     let now = date("2026-12-03 10:00")
     eq(TaskTools.when(date("2026-12-03 21:00"), now: now, calendar: sh), "今天 21:00", "今天")
@@ -1182,6 +1188,70 @@ section("时间写法") {
     eq(TaskTools.whenSentence(.weekly(weekdays: [1], hour: 9, minute: 0), now: now, calendar: sh), "每周一 09:00（下一次：12月7日 周一 09:00）", "每周")
 }
 
+section("参数变成整条任务：新建、只改写了的那几项、按 id 找") {
+    let now = date("2026-12-03 10:00"), here = UUID()
+    func made(_ a: [String: Any], here: UUID? = here, context: TaskContext? = nil) -> Result<TaskDraft, TaskToolError> {
+        TaskToolArgs.newTask(a, context: context, here: here, now: now, calendar: sh)
+    }
+    func ok(_ r: Result<TaskDraft, TaskToolError>) -> TaskDraft? { try? r.get() }
+    func bad(_ r: Result<TaskDraft, TaskToolError>) -> String? { if case .failure(let e) = r { return e.message } else { return nil } }
+    let daily: [String: Any] = ["kind": "daily", "time": "09:00"]
+
+    let plain = ok(made(["utterance": "看 issue", "trigger": daily]))
+    check(plain?.def.trigger == .daily(hour: 9, minute: 0) && plain?.def.created == now && plain?.script == nil, "时间、建的时刻")
+    check(plain?.def.permission == .readOnly && plain?.def.thread == .standard && plain?.def.origin == nil && plain?.def.context == nil, "没写的都按默认，空场景不记")
+    let full = ok(made(["utterance": "看 issue", "note": "仓库是 a/b", "summary": "看一遍", "trigger": daily, "grant": "可以直接回复", "thread": "origin", "when_busy": "wait"],
+                       context: TaskContext(app: "终端")))
+    check(full?.def.context?.app == "终端" && full?.def.context?.note == "仓库是 a/b" && full?.def.summary == "看一遍", "场景带着，说明写进去")
+    check(full?.def.permission == .granted("可以直接回复") && full?.def.origin == here && full?.def.busy == .wait, "放行了什么、发回哪份对话、忙时等着")
+    check(ok(made(["utterance": "看 issue", "trigger": daily, "when_busy": "wait"]))?.def.busy == .standard, "不发回对话：忙不忙的那一项不记")
+    eq(bad(made(["utterance": "看 issue", "trigger": daily, "thread": "origin"], here: nil)), TaskToolArgs.noOrigin, "没留记录：发不回来，当场说")
+    check(bad(made(["trigger": daily])) != nil && bad(made(["utterance": "看 issue"]))?.hasPrefix("缺 trigger") == true, "缺了必需的")
+    let watch = ok(made(["utterance": "盯着", "trigger": ["kind": "condition", "script": "echo 1", "every_minutes": 5]]))
+    check(watch?.script == "echo 1" && watch?.def.trigger.probe?.interval == 300, "条件任务带上脚本")
+
+    var old = full!.def
+    old.enabled = false
+    func edit(_ a: [String: Any], here: UUID? = here) -> Result<TaskDraft, TaskToolError> { TaskToolArgs.edited(old, by: a, here: here, now: now, calendar: sh) }
+    eq(ok(edit([:])), TaskDraft(def: old, script: nil), "什么都没写：一点不变")
+    var want = old
+    want.permission = .readOnly
+    eq(ok(edit(["grant": ""]))?.def, want, "收回放行，别的不动")
+    want = old; want.thread = .daily; want.origin = nil; want.busy = .standard
+    eq(ok(edit(["thread": "daily"]))?.def, want, "不再发回对话：是哪份、忙时怎么办都不留")
+    let other = UUID()
+    eq(ok(edit(["thread": "origin"], here: other))?.def.origin, other, "改成发回：记的是现在这份对话")
+    eq(bad(edit(["thread": "origin"], here: nil)), TaskToolArgs.noOrigin, "现在这份没留记录")
+    eq(ok(edit(["trigger": ["kind": "daily", "time": "10:00"]]))?.def.enabled, false, "停用着的改时间：还停着")
+    eq(ok(edit(["trigger": ["kind": "once", "at": "2026-12-03 21:00"]]))?.def.enabled, true, "改成一次性的新时间：重新启用")
+    want = old; want.context?.note = nil
+    eq(ok(edit(["note": ""]))?.def, want, "说明写空：去掉，场景留着")
+
+    let a = UUID(uuidString: "ABCD1234-0000-0000-0000-000000000001")!, b = UUID(uuidString: "ABCD5678-0000-0000-0000-000000000002")!
+    eq(TaskToolArgs.match(a.uuidString.lowercased(), in: [a, b]), .one(a), "写全，大小写不论")
+    eq(TaskToolArgs.match("abcd5", in: [a, b]), .one(b), "开头几位，只对上一条")
+    eq(TaskToolArgs.match("abcd", in: [a, b]), .many(2), "对上两条")
+    eq(TaskToolArgs.match("abc", in: [a]), .none, "不到 4 位不认")
+    eq(TaskToolArgs.match(UUID().uuidString, in: [a, b]), .none, "不在清单里")
+}
+
+section("试跑没成时回给 Agent 的话；用户的同意留多久、还能试几次") {
+    eq(TaskToolText.stopped("用户取消了试跑。", unsaved: "没有创建任务", creating: true, triesLeft: 0), "用户取消了试跑。没有创建任务。", "要重新问的不许诺再试")
+    let again = TaskToolText.stopped("没通过。", unsaved: "任务没改", creating: false, triesLeft: 2)
+    check(again.hasPrefix("没通过。任务没改。") && again.contains("通过就改好，不会再问用户（还能这样再试 2 次）"), "还能再试：说清几次")
+
+    let now = date("2026-12-03 10:00")
+    var c = TaskConsents()
+    check(!c.take("卡", now: now) && c.left("卡") == 0, "没同意过")
+    c.grant("卡", until: now.addingTimeInterval(60), tries: 2)
+    check(!c.take("别的卡", now: now), "只认同一张卡")
+    check(c.take("卡", now: now) && c.left("卡") == 1 && c.take("卡", now: now) && !c.take("卡", now: now), "能再试两次，用完为止")
+    c.grant("卡", until: now.addingTimeInterval(60), tries: 2)
+    check(!c.take("卡", now: now.addingTimeInterval(60)) && c.left("卡") == 0, "到点就过期")
+    c.grant("卡", until: now.addingTimeInterval(60), tries: 2)
+    c.clear("卡")
+    check(!c.take("卡", now: now), "取消过：同意作废")
+}
 
 section("结果放进哪份对话：建的时候默认不用写，用户提了才写；只改这一项也走确认卡") {
     let env = makeEnv("thread-tool", git: hasGit)

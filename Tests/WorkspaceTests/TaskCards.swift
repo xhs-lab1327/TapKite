@@ -7,14 +7,14 @@ extension WorkspaceChecks {
         let title = "下载文件夹有评审清单时提醒我"
         let def = TaskDefinition(utterance: title, trigger: .condition(TaskProbe(script: "check.sh", interval: 1800, stopAfterHit: true)), created: now,
                                  summary: "下载文件夹里出现评审清单时提醒你")
-        let req = TaskTools.request(title: "新建条件任务", rows: TaskTools.createRows(def, now: now, calendar: calendar), allow: "建这条任务", deny: "不建")
+        let req = TaskTools.request(title: "新建条件任务", rows: TaskToolText.createRows(def, now: now, calendar: calendar), allow: "建这条任务", deny: "不建")
         let timed = TaskDefinition(utterance: "行，这个事下周二我去出差的时候，顺带提醒我跟老周说一下", context: TaskContext(note: "给到时候那一轮看的长说明，不上卡"),
                                    trigger: .once(now.addingTimeInterval(5 * 86400)), created: now, summary: "提醒你当面和老周说报价单的事")
-        let timedReq = TaskTools.request(title: "新建定时任务", rows: TaskTools.createRows(timed, now: now, calendar: calendar), allow: "建这条任务", deny: "不建")
+        let timedReq = TaskTools.request(title: "新建定时任务", rows: TaskToolText.createRows(timed, now: now, calendar: calendar), allow: "建这条任务", deny: "不建")
         var later = def
         later.trigger = .condition(TaskProbe(script: "check.sh", interval: 600, stopAfterHit: true))
         later.permission = .granted("可以直接把清单挪到「评审」文件夹")
-        let updateReq = TaskTools.request(title: "修改任务", rows: TaskTools.updateRows(def, later, newScript: true, now: now, calendar: calendar),
+        let updateReq = TaskTools.request(title: "修改任务", rows: TaskToolText.updateRows(def, later, newScript: true, now: now, calendar: calendar),
                                           allow: "就这么改", deny: "不改")
         let running = TaskTools.runningTrialRequest()
         func inspect(_ c: AICard, name: String) throws {

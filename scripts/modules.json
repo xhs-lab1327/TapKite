@@ -89,7 +89,10 @@
         "TaskRecovery.swift",
         "TaskScheduler.swift",
         "TaskStore.swift",
+        "TaskToolArgs.swift",
+        "TaskToolText.swift",
         "TaskTools.swift",
+        "TaskTrial.swift",
         "TaskWatcher.swift",
         "TasksDisplay.swift",
         "TasksPage.swift",
@@ -247,6 +250,8 @@
     "PointerHit.swift",
     "RecordConversations.swift",
     "RecordDriveRules.swift",
+    "TaskToolArgs.swift",
+    "TaskToolText.swift",
     "TasksDisplay.swift"
   ],
   "maxLines": 1500,
@@ -268,7 +273,6 @@
     "HUD.swift": 1631,
     "MemoryDream.swift": 3282,
     "MemoryPage.swift": 2325,
-    "TaskTools.swift": 1513,
     "TouchLayer.swift": 2835,
     "VoiceTyping.swift": 2717
   },
