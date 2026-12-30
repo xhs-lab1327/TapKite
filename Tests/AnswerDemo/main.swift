@@ -225,7 +225,7 @@ func hasButton(_ label: String, in window: NSWindow) -> Bool {
 // ---- 卡片夹里点来点去：按清单顶上那格、按那一行（和用户走的是同一条路） ----
 /// 这张卡现在待在哪（等你拍板 / 现状 / 你拍板的 / 办完的 / 你关掉的 / 撤回的；nil = 清单里没有）
 func place(_ id: String, _ sh: AgentCardShell) -> AgentFolderSort.Place? {
-    sh.folderItems().first { $0.id == id }.map { AgentFolderSort.place($0.card, $0.state, used: $0.used, permission: $0.permission) }
+    sh.folder.folderItems().first { $0.id == id }.map { AgentFolderSort.place($0.card, $0.state, used: $0.used, permission: $0.permission) }
 }
 /// 换到某一栏（真的按顶上那格；只有一张卡时没有这三格）
 func showTab(_ t: AgentFolderTab, _ sh: AgentCardShell) {
@@ -239,7 +239,7 @@ func folderRow(_ id: String, _ sh: AgentCardShell) -> AgentFolderRowView? {
     return sh.rail.folder.rowView(id)
 }
 /// 这张卡是不是归在「之前几轮」（之前几轮带过来的、留下还能用的）
-func isEarlier(_ id: String, _ sh: AgentCardShell) -> Bool? { sh.folderItems().first { $0.id == id }?.earlier }
+func isEarlier(_ id: String, _ sh: AgentCardShell) -> Bool? { sh.folder.folderItems().first { $0.id == id }?.earlier }
 /// 清单里「现状」那一栏的行，从上到下
 func nowRows(_ sh: AgentCardShell) -> [String] { showTab(.now, sh); return sh.rail.folder.rowIDs }
 /// 那一行上的小字（「新」「在办」「第 2 版」……）
@@ -3326,7 +3326,7 @@ then(0.4) {
 then(0.4) {
     check(s4.rail.folder.readingID == "ht" && v4("ht") != nil && st4("ht")?.seenVersion == 2 && chip4("订酒店")?.unseen == false, "从计划小块跳过去：阅读区换成酒店卡，算看过")
     // 看过、现在没在读的更新：直接换，那一行标「刚更新」；再点开亮一下、说改了啥
-    s4.closeFolderReading()
+    s4.folder.closeFolderReading()
     s4.openInFolder("p3")
     say4(block(WX("9–13", "阴")))
 }
