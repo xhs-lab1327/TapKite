@@ -342,6 +342,14 @@
         "GestureSettings.swift",
         "Glow.swift",
         "HUD.swift",
+        "HUDCapsuleView.swift",
+        "HUDGlow.swift",
+        "HUDModel.swift",
+        "HUDPanel.swift",
+        "HUDRipple.swift",
+        "HUDSnapshots.swift",
+        "HUDSounds.swift",
+        "HUDStyle.swift",
         "MainThreadWatch.swift",
         "MarkdownText.swift",
         "UIText.swift",
@@ -415,8 +423,7 @@
     "AgentCardShell.swift": 6503,
     "AgentRail.swift": 2532,
     "AgentShelf.swift": 3021,
-    "AnswerPanel.swift": 2677,
-    "HUD.swift": 1631
+    "AnswerPanel.swift": 2677
   },
   "legacyCross": {
     "Composer -> Conversation": [

@@ -5,7 +5,7 @@
 //
 // 构建运行：
 // mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/AXSupport.swift \
-//   Sources/SpeechEngine.swift Sources/HUD.swift Sources/Glow.swift Tests/HUDDemo/main.swift -o build/hud-demo && ./build/hud-demo
+//   Sources/SpeechEngine.swift Sources/HUD*.swift Sources/Glow.swift Tests/HUDDemo/main.swift -o build/hud-demo && ./build/hud-demo
 import Cocoa
 
 setvbuf(stdout, nil, _IONBF, 0)
