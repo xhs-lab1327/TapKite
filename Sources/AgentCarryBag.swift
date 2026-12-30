@@ -46,7 +46,7 @@ final class AgentCarryBag {
         guard on != picking else { return }
         picking = on
         if on { shell.carryPreview.closePreview() }
-        shell.refreshCapsule()
+        shell.composer.refreshCapsule()
         if on { shell.capsule.focus(keepCaret: true) }      // 键盘留在卡片上：Esc 不指了；光标留在原处，指的那一处就插在那儿
     }
 
@@ -97,7 +97,7 @@ final class AgentCarryBag {
         guard added > 0 else { return 0 }
         Log.info("AI 卡片：带上 \(added) 个\(screenshot ? "截图" : "附件")（现在 \(carried.count) 样）")
         shell.touched()
-        shell.refreshCapsule()
+        shell.composer.refreshCapsule()
         return added
     }
 
@@ -108,14 +108,14 @@ final class AgentCarryBag {
         nextCarryID += 1
         carried.append(Carry(id: id, title: Self.carryPendingTitle, symbol: "ellipsis", pending: true, flying: flying))
         shell.touched()
-        shell.refreshCapsule()
+        shell.composer.refreshCapsule()
         return id
     }
 
     func revealCarried(_ id: Int) {
         guard let i = carried.firstIndex(where: { $0.id == id }), carried[i].flying else { return }
         carried[i].flying = false
-        shell.refreshCapsule()
+        shell.composer.refreshCapsule()
     }
 
     /// 那一处取到了（payload 为 nil = 没取到：去掉）。标签已经被 ✕ 掉的不管
@@ -123,7 +123,7 @@ final class AgentCarryBag {
         guard let i = carried.firstIndex(where: { $0.id == id }) else { return }
         guard let payload else {
             carried.remove(at: i)
-            shell.refreshCapsule()
+            shell.composer.refreshCapsule()
             return
         }
         carried[i].pending = false
@@ -131,7 +131,7 @@ final class AgentCarryBag {
         carried[i].symbol = "macwindow"
         carried[i].preview = preview
         carried[i].payload = payload
-        shell.refreshCapsule()
+        shell.composer.refreshCapsule()
     }
 
     /// 用户在输入框里删掉了（或剪走了）哪个小标签，就不带哪一样。光球还在路上的那一样标签还没出来，不算
@@ -175,7 +175,7 @@ final class AgentCarryBag {
         let ready = carried.filter { !$0.pending }
         guard !ready.isEmpty else { return ([], []) }
         carried.removeAll { !$0.pending }
-        shell.refreshCapsule()
+        shell.composer.refreshCapsule()
         return (ready.compactMap(\.payload), ready.compactMap(\.path))
     }
 

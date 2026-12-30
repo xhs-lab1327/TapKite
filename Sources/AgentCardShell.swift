@@ -108,10 +108,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     // 对外回调
     var onStop: (() -> Void)?
-    var onFollowUp: ((String) -> Void)? { didSet { refreshCapsule() } }
+    var onFollowUp: ((String) -> Void)? { didSet { composer.refreshCapsule() } }
     var sessionReady: (() -> Bool)?
-    var pendingReplacement = false { didSet { refreshCapsule() } }
-    private var canSubmit: Bool { !isClosing && onFollowUp != nil && sessionReady?() != false }
+    var pendingReplacement = false { didSet { composer.refreshCapsule() } }
     var onFollowUpVoice: (() -> Void)?
     var onFollowUpVoiceHold: ((Bool) -> Void)?
     var onFollowUpVoiceCancel: (() -> Void)?
@@ -158,10 +157,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private(set) var rounds: [AgentShellRound] = [AgentShellRound(question: "")]
     var current: AgentShellRound { rounds[rounds.count - 1] }
     private let stream = AICardStream()
-    private let ledger = AICardLedger()
     private var lastMessage: String?
     private(set) var running = false
-    private var stopping = false
+    var stopping = false
     var listening = false
     private var detailOpen = false
     private var historyOpen = false
@@ -198,8 +196,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private var conclusionKey = ""
     private var animUntil: CFTimeInterval = 0
     private var nextRowShown = false
-    /// 上次排的时候输入胶囊多高（字多了折行长高；变了就重排）
-    private var capsuleHeight = M.capsule
     private var scrollObserver: NSObjectProtocol?
     // 一摞 / 交回 Agent
     /// 一摞和交回 Agent 的几个时间（测试里调短）
@@ -224,6 +220,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var composer = AgentCapsuleController(self)
     private(set) lazy var editor = AgentQuestionEditor(self)
     private(set) lazy var permissions = AgentPermissionCards(self)
     private(set) lazy var bag = AgentCarryBag(self)
@@ -509,7 +506,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         conclusion.insertButton.onPress = { [weak self] in self?.touched(); self?.insert.insertAnswer() }
         conclusion.undoButton.onPress = { [weak self] in self?.touched(); self?.insert.undoAnswerInsert() }
 
-        capsule.onSubmit = { [weak self] text in self?.touched(); self?.submitFromCapsule(text) }
+        capsule.onSubmit = { [weak self] text in self?.touched(); self?.composer.submitFromCapsule(text) }
         capsule.onMorphTap = { [weak self] mode in
             guard let self else { return }
             self.touched()
@@ -518,7 +515,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             case .send:
                 let t = self.capsule.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !t.isEmpty || !self.bag.carried.isEmpty else { return }
-                self.submitFromCapsule(t)
+                self.composer.submitFromCapsule(t)
             case .stop: self.stop()
             }
         }
@@ -537,7 +534,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         capsule.onPick = { [weak self] in self?.bag.requestCarry(.pick) }
         capsule.onShot = { [weak self] in self?.bag.requestCarry(.shot) }
         capsule.onTokensChange = { [weak self] in self?.bag.tokensChanged() }
-        capsule.onTextChange = { [weak self] in self?.touched(); self?.carryPreview.closePreview(); self?.refreshCapsule() }      // 接着打字：预览收起
+        capsule.onTextChange = { [weak self] in self?.touched(); self?.carryPreview.closePreview(); self?.composer.refreshCapsule() }      // 接着打字：预览收起
         capsule.onTokenHover = { [weak self] id in self?.carryPreview.hoverToken(id) }
         capsule.onTokenClick = { [weak self] id in self?.carryPreview.clickToken(id) }
 
@@ -1752,7 +1749,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         guard !isClosing, on != listening else { return }
         listening = on
         touched()
-        refreshCapsule()
+        composer.refreshCapsule()
         scheduleFlush()
         // 重说的语音结束了：有字的话调用方紧接着 submitEdit；没有（没听到、没开始成、出错）就退出重说
         guard !on, editor.revoicing else { return }
@@ -1795,120 +1792,15 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     // MARK: 带上的东西：贴进来 / 截下来的图片和文件、指的地方
 
     /// 点了「指一处」/「截一块屏幕」，或按了它们的快捷键（见 handleCarryShortcut）。还没接上（会话没建好）时两个钮是淡的
-    var onCarryTool: ((AgentCarryBag.CarryTool) -> Void)? { didSet { refreshCapsule() } }
+    var onCarryTool: ((AgentCarryBag.CarryTool) -> Void)? { didSet { composer.refreshCapsule() } }
 
     // MARK: 小标签的预览：鼠标停在句子里的小标签上 / 点一下，看这一样到底带了什么（和字条一样的内容，见 CarryPreview.swift）
-
-    /// 接回失败后从记录重试，保留刚才在同一张卡里写下、尚未发送的内容。
-    func recoverInput(from previous: AgentCardShell) {
-        guard previous !== self, previous.isClosing, !isClosing,
-              let conversationKey, conversationKey == previous.conversationKey,
-              capsule.draft.length == 0, bag.carried.isEmpty, noteBook.notes.isEmpty else { return }
-        let draft = previous.editingIndex == nil ? previous.capsule.draft : previous.editor.draftBeforeEdit
-        bag.carried = previous.carried.filter { !$0.pending }
-        capsule.setDraft(draft)
-        bag.nextCarryID = max(bag.nextCarryID, (bag.carried.map(\.id).max() ?? 0) + 1)
-        noteBook.notes = previous.noteBook.filledNotes
-        refreshCapsule()
-        if !noteBook.notes.isEmpty { scheduleFlush() }
-    }
-
-    /// 指的那一处还在看时按了发送：正等着它
-    private var submitWaiting = false
-
-    private func submitFromCapsule(_ text: String, waited: Int = 0) {
-        guard canSubmit else { submitWaiting = false; refreshCapsule(); return }
-        if waited == 0, submitWaiting { return }
-        // 指的那一处还在看：等它一下（最多 2 秒），别话先发出去、东西落在后面
-        if editor.editingIndex == nil, bag.carried.contains(where: { $0.pending }), waited < 20 {
-            submitWaiting = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.submitFromCapsule(text, waited: waited + 1) }
-            return
-        }
-        submitWaiting = false
-        var text = text
-        // 句子里的小标签这时才换成字：等过的那一处取到了，编号才对得上
-        if editor.editingIndex == nil, !text.isEmpty { text = bag.composedText() }
-        if text.isEmpty {
-            // 只写了标注：照样发（标注那几行由调用方用 takeNoteLines 接在后面）；只带了东西：替你说一句
-            let ready = bag.carried.filter { !$0.pending }
-            if !ready.isEmpty && noteBook.filledNotes.isEmpty {
-                let files = ready.allSatisfy { $0.path != nil }
-                text = ready.count > 1 ? (files ? "看一下这几个附件" : "看一下这几样") : (files ? "看一下这个" : "看一下这里")
-            } else if noteBook.filledNotes.isEmpty { return }
-        }
-        capsule.setText("")
-        if editor.editingIndex != nil { if !text.isEmpty { editor.submitEdit(text) }; return }     // 改的是之前那句：空的不发（标注留着，随下一句）
-        if !text.isEmpty, handleLocalCommand(text) { return }      // 「插进去」「就这么回」：本地按插入，不发给 Agent
-        refreshCapsule()
-        onFollowUp?(text)
-    }
-
-    func hiddenContext(includeLedger: Bool) -> String? {
-        var parts: [String] = []
-        if !noteBook.sentNotes.isEmpty {
-            parts.append("【卡片标注】下面这句里「标注「…」」那几行是用户写在卡片上的：" + noteBook.sentNotes.map { "「\($0.title)」（id: \($0.id)）" }.joined(separator: "、") + "。")
-            noteBook.sentNotes = []
-        }
-        if includeLedger {
-            // 账本：这一轮的卡片（含带过来的；这一轮自己还没卡片时连上一轮的一起看），只报变了的
-            var list = current.cardStates
-            if current.order.isEmpty && rounds.count > 1 {
-                let seen = Set(list.map(\.0.id))
-                list = rounds[rounds.count - 2].cardStates.filter { !seen.contains($0.0.id) } + list
-            }
-            if let l = ledger.report(list) { parts.append(l) }
-            // 卡片栏里现在摆着的（这一轮的 + 带过来的）：每次带全，Agent 才知道要不要更新 / 撤回前面的
-            let r = current
-            let shown = r.allIDs.filter { !r.permIDs.contains($0) }.compactMap { id in r.cards[id].flatMap { c in r.states[id].map { (c, $0) } } }
-            if let inv = AICardLedger.inventory(shown.filter { $0.1.usedAt == nil }) { parts.append(inv) }
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: "\n")
-    }
 
     private func stop() {
         guard running, !stopping else { return }
         stopping = true
-        refreshCapsule()
+        composer.refreshCapsule()
         onStop?()
-    }
-
-    func refreshCapsule() {
-        bag.syncTokens()
-        let noted = noteBook.filledNotes
-        let mode: AgentInputCapsule.Mode = listening ? .rec : capsule.hasText || !bag.carried.isEmpty || !noted.isEmpty ? .send : running ? .stop : .mic
-        capsule.allowsEmptySubmit = !bag.carried.isEmpty || !noted.isEmpty
-        capsule.setMode(mode, running: running, stopping: stopping, canSubmit: canSubmit)
-        capsule.setTools(shown: bag.canCarry, full: bag.carryFull, picking: bag.picking, busy: listening || onCarryTool == nil, fullHelp: AgentCarryBag.carryFullHelp)
-        let placeholder: String
-        if listening { placeholder = editor.revoicing && editor.holdRevoice ? "松开发送，滑开取消" : "正在听…" }
-        else if editor.revoicing { placeholder = "说完再点一下发送" }
-        else if editor.editingIndex != nil { placeholder = "修改后发送…" }
-        else if bag.picking { placeholder = AgentCarryBag.pickPlaceholder }
-        else if !noted.isEmpty { placeholder = "补一句一起发，或直接发送" }
-        else if !bag.carried.isEmpty { placeholder = "说说要拿它做什么（直接发也行）" }
-        else if running { placeholder = "插话：按住说，或轻点输入" }
-        else if !permissions.pending.isEmpty { placeholder = "或者直接说你想怎么做" }
-        else if pendingReplacement { placeholder = "原会话未接回，发送时将附上原记录" }
-        else { placeholder = "接着问，或按住说话" }
-        capsule.setPlaceholder(placeholder)
-        // 输入框上面那排小标签：改之前那句时只有「修改这句」；否则标注了哪几张卡
-        var chips: [AgentInputCapsule.Chip] = []
-        if let k = editor.editingIndex {
-            let which = k == rounds.count - 1 ? "这句" : "第 \(k + 1) 句"
-            chips.append(.init(key: "edit", text: editor.revoicing ? "重说\(which)" : "修改\(which)", closeLabel: editor.revoicing ? "取消重说" : "取消修改"))
-        } else {
-            if !noted.isEmpty {
-                // 标注了哪几张卡：一张写标题，几张写「标注 2 张：A、B」（放不下省略，鼠标停上去看全的）
-                let titles = noted.map(\.title)
-                let text = titles.count == 1 ? "标注「\(titles[0])」" : "标注 \(titles.count) 张：" + titles.joined(separator: "、")
-                chips.append(.init(key: "notes", text: text, symbol: "square.and.pencil", closeLabel: "去掉标注", tip: text))
-            }
-            // 带上的东西不在这一排：是句子里的小标签（syncTokens）
-        }
-        capsule.setChips(chips)
-        // 字多了折行、标签占了地方：输入胶囊要的高度变了 → 重排（卡片跟着长高 / 变矮）
-        if capsule.fittingHeight(forWidth: columnWidth) != capsuleHeight { scheduleFlush(animated: true) }
     }
 
     // MARK: 关闭 / 键盘
@@ -1978,7 +1870,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if editor.editingIndex != nil { editor.cancelEdit(); return }
         if listening { onFollowUpVoiceCancel?(); return }
         if bag.picking { onCarryTool?(.pick); return }      // 正在指一处：不指了
-        if capsule.hasText { capsule.setText(""); refreshCapsule(); return }
+        if capsule.hasText { capsule.setText(""); composer.refreshCapsule(); return }
         if !noteBook.filledNotes.isEmpty { noteBook.clearNotes(); return }
         if detailOpen { toggleDetail(); return }
         userShelve()
@@ -2780,7 +2672,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         }
         // 写作类要求、没有草稿卡：结论行复制左边「插入到 <App>」（整段回答就是草稿）
         conclusion.setInsert(insert.answerInsertLook(r))
-        refreshCapsule()
+        composer.refreshCapsule()
         refreshCloseButton()
         // 精简卡也带输入胶囊（以前要先碰一下才有）；窗口照旧不抢键盘，点到胶囊那一下先变完整卡、再接焦点
         capsule.isHidden = false
@@ -3415,7 +3307,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let showNext = showsNextRow
         let nextH: CGFloat = showNext ? AgentNextWaitingBlock.height : 0
         let capH = capsule.fittingHeight(forWidth: W)
-        capsuleHeight = capH
+        composer.capsuleHeight = capH
         let bottomH = (showNext ? nextH + M.gap : 0) + capH
         let maxMid = max(80, maxTotal - M.row - bottomH - 2 * M.gap)
         let midH = min(midContent, maxMid)
@@ -3786,4 +3678,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func declinePermissions() { permissions.declinePermissions() }
     var editingIndex: Int? { editor.editingIndex }
     func submitEdit(_ text: String) { editor.submitEdit(text) }
+    func recoverInput(from previous: AgentCardShell) { composer.recoverInput(from: previous) }
+    func hiddenContext(includeLedger: Bool) -> String? { composer.hiddenContext(includeLedger: includeLedger) }
 }

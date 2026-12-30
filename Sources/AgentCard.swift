@@ -133,7 +133,7 @@ final class AgentCard {
     var canvasPreviewed: ((AICanvasSpec) -> Bool)? { get { impl.canvasPreviewed } set { impl.canvasPreviewed = newValue } }
     /// 发给 Agent 前要加在用户这句话前面的隐藏内容（用户看不见）：【卡片标注】这句里标注了哪几张卡（id；先调 takeNoteLines），
     /// includeLedger 时再带上【卡片状态】账本（接着问时带，插话不带）。在 appendUser 之前调用；取过就清掉
-    func hiddenContext(includeLedger: Bool) -> String? { impl.hiddenContext(includeLedger: includeLedger) }
+    func hiddenContext(includeLedger: Bool) -> String? { impl.composer.hiddenContext(includeLedger: includeLedger) }
     /// 输入胶囊右端的麦克风（点一下）
     var onFollowUpVoice: (() -> Void)? { get { impl.onFollowUpVoice } set { impl.onFollowUpVoice = newValue } }
     /// 按住麦克风 / 按住输入胶囊：true = 开始按住，false = 松开

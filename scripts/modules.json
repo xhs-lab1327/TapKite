@@ -6,6 +6,8 @@
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
+        "AgentCapsuleController.swift",
+        "AgentCapsuleRules.swift",
         "AgentQuestionEditor.swift",
         "AgentPermissionCards.swift",
         "AgentCarryBag.swift",
@@ -253,6 +255,7 @@
     }
   },
   "domain": [
+    "AgentCapsuleRules.swift",
     "AgentDeckRules.swift",
     "AgentRoundCarry.swift",
     "AgentReplyText.swift",

@@ -33,7 +33,7 @@ final class AgentCardNotes {
         }
         noteEditing = id
         Log.info("AI 卡片：在「\(c.title)」下面写标注")
-        shell.refreshCapsule()
+        shell.composer.refreshCapsule()
         shell.flush(animated: true)
         shell.rail.focusNote(id)
         // 刚排进来的那一块：窗口这一拍才排好位置，下一拍再拿一次键盘（第一次拿到了就什么也不变）
@@ -50,7 +50,7 @@ final class AgentCardNotes {
         switch ev {
         case .changed(let t):
             notes[i].text = t
-            shell.refreshCapsule()
+            shell.composer.refreshCapsule()
         case .commit(let t):
             notes[i].text = t
             finishNote(id)
@@ -62,7 +62,7 @@ final class AgentCardNotes {
             notes.remove(at: i)
             if noteEditing == id { noteEditing = nil; noteBefore = nil }
             Log.info("AI 卡片：去掉了一条标注（还有 \(notes.count) 条）")
-            shell.refreshCapsule()
+            shell.composer.refreshCapsule()
             shell.flush(animated: true)
         case .height:
             shell.scheduleFlush(animated: true)
@@ -77,7 +77,7 @@ final class AgentCardNotes {
         } else if let n = notes.first(where: { $0.id == id }) {
             Log.info("AI 卡片：「\(n.title)」的标注记下了（\(n.text.count) 字；一共 \(filledNotes.count) 条，下次发话一起带上）")
         }
-        shell.refreshCapsule()
+        shell.composer.refreshCapsule()
         shell.flush(animated: true)
     }
 
@@ -91,7 +91,7 @@ final class AgentCardNotes {
         }
         noteEditing = nil
         noteBefore = nil
-        shell.refreshCapsule()
+        shell.composer.refreshCapsule()
         shell.flush(animated: true)
         shell.capsule.focus()
     }
@@ -103,7 +103,7 @@ final class AgentCardNotes {
         noteEditing = nil
         noteBefore = nil
         Log.info("AI 卡片：标注全去掉了")
-        shell.refreshCapsule()
+        shell.composer.refreshCapsule()
         shell.flush(animated: true)
     }
 
@@ -117,7 +117,7 @@ final class AgentCardNotes {
         noteBefore = nil
         sentNotes = list.map { ($0.id, $0.title) }
         Log.info("AI 卡片：\(list.count) 条标注跟这句一起发（\(list.map(\.title).joined(separator: "、"))）")
-        shell.refreshCapsule()
+        shell.composer.refreshCapsule()
         shell.flush(animated: true)
         return list.map { "标注「\($0.title)」：" + $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n")
     }

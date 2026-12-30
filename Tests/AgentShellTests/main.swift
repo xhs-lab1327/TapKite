@@ -393,5 +393,36 @@ do {
     check(AgentDeckRules.undoWindow(first: 100, now: 120, timing: t).window == 0.05, "早就过了：马上交")
 }
 
+section("AgentCapsuleRules：输入胶囊写什么")
+do {
+    typealias C = AgentCapsuleRules
+    var f = AgentCapsuleFacts()
+    check(C.mode(f) == .mic && C.placeholder(f) == "接着问，或按住说话" && C.chips(f).isEmpty, "什么都没有：话筒")
+    f.pendingReplacement = true
+    check(C.placeholder(f) == "原会话未接回，发送时将附上原记录", "会话没接回")
+    f.waitingPermission = true
+    check(C.placeholder(f) == "或者直接说你想怎么做", "等你确认")
+    f.running = true
+    check(C.mode(f) == .stop && C.placeholder(f) == "插话：按住说，或轻点输入", "在跑：■")
+    f.carrying = true
+    check(C.mode(f) == .send && C.placeholder(f) == "说说要拿它做什么（直接发也行）", "带着东西：能直接发")
+    f.noted = ["行程"]
+    check(C.placeholder(f) == "补一句一起发，或直接发送" && C.chips(f).map(\.text) == ["标注「行程」"], "标注了一张：写标题")
+    f.noted = ["行程", "账单"]
+    check(C.chips(f).map(\.text) == ["标注 2 张：行程、账单"] && C.chips(f)[0].tip == "标注 2 张：行程、账单", "标注了两张")
+    f.picking = true
+    check(C.placeholder(f) == "点一下要带上的地方，Esc 取消", "正在指一处")
+    f.editing = 1; f.rounds = 3
+    check(C.placeholder(f) == "修改后发送…" && C.chips(f).map(\.text) == ["修改第 2 句"], "改之前那句：只有这一个标签")
+    f.rounds = 2; f.revoicing = true
+    check(C.placeholder(f) == "说完再点一下发送" && C.chips(f).map(\.text) == ["重说这句"] && C.chips(f)[0].closeLabel == "取消重说", "重说")
+    f.listening = true
+    check(C.mode(f) == .rec && C.placeholder(f) == "正在听…", "在听")
+    f.holdRevoice = true
+    check(C.placeholder(f) == "松开发送，滑开取消", "按住重说")
+    check([C.defaultText(count: 1, files: true), C.defaultText(count: 1, files: false), C.defaultText(count: 2, files: true), C.defaultText(count: 3, files: false)]
+        == ["看一下这个", "看一下这里", "看一下这几个附件", "看一下这几样"], "只带了东西：替你说一句")
+}
+
 print(failed == 0 ? "全部通过：\(passed) 项" : "失败 \(failed) 项（通过 \(passed) 项）")
 exit(failed == 0 ? 0 : 1)

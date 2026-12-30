@@ -6,7 +6,7 @@ t="$(mktemp -d /private/tmp/TapKiteAnswer.XXXXXXXX)"
 trap 'rm -rf "$t"' EXIT
 mkdir "$t/home" "$t/tmp"
 sources=(); for f in Core AnswerPanel AgentRouter ComposerModel CarryModel CarryPreview AICardModel AIViewSpec AICardProtocol AIViewCard AIViewFlow AIViewFlowView \
-  AICanvasSandbox AICardViews AgentCardBlocks AgentRail AgentFolderModel AgentFolder AgentCardShell AgentHandoffState AgentHandoffReducer AgentHandoffStore AgentCard AgentShellMetrics AgentShellRound AgentResizeEdge AgentInsertRules AgentReplyText AgentRoundCarry AgentInsertController AgentCanvasController AgentBlockRepair AgentOpenRules AgentCardOpener AgentDeckRules AgentDeckController AgentLiveUpdates AgentCardNotes AgentCarryPreview AgentCarryBag AgentPermissionCards AgentQuestionEditor AgentShelf DesignSystem \
+  AICanvasSandbox AICardViews AgentCardBlocks AgentRail AgentFolderModel AgentFolder AgentCardShell AgentHandoffState AgentHandoffReducer AgentHandoffStore AgentCard AgentShellMetrics AgentShellRound AgentResizeEdge AgentInsertRules AgentReplyText AgentRoundCarry AgentInsertController AgentCanvasController AgentBlockRepair AgentOpenRules AgentCardOpener AgentDeckRules AgentDeckController AgentLiveUpdates AgentCardNotes AgentCarryPreview AgentCarryBag AgentPermissionCards AgentQuestionEditor AgentCapsuleRules AgentCapsuleController AgentShelf DesignSystem \
   RecordConversations RecordDriveRules RecordDriver; do sources+=("Sources/$f.swift"); done
 swiftc -Onone -wmo -num-threads 4 -suppress-warnings -swift-version 5 -target arm64-apple-macos14.0 -framework WebKit -framework MapKit \
   "${sources[@]}" Tests/AnswerDemo/main.swift -o "$t/checks"
