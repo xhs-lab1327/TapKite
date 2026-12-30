@@ -9,18 +9,19 @@ final class Coordinator: TouchLayerDelegate {
     var currentAIService: () -> RewriteAgent? = { AIAgentSelector.effective }
 
     private let parser = CommandParser()
-    private(set) lazy var voice = VoiceSession(host: self)
+    private(set) lazy var voice = VoiceSession(host: self, speech: speech, hud: self.hud)
     private(set) lazy var ai = AIGestureSession(host: self)
     /// 对话（见 AgentConversations）和卡片上的「指一处」「截一块屏幕」
     private(set) lazy var conversations = AppWiring.conversations(self)
     private(set) lazy var carry = AppWiring.carry(self)
-    private(set) lazy var note = ComposerSession(host: self, desk: conversations.asks)
-    private lazy var dispatch = AskDispatch(asks: conversations.asks)
+    private(set) lazy var note = ComposerSession(host: self, desk: conversations.asks, composer: composer, hud: self.hud)
+    private lazy var dispatch = AskDispatch(asks: conversations.asks, hud: hud)
     /// 听 / 收尾时接住 esc
     private(set) lazy var escapeKey = EscKeyWatch(cancellable: { [unowned self] in voice.state.cancellable }, cancel: { [unowned self] in escapePressed() })
 
     private var hud: HUDController { .shared }
     private var composer: Composer { .shared }
+    private var speech: SpeechEngine { .shared }
 
     /// 没在听、没在执行（调试通道用）
     var isIdle: Bool { voice.state == .idle && ai.aiGesture == nil }
@@ -134,7 +135,7 @@ final class Coordinator: TouchLayerDelegate {
     }
 
     /// 长按成立之前先准备（见 VoiceWarmup）
-    private lazy var warmup = VoiceWarmup(idle: { [unowned self] in isIdle }, noteOpen: { [unowned self] in composer.isOpen },
+    private lazy var warmup = VoiceWarmup(speech: speech, idle: { [unowned self] in isIdle }, noteOpen: { [unowned self] in composer.isOpen },
                                           pressing: { TouchLayer.shared.pressInFlight })
 
     private func pressIntent(at p: CGPoint, _ intent: PressIntent) {

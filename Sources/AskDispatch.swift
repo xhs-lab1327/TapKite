@@ -32,9 +32,9 @@ final class AskDispatch {
     }
 
     private let asks: AgentAsks
-    private var hud: HUDController { .shared }
+    private let hud: HUDController
 
-    init(asks: AgentAsks) { self.asks = asks }
+    init(asks: AgentAsks, hud: HUDController) { self.asks = asks; self.hud = hud }
 
     /// AI：不在输入框 → 直接交给完整能力的 Agent；在输入框 → 先用快速模型判断「改写」还是「提问」（顺便判断接着哪个对话问）。
     /// 提问时按「接着问还是新开」（AgentRouter）决定进哪个对话：不在输入框里用本地规则；在输入框里用快速判断回的 route，没回 / 失败用本地规则

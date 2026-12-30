@@ -13,13 +13,14 @@ final class VoiceWarmup {
         /// 全屏层上的一指触摸：落在标题栏还是内容区，长按成立时才看
         case any
     }
-    private var speech: SpeechEngine { .shared }
+    private let speech: SpeechEngine
     /// 没在听、没在处理手势 / 字条开着 / 那一下还按着
     private let idle: () -> Bool
     private let noteOpen: () -> Bool
     private let pressing: () -> Bool
 
-    init(idle: @escaping () -> Bool, noteOpen: @escaping () -> Bool, pressing: @escaping () -> Bool) {
+    init(speech: SpeechEngine, idle: @escaping () -> Bool, noteOpen: @escaping () -> Bool, pressing: @escaping () -> Bool) {
+        self.speech = speech
         self.idle = idle
         self.noteOpen = noteOpen
         self.pressing = pressing

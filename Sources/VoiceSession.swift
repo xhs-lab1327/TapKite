@@ -56,10 +56,16 @@ final class VoiceSession {
     private var heldHint: String?
 
     private unowned let host: VoiceSessionHost
-    private var hud: HUDController { .shared }
-    private var speech: SpeechEngine { .shared }
+    /// 用到才取：提示浮层一建就会开窗口，别提前
+    private let makeHUD: () -> HUDController
+    private var hud: HUDController { makeHUD() }
+    private let speech: SpeechEngine
 
-    init(host: VoiceSessionHost) { self.host = host }
+    init(host: VoiceSessionHost, speech: SpeechEngine, hud: @autoclosure @escaping () -> HUDController) {
+        self.host = host
+        self.speech = speech
+        makeHUD = hud
+    }
 
     /// 接上识别和音量
     func connect() {

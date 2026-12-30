@@ -23,8 +23,10 @@ protocol ComposerSessionHost: AnyObject {
 final class ComposerSession {
     private unowned let host: ComposerSessionHost
     private let desk: AskDesk
-    private var composer: Composer { .shared }
-    private var hud: HUDController { .shared }
+    private let composer: Composer
+    /// 用到才取：提示浮层一建就会开窗口，别提前
+    private let makeHUD: () -> HUDController
+    private var hud: HUDController { makeHUD() }
 
     /// 字条记着的：这次用的 AI 服务；发出前在哪点一下把光标放回长按处的输入框
     struct ComposerOwner {
@@ -45,9 +47,11 @@ final class ComposerSession {
     /// 正在指一处时，唤起字条的那个修饰键按了一下把它取消了：什么时候。紧跟着的第二下（习惯性地连按了两下）不再进指一处
     private var pickTapCancelledAt: Date?
 
-    init(host: ComposerSessionHost, desk: AskDesk) {
+    init(host: ComposerSessionHost, desk: AskDesk, composer: Composer, hud: @autoclosure @escaping () -> HUDController) {
         self.host = host
         self.desk = desk
+        self.composer = composer
+        makeHUD = hud
     }
 
     /// 接上字条面板（话筒那几样是语音的事，由 Coordinator 接）

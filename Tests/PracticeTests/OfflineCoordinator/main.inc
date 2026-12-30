@@ -72,7 +72,6 @@ extension Coordinator {
     private var transcript: String { get { voice.transcript } set { voice.setTranscript(newValue) } }
     private var triggerTime: TimeInterval { get { voice.startedAt } set { voice.startedAt = newValue } }
     private var followUpCard: AgentCard? { voice.followUpCard as? AgentCard }
-    private var speech: SpeechEngine { .shared }
     private var aiScene: AppContext? { get { ai.aiScene } set { ai.setScene(newValue) } }
     private var aiScenePending: Bool { get { ai.aiScenePending } set { ai.setScenePending(newValue) } }
 
