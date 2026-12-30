@@ -325,6 +325,9 @@ do {
     facts.cards["a"] = nil
     let gone = go(.cardsChanged)
     check(s.items.isEmpty && gone.contains { if case .card(_, .withdrawn(reason: "改线上了")) = $0 { return true } else { return false } }, "撤回了的写原因，找不到卡的直接拿掉")
+    _ = go(.handedOff(cardId: "b", key: "a0", action: send, inDeck: false, at: 240))
+    facts.cards = [:]
+    check(go(.cardsChanged) == [.cancelTimer(.retry)] && s.items.isEmpty, "那张卡哪一轮都没有了：拿掉，定时也取消")
     check(go(.closed) == [.cancelTimer(.retry)] && go(.reported(target: "a", ok: true, reason: nil, at: 1)).isEmpty, "关掉：定时取消；没在等的回报不管")
     check([0, 0.3, 1, 2.4, 10].map(R.secs) == ["0", "0.3", "1", "2", "10"], "秒数的写法")
 }

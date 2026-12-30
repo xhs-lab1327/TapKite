@@ -76,6 +76,7 @@ enum AgentHandoffReducer {
 
         case .cardsChanged:
             // 交回去的那件不再等、不再重试（一摞里那一行当办完了，写原因）
+            let before = s.items.count
             var out: [AgentHandoffEffect] = []
             for h in s.sorted {
                 if let card = facts.cards[h.cardId] {
@@ -84,7 +85,7 @@ enum AgentHandoffReducer {
                 }
                 out += drop(h, &s)
             }
-            return out.isEmpty ? [] : out + retryTimer(s)
+            return s.items.count == before ? [] : out + retryTimer(s)
 
         case .acknowledged(let targets):
             for t in targets {
