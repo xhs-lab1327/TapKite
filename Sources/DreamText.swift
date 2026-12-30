@@ -20,6 +20,7 @@ enum DreamText {
 
     /// 压成一行、不截：写进日报的话（关键的话、今天的关键变化、做了什么、结果和收益……）都存全文，
     /// 长了由卡片和页面折起来、给「展开」，不在这里截成半句加一个点不开的省略号
+    /// 卡片上的字、文档里一件一行的全文、开头那几行关键的话也都用它
     static func whole(_ s: String) -> String {
         s.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
     }
