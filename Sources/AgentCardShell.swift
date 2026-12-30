@@ -103,7 +103,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     var isDismissable: Bool { !isPinned && !isActive && !isClosing }
     /// 运行中、等你确认、卡片上点的还在办、一摞里还有待发的 / 交回 Agent 的还没结果：点别处不收起
     var isActive: Bool {
-        running || !pending.isEmpty || current.hasBusyCards || deck.batch != nil || handoff.state.isBusy
+        running || !permissions.pending.isEmpty || current.hasBusyCards || deck.batch != nil || handoff.state.isBusy
     }
 
     // 对外回调
@@ -172,9 +172,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private var historyOpen = false
     private var historyExpanded: Int?
     private var historyKey = ""
-    /// round：确认卡现在在哪一轮（新开一轮时跟过去，carryConfirms）；origin：它是哪一轮问的（改掉 / 拆走那一轮时才作废）
-    private var pending: [String: (round: AgentShellRound, origin: AgentShellRound, completion: (String?) -> Void, reject: String?, keep: Bool, trial: Bool)] = [:]
-    private var permCount = 0
     private var modelInfo = ""
     private var placement: Placement = .below(.zero)
     private var anchor: CGPoint = .zero
@@ -232,6 +229,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var permissions = AgentPermissionCards(self)
     private(set) lazy var bag = AgentCarryBag(self)
     private(set) lazy var carryPreview = AgentCarryPreview(self)
     private(set) lazy var noteBook = AgentCardNotes(self)
@@ -296,7 +294,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private(set) var replyAt = AgentShelf.now()
     private(set) var toolAt: CFTimeInterval = 0
     /// 在干活、没在回答：这一轮在跑、上次出回答之后又用了工具、也没在等你确认权限（等你的时候你正被问着，不收走）
-    var executingQuietly: Bool { running && pending.isEmpty && toolAt >= replyAt }
+    var executingQuietly: Bool { running && permissions.pending.isEmpty && toolAt >= replyAt }
     let born = AgentShelf.now()
     let bundleID: String?
     /// 发起时手指下的窗口（点圆点时它亮一下边框）
@@ -659,7 +657,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         // 卡片上点按钮另开的、Agent 自己开的一轮：没换话题，卡全部带过去（你打字开的最多 8 张）
         AgentRoundCarry.carry(from: rounds, into: r, all: !byUser)
         rounds.append(r)
-        carryConfirms(into: r)
+        permissions.carryConfirms(into: r)
         // 阅读区里正读着、这一轮没带过来的那张（你打字开的一轮最多带 8 张）：拿到这一轮，不然它的按钮按不动
         if folderMode, let id = folderReading, r.cards[id] == nil { bringBack([id]) }
         live.resetLive()
@@ -669,41 +667,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         historyExpanded = nil
         swapQuestion = true
         flush(animated: true)
-    }
-
-    /// 还在等你点的确认卡（TapKite 自己问的：建 / 改 / 删自动任务、正在试跑）跟到新的一轮，照旧排在最上面、照旧算等你确认。
-    /// 卡片上的按钮、胶囊上的「等你确认」都只认眼前这一轮：出过一次——确认卡还等着，后台任务跑完 Agent 自己开了一轮，
-    /// 卡留在上一轮：清单里没有它，阅读区里那张的按钮是灰的，点不了（以前那种排法里是整张不见了）
-    private func carryConfirms(into r: AgentShellRound) {
-        func n(_ id: String) -> Int { Int(id.split(separator: "-").last ?? "") ?? 0 }
-        for id in pending.keys.sorted(by: { n($0) < n($1) }) {
-            guard let p = pending[id], p.round !== r, let c = p.round.cards[id], let st = p.round.states[id] else { continue }
-            p.round.permIDs.removeAll { $0 == id }
-            p.round.cards[id] = nil
-            p.round.states[id] = nil
-            r.cards[id] = c
-            r.states[id] = st
-            r.permIDs.append(id)
-            pending[id]?.round = r
-            Log.info("AI 卡片：确认卡「\(c.title)」还在等你点 → 跟到新的一轮")
-        }
-    }
-
-    /// 第 index 轮和之后的要去掉了：这几轮里问的确认作废；更早问的、跟到了这几轮里的不作废，先放回留下的最后一轮
-    private func voidConfirms(from index: Int) {
-        let gone = rounds[index...]
-        for (id, p) in pending where gone.contains(where: { $0 === p.round }) {
-            if index > 0, !gone.contains(where: { $0 === p.origin }), let c = p.round.cards[id], let st = p.round.states[id] {
-                let keep = rounds[index - 1]
-                keep.cards[id] = c
-                keep.states[id] = st
-                keep.permIDs.append(id)
-                pending[id]?.round = keep
-                continue
-            }
-            pending[id] = nil
-            p.completion(nil)
-        }
     }
 
     /// 你打字开的这一轮没带过来、留在上一轮的几张（还能带的、这一轮里没有的）：卡片栏写「还有 N 张留在上一轮」
@@ -766,7 +729,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         guard !isClosing, rounds.indices.contains(index), !t.isEmpty else { return }
         if editingIndex != nil { endEdit(restoreDraft: true) }
         // 被换掉的轮次里还在等确认的权限：一并作废（会话那边随后会被停止）
-        voidConfirms(from: index)
+        permissions.voidConfirms(from: index)
         deck.cancelBatch()       // 改了之前说的话：还在撤销期里的那几件不交出去了
         rounds.removeSubrange(index...)
         // 拿回到被换掉的那几轮的不再算（新的这一轮从头带）
@@ -774,7 +737,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let r = AgentShellRound(question: t)
         if let prev = rounds.last { live.settlePending(prev); AgentRoundCarry.carry(from: rounds, into: r, all: false) }
         rounds.append(r)
-        carryConfirms(into: r)
+        permissions.carryConfirms(into: r)
         live.resetLive()
         stream.reset()
         lastMessage = nil
@@ -790,7 +753,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func dropRounds(from index: Int) {
         guard !isClosing, index >= 1, index < rounds.count else { return }
         if editingIndex != nil { endEdit(restoreDraft: true) }
-        voidConfirms(from: index)
+        permissions.voidConfirms(from: index)
         deck.cancelBatch()
         rounds.removeSubrange(index...)
         live.resetLive()
@@ -1078,7 +1041,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             // 这一轮结束时会话已经把没答的权限请求取消了：确认卡也收起（晚到的回答会话那边会忽略）。
             // TapKite 自己问的那种（keep：建 / 改 / 删自动任务）不收：出过一次——Agent 等了 45 秒先回了话、说「在旁边的卡片上点一下确认」，
             // 6 秒后这一轮结束，卡被当成「已取消」收走，任务没建成，用户照着它说的去点已经点不了了
-            for id in r.permIDs where pending[id] != nil && pending[id]?.keep != true { resolvePermission(id, optionId: nil, line: "已取消") }
+            for id in r.permIDs where permissions.pending[id] != nil && permissions.pending[id]?.keep != true { permissions.resolvePermission(id, optionId: nil, line: "已取消") }
             for t in r.tools + r.subSteps.values.joined() where t.isRunning { t.markInterrupted() }
             for i in r.interjections where i.reply == nil && r.stopped { i.reply = "停下了" }
             // 做完了：要你点了 / 滑了才算看过（你自己停下的不算新东西）
@@ -1609,7 +1572,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         case .allow, .deny:
             st.done.insert(key)
             if r.permIDs.contains(id) {
-                resolvePermission(id, optionId: a.optionId, line: a.title)
+                permissions.resolvePermission(id, optionId: a.optionId, line: a.title)
             } else if a.kind == .allow, onCardAction != nil {
                 // Agent 自己报的确认卡：允许 = 交回 Agent 去做
                 st.busy.insert(key)
@@ -1780,69 +1743,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         guard !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-    }
-
-    // MARK: 权限 → 确认卡
-
-    @discardableResult
-    func askPermission(title: String, detail: String?, options: [(id: String, name: String, kind: String)],
-                       outlivesRound: Bool = false, trial: Bool = false, rows: [(key: String, value: String)] = [],
-                       completion: @escaping (String?) -> Void) -> ((String) -> Void)? {
-        guard !isClosing else { completion(nil); return nil }
-        permCount += 1
-        let id = "perm-\(permCount)"
-        var c = AICard(id: id, type: .confirm, title: title.isEmpty ? "需要你确认" : title)
-        c.note = trial && !options.contains(where: { $0.kind.hasPrefix("allow") }) ? "可取消" : "等你确认"
-        // 给了几行「键：值」的（建 / 改 / 删自动任务）排成两列；别的照原样放一段字
-        if !rows.isEmpty {
-            c.kv = rows.map { AICardKV(key: $0.key, value: $0.value) }
-        } else if let detail, !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            c.body = detail
-        }
-        var primaryUsed = false
-        c.actions = options.map { o in
-            let allow = o.kind.hasPrefix("allow")
-            let style: AICardActionStyle = trial ? .normal : (allow ? (primaryUsed ? .normal : .primary) : .tertiary)
-            if allow { primaryUsed = true }
-            return AICardAction(title: o.name, kind: allow ? .allow : .deny, style: style, done: allow ? "已允许" : "已拒绝", optionId: o.id)
-        }
-        if c.actions.isEmpty { c.actions = [AICardAction(title: "知道了", kind: .deny, style: .primary)] }
-        let r = current
-        r.cards[id] = c
-        r.states[id] = AICardState()
-        r.permIDs.append(id)
-        pending[id] = (r, r, completion, options.first { $0.kind == "reject_once" }?.id, outlivesRound, trial)
-        seen = false      // 等你确认：重新算一次没看过
-        Log.info("AI 卡片：权限确认 → 卡片栏的确认卡「\(c.title)」")
-        notifyStateChanged()
-        flush(animated: true)
-        guard trial else { return nil }
-        return { [weak self] line in
-            guard let self, self.pending[id]?.trial == true else { return }
-            self.resolvePermission(id, optionId: nil, line: line, ended: true)
-            self.flush(animated: true)
-        }
-    }
-
-    func declinePermissions() {
-        for id in pending.keys.sorted() {
-            resolvePermission(id, optionId: pending[id]?.reject, line: "已拒绝")
-        }
-        flush(animated: true)
-    }
-
-    private func resolvePermission(_ id: String, optionId: String?, line: String, ended: Bool = false) {
-        guard let p = pending.removeValue(forKey: id), let st = p.round.states[id], let c = p.round.cards[id] else { return }
-        let allowed = c.actions.first { $0.optionId == optionId && optionId != nil }?.kind == .allow
-        st.usedAt = Date()
-        st.usedLine = line
-        // 过程里记一行（展开每一步时看得到）
-        let note = ended ? AgentNoteView(style: .info, text: line) :
-            AgentNoteView(style: allowed ? .allowed : .denied, text: (allowed ? "已允许（\(line)）：" : optionId == nil ? "已取消：" : "已拒绝（\(line)）：") + c.title)
-        p.round.steps.append(note)
-        p.completion(optionId)
-        DispatchQueue.main.asyncAfter(deadline: .now() + M.usedDelay + 0.02) { [weak self] in self?.flush(animated: true) }
-        notifyStateChanged()
     }
 
     // MARK: 修改 / 重说
@@ -2043,7 +1943,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         else if !noted.isEmpty { placeholder = "补一句一起发，或直接发送" }
         else if !bag.carried.isEmpty { placeholder = "说说要拿它做什么（直接发也行）" }
         else if running { placeholder = "插话：按住说，或轻点输入" }
-        else if !pending.isEmpty { placeholder = "或者直接说你想怎么做" }
+        else if !permissions.pending.isEmpty { placeholder = "或者直接说你想怎么做" }
         else if pendingReplacement { placeholder = "原会话未接回，发送时将附上原记录" }
         else { placeholder = "接着问，或按住说话" }
         capsule.setPlaceholder(placeholder)
@@ -2081,8 +1981,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if let o = linkObserver { NotificationCenter.default.removeObserver(o); linkObserver = nil }
         deck.batch = nil         // 关掉了：还在撤销期里的不交出去（会话也跟着关）
         deck.batchGen += 1
-        let waiting = pending
-        pending.removeAll()
+        let waiting = permissions.pending
+        permissions.pending.removeAll()
         for (_, p) in waiting { p.completion(nil) }   // 待确认的权限一律回调 nil
         if !closeNotified {
             closeNotified = true
@@ -2126,7 +2026,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// ESC：开着小标签的预览 → 收起预览；正在写标注 → 不写了；正在修改 / 重说 → 取消；语音追问中 → 停掉不发；输入框有字 → 清空；有标注 → 全去掉；
     /// 点开的问题全文 → 收起；否则关闭卡片
     func handleEscape() {
-        if cancelTrialCards() { return }
+        if permissions.cancelTrialCards() { return }
         if enlarge?.isOpen == true { enlarge?.close(); return }
         if carryPreview.previewID != nil { carryPreview.closePreview(); return }      // 开着小标签的预览：先收它
         if let id = noteBook.noteEditing { noteBook.cancelNote(id); return }
@@ -2139,15 +2039,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         userShelve()
     }
 
-    /// 试跑中按 Esc 停止。普通权限的收起和关闭沿用原来的行为。
-    @discardableResult private func cancelTrialCards() -> Bool {
-        let trials = pending.compactMap { $0.value.trial ? $0.key : nil }
-        for id in trials { resolvePermission(id, optionId: pending[id]?.reject, line: "已取消") }
-        if !trials.isEmpty { flush(animated: true) }
-        return !trials.isEmpty
-    }
-
-    func handleCloseShortcut() { cancelTrialCards(); userShelve() }
+    func handleCloseShortcut() { permissions.cancelTrialCards(); userShelve() }
 
     /// 「–」/ Esc / ⌘W：收到右上角（任务照跑，做没做完都行）；没有胶囊架（规矩关着）时关闭
     func userShelve() {
@@ -2574,11 +2466,11 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     }
 
     /// 要你动手（右上角闪琥珀、收着时自己展开）：等你确认的权限，你点开以后才有的没拍的板、没成功的交回
-    var needsYou: Bool { !pending.isEmpty || newUndecidedCount > 0 || newFailedCount > 0 }
+    var needsYou: Bool { !permissions.pending.isEmpty || newUndecidedCount > 0 || newFailedCount > 0 }
 
     /// 还有没办完的（点别处 / 开新对话时不关，收到右上角；不归档）：看过没拍的板、没成功的交回也算
     var hasOutstanding: Bool {
-        isWorking || !pending.isEmpty || undecidedCount > 0 || failedCount > 0 || current.deckRows.contains { $0.phase == .pending }
+        isWorking || !permissions.pending.isEmpty || undecidedCount > 0 || failedCount > 0 || current.deckRows.contains { $0.phase == .pending }
     }
 
     /// 要找你：要你动手的，或者做完了你还没看
@@ -2611,8 +2503,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func shelfStatus() -> AgentShelfStatus {
         let r = current
         if let h = handoff.busy(in: r), !running { return .init(line: h.action.busy ?? (h.action.title + "…"), ind: "…") }
-        if let pid = r.permIDs.first(where: { pending[$0] != nil }) {
-            if pending[pid]?.trial == true, let c = r.cards[pid], !c.actions.contains(where: { $0.kind == .allow }) {
+        if let pid = r.permIDs.first(where: { permissions.pending[$0] != nil }) {
+            if permissions.pending[pid]?.trial == true, let c = r.cards[pid], !c.actions.contains(where: { $0.kind == .allow }) {
                 return .init(line: c.title, ind: "…")
             }
             return .init(line: "等你确认：" + (r.cards[pid]?.title ?? ""), ind: "!", tone: .amber)
@@ -2905,7 +2797,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private func refreshBlocks() {
         let r = current
         pill.setQuestion(r.question, animated: swapQuestion)
-        pill.icon.ring = !pending.isEmpty ? .wait : (running || r.hasBusyCards || deck.batch != nil) ? .run : .none
+        pill.icon.ring = !permissions.pending.isEmpty ? .wait : (running || r.hasBusyCards || deck.batch != nil) ? .run : .none
         if !modelInfo.isEmpty { pill.icon.toolTip = modelInfo }
 
         detail.set(question: r.question)
@@ -3066,7 +2958,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private func processQuiet(_ r: AgentShellRound) -> Bool {
         guard !running, !r.hasBusyCards, doneTitle(r) == nil, r.plan == nil, r.interjections.isEmpty, r.steps.isEmpty,
               r.deckRows.isEmpty, deck.batch == nil, handoff.busy(in: r) == nil else { return false }
-        if r.permIDs.contains(where: { pending[$0] != nil }) { return false }
+        if r.permIDs.contains(where: { permissions.pending[$0] != nil }) { return false }
         if handoffs.values.contains(where: { $0.phase == .failed && r.states[$0.cardId] != nil }) { return false }
         return true
     }
@@ -3117,7 +3009,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             if !icons.contains(s) { icons.append(s) }
         }
         m.icons = Array(icons.prefix(3).reversed())
-        let waitingPerm = r.permIDs.first { pending[$0] != nil }
+        let waitingPerm = r.permIDs.first { permissions.pending[$0] != nil }
         // 这一轮在跑的是问题 / 插话（不是卡片上点的交回 Agent）
         let questionRun = questionRunning(r)
         // 一摞：待发的、后台在做的（含等着自动重试的）、重试用完了的；单张卡上点的、重试用完了的
@@ -3129,7 +3021,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let failedRows = r.deckRows.filter { $0.phase == .failed }.count
         let failedN = failedRows + failedHand.filter { !$0.inDeck }.count
         if let pid = waitingPerm, let c = r.cards[pid] {
-            if pending[pid]?.trial == true, !c.actions.contains(where: { $0.kind == .allow }) {
+            if permissions.pending[pid]?.trial == true, !c.actions.contains(where: { $0.kind == .allow }) {
                 m.title = c.title
                 m.sub = "按 Esc 或点「取消」停止"
                 m.spinning = true
@@ -3939,4 +3831,12 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         bag.finishCarriedScene(id, title: title, preview: preview, payload: payload)
     }
     func takeCarried() -> (scenes: [Any], files: [String]) { bag.takeCarried() }
+    @discardableResult
+    func askPermission(title: String, detail: String?, options: [(id: String, name: String, kind: String)],
+                       outlivesRound: Bool = false, trial: Bool = false, rows: [(key: String, value: String)] = [],
+                       completion: @escaping (String?) -> Void) -> ((String) -> Void)? {
+        permissions.askPermission(title: title, detail: detail, options: options, outlivesRound: outlivesRound,
+                                  trial: trial, rows: rows, completion: completion)
+    }
+    func declinePermissions() { permissions.declinePermissions() }
 }

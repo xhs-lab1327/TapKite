@@ -110,7 +110,7 @@ final class AgentCard {
     func takeActionRoundQuestion() -> String? { impl.takeActionRoundQuestion() }
     var isRunning: Bool { impl.running }
     /// 还在等确认的权限请求一律拒绝（插话时：用户说了新的要求，就是「不要这样做，听我的」）
-    func declinePermissions() { impl.declinePermissions() }
+    func declinePermissions() { impl.permissions.declinePermissions() }
     func showError(_ message: String) { impl.showError(message) }
     /// 权限确认：卡片栏顶上一张确认卡（琥珀），按 options 顺序出按钮（allow_* 主按钮 / 普通、reject_* 只有字），
     /// 点了回调 optionId；卡片关闭时回调 nil
@@ -120,7 +120,7 @@ final class AgentCard {
     func askPermission(title: String, detail: String?, options: [(id: String, name: String, kind: String)],
                        outlivesRound: Bool = false, trial: Bool = false, rows: [(key: String, value: String)] = [],
                        completion: @escaping (String?) -> Void) -> ((String) -> Void)? {
-        impl.askPermission(title: title, detail: detail, options: options, outlivesRound: outlivesRound,
+        impl.permissions.askPermission(title: title, detail: detail, options: options, outlivesRound: outlivesRound,
                            trial: trial, rows: rows, completion: completion)
     }
     var onStop: (() -> Void)? { get { impl.onStop } set { impl.onStop = newValue } }

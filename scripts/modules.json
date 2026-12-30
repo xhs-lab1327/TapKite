@@ -6,6 +6,7 @@
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
+        "AgentPermissionCards.swift",
         "AgentCarryBag.swift",
         "AgentCarryPreview.swift",
         "AgentCardNotes.swift",
