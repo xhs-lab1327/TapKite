@@ -80,10 +80,10 @@
 // 4b_ 的是顶上的锚 / 钉 / 关、主会话的胶囊、「接着问 · 带上了 …」那一行、改成新对话之后；
 // 5b_ 的是草稿卡的「插入到 Mail」、插进去以后、插到现在聚焦的输入框、复制兜底、不在输入框上问的「复制」、结论行的插入、折成 2 行的「接着问」）。
 //
-// mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -framework WebKit -framework MapKit Sources/Core.swift Sources/AnswerPanel.swift \
+// mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -framework WebKit -framework MapKit Sources/Core.swift Sources/Answer*.swift Sources/AgentPart*.swift \
 //   Sources/AgentRouter.swift Sources/ComposerModel.swift Sources/CarryModel.swift Sources/CarryPreview.swift \
 //   Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol*.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvas*.swift \
-//   Sources/AICardView*.swift Sources/AgentCardBlocks.swift Sources/AgentRail.swift Sources/AgentFolderModel.swift Sources/AgentFolder.swift Sources/AgentCardShell.swift Sources/AgentShelf.swift Sources/DesignSystem.swift \
+//   Sources/AICardView*.swift Sources/AgentCardBlocks.swift Sources/AgentRail.swift Sources/AgentFolderModel.swift Sources/AgentFolder.swift Sources/AgentCardShell.swift Sources/AgentShelf*.swift Sources/DesignSystem.swift \
 //   Sources/RecordConversations.swift Sources/RecordDriveRules.swift Sources/RecordDriver.swift \
 //   Tests/AnswerDemo/main.swift -o build/answer-demo && ./build/answer-demo
 import Cocoa

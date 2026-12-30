@@ -32,3 +32,4 @@ AnswerLogic 277
 DemosCompile 13
 WiringTests 35
 UIBaseline 50
+ShelfTests 95
