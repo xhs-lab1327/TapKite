@@ -7,7 +7,7 @@ t="$(mktemp -d /private/tmp/tapkite-dream-acp.XXXXXXXX)"
 trap 'rm -rf "$t"' EXIT
 mkdir "$t/home" "$t/tmp"
 # 测试以同一份文件末尾的 extension 接入私有协议入口，不改生产 visibility，也不替换解析逻辑。
-cat Sources/ACPClient.swift Tests/DreamTests/Protocol/main.swift > "$t/main.swift"
+cat Sources/ACP*.swift Tests/DreamTests/Protocol/main.swift > "$t/main.swift"
 swiftc -j 4 -swift-version 5 -target arm64-apple-macos14.0 -Onone \
     Sources/Core.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
     Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Sources/MemoryEvidence.swift \

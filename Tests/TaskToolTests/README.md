@@ -7,7 +7,7 @@ set -eu
 t="$(mktemp -d /private/tmp/tapkite-tools.XXXXXXXX)"
 mkdir "$t/home" "$t/temp"
 echo "$t"
-swiftc -Onone -j 4 -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift \
+swiftc -Onone -j 4 -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift \
   Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift \
   Sources/History.swift Sources/TaskStore.swift Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift \
   Sources/TaskRecovery.swift Sources/TaskTools.swift Tests/TaskToolTests/main.swift -o "$t/run"

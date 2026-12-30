@@ -1,5 +1,5 @@
 
-/// 此文件只由 run-acp.sh 拼接到 ACPClient.swift。使用独立临时文件承接发送数据，不连接后端。
+/// 此文件只由 run-acp.sh 拼接到 Sources/ACP*.swift 后面。使用独立临时文件承接发送数据，不连接后端。
 private extension ACPAgentConnection {
     func checkLoadSupport() { agentCaps["loadSession"] = true }
     func checkSystemPrompt() { agentCaps["sessionCapabilities"] = ["systemPrompt": [:] as [String: Any]] }

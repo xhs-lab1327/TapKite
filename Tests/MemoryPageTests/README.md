@@ -5,7 +5,7 @@
 ```zsh
 mkdir -p build
 swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -framework SwiftUI \
-  Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
+  Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
   Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Sources/MemoryEvidence.swift Sources/MemorySources.swift \
   Sources/History.swift Sources/Matters.swift Sources/DreamGuard.swift Sources/DreamReport.swift Sources/MemoryDream.swift \
   Sources/AgentSessions.swift Sources/DreamProjects.swift Sources/DesignSystem.swift Sources/MarkdownText.swift Sources/MemoryPage.swift \

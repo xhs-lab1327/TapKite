@@ -2,7 +2,22 @@
   "features": {
     "Conversation": {
       "files": [
-        "ACPClient.swift",
+        "ACPAgentTypes.swift",
+        "ACPConfigOptions.swift",
+        "ACPConnection.swift",
+        "ACPEnvironment.swift",
+        "ACPMessages.swift",
+        "ACPModelOptions.swift",
+        "ACPOptionCatalog.swift",
+        "ACPOptionLearner.swift",
+        "ACPProcessExit.swift",
+        "ACPReplyText.swift",
+        "ACPRewriter.swift",
+        "ACPSession.swift",
+        "ACPSpareSession.swift",
+        "ACPToolCalls.swift",
+        "ACPToolText.swift",
+        "ACPTypes.swift",
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
@@ -229,6 +244,13 @@
     }
   },
   "domain": [
+    "ACPAgentTypes.swift",
+    "ACPConfigOptions.swift",
+    "ACPMessages.swift",
+    "ACPOptionCatalog.swift",
+    "ACPReplyText.swift",
+    "ACPToolCalls.swift",
+    "ACPToolText.swift",
     "AICardModel.swift",
     "AICardProtocol.swift",
     "AIViewFlow.swift",
@@ -245,7 +267,6 @@
   ],
   "maxLines": 1500,
   "legacyLines": {
-    "ACPClient.swift": 4815,
     "AICanvasSandbox.swift": 1988,
     "AICardProtocol.swift": 1862,
     "AICardViews.swift": 4413,

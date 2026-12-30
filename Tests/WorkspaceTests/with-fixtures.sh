@@ -62,7 +62,7 @@ logged() {
 # 编译三份既有测试的入口，直接用其导出功能。两个资料库测试共用对话目录。
 compiler=(/usr/bin/swiftc -j 4 -Onone -swift-version 5 -target arm64-apple-macos14.0
           -framework Cocoa -framework SwiftUI)
-common=(Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift
+common=(Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift
         Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift
         Sources/History.swift Sources/DesignSystem.swift)
 reports=(Sources/MemoryEvidence.swift Sources/Matters.swift Sources/DreamGuard.swift Sources/DreamReport.swift

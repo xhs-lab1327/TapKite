@@ -7,7 +7,7 @@ mkdir -p "$out"
 t="$(mktemp -d "$out/logs.XXXXXXXX")"
 mkdir -p "$t/home" "$t/off" "$t/tmp"
 cat Sources/Core.swift Tests/LogPrivacyTests/Core.inc > "$t/Core.swift"
-cat Sources/ACPClient.swift Tests/LogPrivacyTests/main.swift > "$t/main.swift"
+cat Sources/ACP*.swift Tests/LogPrivacyTests/main.swift > "$t/main.swift"
 profile='(version 1)(allow default)(deny network*)(deny device-microphone)'
 isolated() {
     local home="$1" rules="$2"

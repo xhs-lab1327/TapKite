@@ -3,7 +3,7 @@
 // 确认卡上只有做什么 / 什么时候（没有脚本）、条件任务点了建才试跑、跑通直接建好、没通过不建、同意过的卡改好脚本再提不用再问、
 // 没人看着的会话不能动、给 Agent 的说明和工具清单
 // ⚠️ 不开 Agent 会话、不碰 ~/tapkite/tasks（清单、草稿都建在临时目录里）、不弹窗口，可以随时跑。探针用 /bin/sh 真跑；git 那几项要本机有 git
-//   mkdir -p build && swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift \
+//   mkdir -p build && swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift \
 //     Sources/AIAgentSelector.swift Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift \
 //     Sources/History.swift Sources/TaskStore.swift Sources/TaskProbe.swift Sources/TaskScheduler.swift Sources/UnattendedRun.swift \
 //     Sources/TaskRecovery.swift Sources/TaskTools.swift Tests/TaskToolTests/main.swift -o build/task-tool-tests && ./build/task-tool-tests
@@ -1096,7 +1096,7 @@ section("给 Agent 的说明、工具清单、过程里的标题、无人值守�
     eq(TaskTools.displayTitle(TaskTools.createName, ["utterance": "每天早上九点看看仓库有没有新 issue，有就分一下类"]), "提出定时任务「每天早上九点看看仓库有没有新 issue，有就分…」", "过程里：提出")
     eq(TaskTools.displayTitle(TaskTools.listName, nil), "查看定时任务", "过程里：列出")
     eq(TaskTools.displayTitle("tapkite_canvas_preview", nil), nil, "别的工具不管")
-    // 适配器发来的样子（ACPClient 据此自动允许、换标题）
+    // 适配器发来的样子（ACPSession 据此自动允许、换标题）
     eq(AgentSession.tapkiteToolName(["_meta": ["claudeCode": ["mcpServer": ["name": "tapkite", "source": "dynamic"], "toolName": "mcp__tapkite__tapkite_task_create"]],
                                  "title": "mcp__tapkite__tapkite_task_create", "kind": "other"]), "tapkite_task_create", "认得 Claude 的")
     eq(AgentSession.tapkiteToolName(["_meta": ["is_mcp_tool_call": true], "title": "mcp.tapkite.tapkite_task_list", "kind": "execute"]), "tapkite_task_list", "认得 Codex 的")

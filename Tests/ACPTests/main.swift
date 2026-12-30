@@ -1,13 +1,13 @@
 // ACPTests — ACP 改写后端真实联调（会真的调用本机已登录的 Codex / Claude Code）
-//   swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift \
+//   swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift \
 //     Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Tests/ACPTests/main.swift -o build/acp-tests && ./build/acp-tests
-// --model-defaults 只测模型偏好，不启动适配器，不联网。
+// --model-defaults 只测模型偏好和开头几项纯规则，不启动适配器，不联网。
 // 可选参数：codex / claude 只测其一；ai 只测 AI 模式（respond）；agent 只测完整能力 Agent 会话；--no-auth-test 跳过「未登录」模拟；
 //   revive 只测 Agent 适配器被 kill -9 之后接回会话；steer 只测 Claude 写命令写到一半时插话（写到一半的那条从过程里拿掉）
 import Foundation
 
 /// Core.swift 的 Settings.customVoiceTrigger 引用了 ExternalVoice.swift 里的 VoiceTrigger，
-/// 而 ExternalVoice 又依赖一串 UI/事件模块。本测试只编译 Core + ACPClient，所以放一个最小替身。
+/// 而 ExternalVoice 又依赖一串 UI/事件模块。本测试只编译 Core + ACP 那几个文件，所以放一个最小替身。
 /// （若以后 VoiceTrigger 挪进 Core.swift，删掉这行即可）
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -254,6 +254,215 @@ func draftTests() {
     check(AgentSession.readableTitle(kind: .execute, raw: "ls", input: ["command": "ls"], locations: [], writing: true) == "运行 ls", "命令写完了、描述还在写：写命令本身")
     check(AgentSession.readableTitle(kind: .edit, raw: "Write", input: [:], locations: [], writing: true) == "正在写改动", "还在写改动：正在写改动")
     check(AgentSession.readableTitle(kind: .edit, raw: "Write", input: ["file_path": "/tmp/a.txt"], locations: [], writing: true) == "修改 /tmp/a.txt", "文件路径写完了：写路径")
+}
+
+// MARK: - 1d. 协议消息、配置项、工具调用的合并（纯规则，不起进程、不联网）
+
+func protocolTests() {
+    var group = ""
+    func check(_ ok: Bool, _ what: String) { say((ok ? "  ✓ " : "  ✗ ") + what); if !ok { failures.append(group + "：" + what) } }
+    func data(_ s: String) -> Data { Data(s.utf8) }
+    /// 参数里有字典和数组，比较时转成键排好序的 JSON
+    func json(_ v: Any?) -> String {
+        guard let v, let d = try? JSONSerialization.data(withJSONObject: v, options: [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]) else { return "nil" }
+        return String(decoding: d, as: UTF8.self)
+    }
+
+    group = "按行切"; say("=== 按行切 stdout ACPLineBuffer ===")
+    var b = ACPLineBuffer(limit: 16)
+    func lines(_ s: String) -> [String] { b.append(data(s)).lines.map { String(decoding: $0, as: UTF8.self) } }
+    check(lines("{\"a\"") == [] && lines(":1}\n{\"b\"") == ["{\"a\":1}"] && lines(":2}\n") == ["{\"b\":2}"], "半行攒着，凑齐了才交")
+    check(lines("x\n\n\ny\nz") == ["x", "y"] && lines("\n") == ["z"], "一块里有好几行：按顺序交，空行不交")
+    let over = b.append(data("ok\n" + String(repeating: "长", count: 6)))
+    check(over.lines == [data("ok")] && over.overflow, "攒了太多还没有换行：先交已经完整的行，剩下的丢掉")
+    check(lines("后面的\n") == ["后面的"], "丢掉以后接着能用")
+    _ = b.append(data("旧进程的半行")); b.removeAll()
+    check(lines("新\n") == ["新"], "换了进程：旧的半行不接到新的前面")
+
+    group = "认消息"; say("=== 认一行消息 ACPMessages.parse ===")
+    if case .request(let id, let m, let p)? = ACPMessages.parse(data(#"{"id":"r1","method":"session/request_permission","params":{"sessionId":"s"}}"#)) {
+        check(id as? String == "r1" && m == "session/request_permission" && p["sessionId"] as? String == "s", "带 id 和 method：对方的请求，id 原样留着")
+    } else { check(false, "带 id 和 method：对方的请求") }
+    if case .notification(let m, let p)? = ACPMessages.parse(data(#"{"id":null,"method":"session/update"}"#)) {
+        check(m == "session/update" && p.isEmpty, "id 是 null：通知，没有 params 当成空的")
+    } else { check(false, "id 是 null：通知") }
+    if case .response(let id, let e, let r)? = ACPMessages.parse(data(#"{"id":7,"result":{"ok":true}}"#)) {
+        check(id == 7 && e == nil && (r as? [String: Any])?["ok"] as? Bool == true, "答复")
+    } else { check(false, "答复") }
+    if case .response(_, let e, let r)? = ACPMessages.parse(data(#"{"id":7,"error":{"code":-1}}"#)) {
+        check(e?["code"] as? Int == -1 && r is NSNull, "出错的答复")
+    } else { check(false, "出错的答复") }
+    if case .unknown? = ACPMessages.parse(data(#"{"id":"abc","result":1}"#)) { check(true, "答复的 id 不是我们发的数字：不理") } else { check(false, "答复的 id 不是我们发的数字：不理") }
+    check(ACPMessages.parse(data("npm warn")) == nil && ACPMessages.parse(data("[1]")) == nil, "不是 JSON 对象：认不出")
+    let wire = ACPMessages.encode(ACPMessages.request(id: 3, method: "session/prompt", params: ["text": "第一行\n第二行 a/b"]))
+    check(wire?.last == 0x0A && wire?.filter { $0 == 0x0A }.count == 1 && String(decoding: wire ?? Data(), as: UTF8.self).contains("a/b"), "发出去的一条正好一行，文字里的换行转义，斜杠不转义")
+    check(json(ACPMessages.errorResponse(id: "x", code: -32601, message: "没有")) == #"{"error":{"code":-32601,"message":"没有"},"id":"x","jsonrpc":"2.0"}"#, "拒绝请求的答复")
+
+    group = "出错"; say("=== 出错的答复 ACPMessages.failure ===")
+    func failure(_ e: [String: Any]) -> (String, ACPMessages.AuthHint) {
+        let r = ACPMessages.failure(e, agent: .codex)
+        return (r.error.localizedDescription, r.auth)
+    }
+    check(failure(["code": -32000, "message": "x"]) == (ACPRewriteError.notLoggedIn(.codex).localizedDescription, .notLoggedIn), "-32000：没登录")
+    check(failure(["code": 1, "message": "Please run /login first"]).1 == .notLoggedIn, "文字里说要登录：没登录")
+    let plan = failure(["code": -32000, "message": "Authentication required: your plan does not include this"])
+    check(plan.1 == .blocked("your plan does not include this") && plan.0.contains("your plan does not include this"), "登录了但用不了：原因原样留着，不说成没登录")
+    check(failure(["code": -32000, "message": "Authentication required: no"]).1 == .notLoggedIn, "原因太短：照旧当没登录")
+    check(failure(["code": 5, "message": "bad", "data": ["message": "细节"]]) == (ACPRewriteError.rpc(.codex, 5, "bad：细节").localizedDescription, .none), "别的错：带上 data 里的细节")
+    check(ACPMessages.authMissing(method: "_auth/status_update", params: ["authStatus": ["kind": "none"]]) == true
+          && ACPMessages.authMissing(method: "_auth/status_update", params: ["authStatus": ["kind": "chatgpt"]]) == false
+          && ACPMessages.authMissing(method: "_auth/status_update", params: [:]) == nil
+          && ACPMessages.authMissing(method: "auth/status_update", params: ["state": "unauthenticated"]) == true
+          && ACPMessages.authMissing(method: "别的", params: ["state": "unauthenticated"]) == nil, "登录状态的通知：两种写法都认，没说的不动")
+
+    group = "握手和能力"; say("=== 握手、能力 ===")
+    let hello = ACPMessages.Handshake(["protocolVersion": 1, "agentCapabilities": ["loadSession": true], "agentInfo": ["name": "codex-acp", "version": "2.6.0"],
+                                       "_meta": ["steering": ["supported": true]]])
+    check(hello.version == 1 && hello.steering && hello.agent == "codex-acp 2.6.0" && hello.capabilities["loadSession"] as? Bool == true, "握手的答复")
+    let blank = ACPMessages.Handshake(NSNull())
+    check(blank.version == -1 && !blank.steering && blank.capabilities.isEmpty, "答复是空的：版本 -1，什么都不会")
+    func caps(_ session: [String], load: Bool = false) -> ACPCapabilities {
+        ACPCapabilities(raw: ["loadSession": load, "sessionCapabilities": Dictionary(uniqueKeysWithValues: session.map { ($0, [String: Any]() as Any) })])
+    }
+    check(caps(["resume"], load: true).resumeMethod == "session/resume" && caps([], load: true).resumeMethod == "session/load" && caps([]).resumeMethod == nil, "接回会话：先用 resume，再用 load，都没有就接不回")
+    let both = caps(["delete", "close"])
+    check(both.disposeMethod(agent: .codex, profile: .rewrite, kept: false) == "session/delete", "Codex 用完就删")
+    check(both.disposeMethod(agent: .claude, profile: .rewrite, kept: false) == "session/close"
+          && both.disposeMethod(agent: .claude, profile: .agent, kept: false) == "session/delete", "Claude 改写的会话只关，Agent 会话要删")
+    check(RewriteAgent.allCases.allSatisfy { both.disposeMethod(agent: $0, profile: .agent, kept: true) == "session/close" }, "要留着的会话：哪个后端都只关不删")
+    check(caps(["close"]).disposeMethod(agent: .kimi, profile: .agent, kept: false) == "session/close"
+          && caps(["delete"]).disposeMethod(agent: .kimi, profile: .agent, kept: true) == nil, "不能删就关；要留着又不能关就什么都不发")
+    check(!ACPCapabilities(raw: ["a": NSNull()]).has("a") && ACPCapabilities(raw: ["a": ["b": false]]).has("a", "b"), "null 算没声明")
+
+    group = "建会话"; say("=== 建会话的参数 ===")
+    func rewrite(_ a: RewriteAgent, practice: Bool = false, _ c: ACPCapabilities = caps([])) -> [String: Any] {
+        ACPMessages.rewriteSession(agent: a, cwd: "/w", rule: "规则", claudeModel: "haiku", claudeEffort: "", practice: practice, capabilities: c)
+    }
+    let claude = ((rewrite(.claude)["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any])?["options"] as? [String: Any]
+    check((claude?["tools"] as? [Any])?.isEmpty == true && claude?["persistSession"] as? Bool == false && claude?["model"] as? String == "haiku" && claude?["effort"] == nil,
+          "Claude 改写：不给工具、不落盘，没设强度就不带")
+    check(rewrite(.codex)["systemPrompt"] == nil && json(rewrite(.codex, caps(["systemPrompt"]))["systemPrompt"]).contains("规则"), "Codex 声明了能追加系统提示才带规则")
+    check(json(rewrite(.pi, practice: true)["_meta"]) == #"{"tapkite":{"lean":true,"practice":true,"systemPrompt":{"append":"规则"}}}"#, "Pi 练习：精简、隔离")
+    func session(_ a: RewriteAgent, resume: String? = nil, mcp: [String: Any]? = nil, unattended: Bool = false) -> (params: [String: Any], preamble: String?) {
+        ACPMessages.agentSession(agent: a, cwd: "/w", resume: resume, instructions: "说明", mcpEntry: mcp, directories: ["/d"], allowedTools: ["t"],
+                                 persist: true, unattended: unattended, practice: false, capabilities: caps(["systemPrompt"]))
+    }
+    func options(_ p: [String: Any]) -> [String: Any]? { ((p["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any])?["options"] as? [String: Any] }
+    check(options(session(.claude, mcp: ["name": "tapkite"]).params)?["allowedTools"] as? [String] == ["t"] && options(session(.claude).params)?["allowedTools"] == nil,
+          "接上了 TapKite 的工具才放进免问的名单")
+    check(options(session(.claude, unattended: true).params)?["permissionMode"] as? String == "default" && options(session(.claude).params)?["permissionMode"] == nil, "无人值守先定成每次都问")
+    check(session(.codex, unattended: true).params["systemPrompt"] == nil && session(.codex).params["systemPrompt"] != nil, "无人值守建会话时不带说明")
+    check(session(.kimi).preamble == "说明" && session(.kimi, unattended: true).preamble == nil && session(.kimi, resume: "old").preamble == nil
+          && session(.kimi, resume: "old").params["sessionId"] as? String == "old", "放不进系统提示的：说明随第一句话发；接回的会话不再发")
+    let first = ACPMessages.prompt("问题", preamble: "说明"), later = ACPMessages.prompt("问题", preamble: nil)
+    check(first.count == 2 && (first[0]["text"] as? String)?.contains("说明") == true && first[1]["text"] as? String == "问题" && later.count == 1, "说明是单独一段，排在用户的话前面")
+    check(ACPMessages.image(data("x"), path: "/a.PNG")["mimeType"] as? String == "image/png" && ACPMessages.image(data("x"), path: "/a.heic")["mimeType"] as? String == "image/jpeg", "图片的类型按扩展名")
+
+    group = "权限"; say("=== 权限请求怎么答 ===")
+    let raw: [[String: Any]] = [["optionId": "aa", "kind": "allow_always"], ["optionId": 1, "kind": "allow_once", "name": "允许"], ["optionId": "ra", "kind": "reject_always"], ["kind": "reject_once"]]
+    let opts = ACPMessages.permissionOptions(["options": raw])
+    check(opts.map(\.id) == ["aa", "1", "ra"] && opts[1].name == "允许" && opts[0].name == "aa", "没有 id 的选项不要，没名字的写 id")
+    check(ACPMessages.autoAllow(.read, opts)?.id == "1" && ACPMessages.autoAllow(.edit, opts) == nil && ACPMessages.autoAllow(.execute, opts) == nil, "只读的自动允许这一次，改文件、跑命令要问")
+    check(ACPMessages.permissionReply("1", opts) == .chosen(id: "1", name: "允许"), "用户选了哪个就是哪个")
+    check(ACPMessages.permissionReply(nil, opts) == .rejected(id: "ra") && ACPMessages.permissionReply("没有的", opts) == .rejected(id: "ra")
+          && ACPMessages.permissionReply(nil, []) == .cancelled, "没选、选了不存在的：拒绝；连拒绝都没有就取消")
+    let once: [ACPMessages.PermissionOption] = [("aa", "", "allow_always"), ("ao", "", "allow_once"), ("ro", "", "reject_once")]
+    check(ACPMessages.unattendedReply("ao", once) == "ao" && ACPMessages.unattendedReply("aa", once) == "ro" && ACPMessages.unattendedReply("aa", []) == nil, "无人值守不认「总是允许」")
+    let always: [[String: Any]] = [["optionId": "ra", "kind": "reject_always"]]
+    check(ACPMessages.rejection(always, always: false) == nil && ACPMessages.rejection(always, always: true) as? String == "ra", "改写、练习不能选「总是拒绝」")
+
+    group = "配置项"; say("=== 会话的配置项 ACPConfigOptions ===")
+    let modern: [[String: Any]] = [
+        ["id": "model", "category": "model", "currentValue": "a", "options": [["name": "组", "options": [["value": "a", "name": "模型 A"], ["value": "b"]]]]],
+        ["id": "mode", "category": "mode", "currentValue": "auto", "options": [["value": "auto"], ["value": "read-only"]]],
+    ]
+    func step(_ ids: [String], _ cat: String?, _ v: [String], _ o: [[String: Any]]) -> String {
+        switch ACPConfigOptions.step((ids, cat, v), in: o) {
+        case .skip: return "skip"
+        case .unavailable(let id, let cur): return "unavailable \(id) \(cur)"
+        case .legacy(let id, let v, let k): return "legacy \(id) \(v) \(k)"
+        case .set(let id, let v): return "set \(id) \(v)"
+        }
+    }
+    check(step(["model"], "model", ["b"], modern) == "set model b" && step(["model"], "model", ["a"], modern) == "skip" && step(["effort"], "thought_level", ["high"], modern) == "skip", "要换才设；已经是、没有这一项都跳过")
+    check(step(["mode"], "mode", ["full", "read-only"], modern) == "set mode read-only", "几个候选值取第一个可选的")
+    check(step(["mode"], "mode", ["full"], modern) == "unavailable mode auto", "想要的不在可选项里：保持现在的")
+    let old = ACPConfigOptions.parse(["modes": ["currentModeId": "auto", "availableModes": [["id": "auto"], ["id": "default", "name": "每次问"]]]])
+    check(old.count == 1 && step(["mode"], "mode", ["default"], old) == "legacy mode default mode", "老写法折成同样的形状")
+    let loose = ACPConfigOptions.afterLegacy(old, id: "mode", value: "default", kind: "mode", strict: false, reply: [String: Any]())
+    let strict = ACPConfigOptions.afterLegacy(old, id: "mode", value: "default", kind: "mode", strict: true, reply: [String: Any]())
+    check(loose[0]["currentValue"] as? String == "default" && strict[0]["currentValue"] == nil, "老写法只回空的：前台当成设好了，后台不认")
+    check(ACPConfigOptions.afterSet(modern, strict: false, reply: [String: Any]()).count == 2 && ACPConfigOptions.afterSet(modern, strict: true, reply: [String: Any]()).isEmpty
+          && ACPConfigOptions.afterSet(modern, strict: true, reply: ["configOptions": old]).count == 1, "设完没回整份：前台照旧，后台当不知道")
+    check(ACPConfigOptions.confirmedMode(modern, reported: nil) == "auto" && ACPConfigOptions.confirmedMode(modern, reported: "read-only") == nil
+          && ACPConfigOptions.confirmedMode(modern + modern, reported: nil) == nil && ACPConfigOptions.confirmedMode(strict, reported: "default") == "default", "模式和通知对不上、有两份：都不算确认")
+    check(ACPConfigOptions.modeUpdate(["sessionUpdate": "current_mode_update", "currentModeId": "x"]) == "x" && ACPConfigOptions.modeUpdate(["sessionUpdate": "plan"]) == nil
+          && ACPConfigOptions.modeUpdate(["sessionUpdate": "config_option_update"]) == "", "模式变了的通知；说变了却没说成什么 = 空的")
+    check(ACPConfigOptions.displayLabel(modern, agent: .codex) == "模型 A" && ACPConfigOptions.summarize(modern) == "模型 a · 模式 auto" && ACPConfigOptions.summarize([]) == "适配器默认配置", "给人看的一行")
+    check(ACPConfigOptions.shortLabel([["id": "model", "category": "model", "currentValue": "[\"x\"]", "options": [["value": "[\"x\"]", "name": "Flash"]]]]) == "Flash", "模型的值不是给人看的：换成显示名")
+
+    group = "可选的模型"; say("=== 可选的模型 ACPOptionCatalog ===")
+    var cat = ACPOptionCatalog()
+    cat.learn([["id": "effort", "options": [["value": "low"]]]])
+    check(cat == ACPOptionCatalog(), "没有模型那一项：不记")
+    cat.learn(modern + [["id": "effort", "options": [["value": "high"], ["value": "low", "name": "低"]]]], isFollow: true)
+    check(cat.models.map(\.name) == ["模型 A", "b"] && cat.efforts["a"]?.map(\.name) == ["high", "低"] && cat.followModel == "a", "记下模型、这个模型的强度、跟随的是哪个")
+    check(cat.efforts(for: "").map(\.value) == ["high", "low"] && cat.efforts(for: "b").map(\.value) == ["low", "high"], "跟随的用实际那个；不知道的给并集、从低到高排")
+    cat.learn([["id": "model", "currentValue": "a", "options": [Any]()], ["id": "effort", "options": [Any]()]])
+    check(cat.models.count == 2 && cat.efforts["a"] == nil && cat.followModel == "a", "这次没给模型列表：留着以前的；强度没有了就去掉")
+    var filled = cat
+    filled.fill(from: ACPOptionCatalog(codexCache: ["models": [["slug": "gpt-9-luna", "supported_reasoning_levels": [["effort": "max"]]], ["slug": "藏起来的", "visibility": "hide"]]]))
+    check(filled.models.count == 2 && filled.efforts["gpt-9-luna"]?.map(\.value) == ["max"] && filled.efforts["藏起来的"] == nil, "兜底只补缺的，不显示的模型不要")
+    check(ACPOptionCatalog(models: ["gpt-6.9-luna", "gpt-6.10-luna", "gpt-7-astra", "gpt-x-luna"].map { ACPChoice(value: $0, name: $0) }).latest("luna") == "gpt-6.10-luna", "版本按数字比，6.10 比 6.9 新")
+
+    group = "工具调用"; say("=== 一轮里的工具调用 ACPToolCalls ===")
+    let words = ACPToolText(home: "/Users/me")
+    func calls(drafts: Bool = false, unattended: Bool = false) -> ACPToolCalls {
+        ACPToolCalls(tracksDrafts: drafts, unattended: unattended, text: words, fileExists: { $0 == "/Users/me/a.png" }, ownTitle: { name, _ in name == "tapkite_task_list" ? "查看定时任务" : nil })
+    }
+    func shown(_ e: AgentEvent?) -> String {
+        guard case .toolCall(let id, let title, let kind, let status, let detail, let images, let parent)? = e else { return "nil" }
+        return [id, title, kind.rawValue, status, detail ?? "-", images.map(\.key).joined(separator: "+"), parent ?? "-"].joined(separator: " | ")
+    }
+    func call(_ id: String, _ more: [String: Any]) -> [String: Any] {
+        ["sessionUpdate": "tool_call", "toolCallId": id, "status": "pending"].merging(more) { $1 }
+    }
+    var c = calls()
+    var r = c.update(call("1", ["kind": "read", "rawInput": ["file_path": "/Users/me/a.png"]]))
+    check(shown(r.event) == "1 | 读取 ~/a.png | read | pending | ~/a.png | /Users/me/a.png | -" && r.splitsText && c.count == 1, "读图片：先给出文件本身")
+    r = c.update(["toolCallId": 1, "status": "completed", "content": [["type": "content", "content": ["type": "image", "data": "aGk=", "mimeType": "image/png"]]]])
+    check(shown(r.event) == "1 | 读取 ~/a.png | read | completed | ~/a.png | image/png:2 | -" && !r.splitsText && c.count == 1 && !c.anyRunning, "结果来了换成结果里的图；晚到的更新不算又隔了一次工具")
+    r = c.update(call("2", ["kind": "fetch", "title": "WebSearch", "rawInput": ["query": "天气"], "_meta": ["claudeCode": ["parentToolUseId": "p"]]]))
+    check(shown(r.event) == "2 | 搜索：天气 | search | pending | 天气 |  | p" && !r.splitsText && c.anyRunning, "带搜索词的算搜索；子 Agent 里的不隔开主 Agent 的文字")
+    check(shown(c.update(["toolCallId": "2", "status": "completed"]).event).hasSuffix("| p"), "后来的更新不带 parent：还记着")
+    check(shown(c.update(call("3", ["title": "mcp.tapkite.tapkite_task_list"])).event).contains("查看定时任务"), "TapKite 自己的工具换成人话")
+    r = c.update(call("4", ["title": ACPToolText.canvasPreviewTool]))
+    check(shown(r.event).hasPrefix("4 | 正在写画布…") && shown(c.update(["toolCallId": "4", "status": "completed"]).event).hasPrefix("4 | 先自己看一眼画布 | think"), "画布预检只记一行")
+    check(c.update(["status": "completed"]).event == nil && c.count == 4, "没有 id 的更新不理")
+    c.startOver()
+    check(c.count == 0 && c.items.isEmpty, "新的一轮从头记")
+
+    c = calls(drafts: true)
+    _ = c.update(call("A", ["kind": "execute", "title": "Terminal", "rawInput": [String: Any]()]))
+    check(c.items["A"]?.title == "正在写命令", "命令还在写")
+    c.steered()
+    r = c.update(call("B", ["kind": "execute", "title": "Terminal", "rawInput": [String: Any]()]))
+    check(r.changes == [.dropped(id: "A", title: "正在写命令", why: "插话时还没写完，Claude 放下了，没执行")] && shown(r.event).hasPrefix("B") && c.count == 1, "插话后开始新的一条：先拿掉写到一半的，再报新的")
+    r = c.update(["sessionUpdate": "tool_call_update", "toolCallId": "A", "status": "failed"])
+    check(r.changes.isEmpty && r.event == nil && c.count == 1, "拿掉的那条补报失败：什么都不变")
+    r = c.update(["sessionUpdate": "tool_call_update", "toolCallId": "A", "status": "in_progress", "rawInput": ["command": "ls"]])
+    check(r.changes == [.revived(title: "正在写命令")] && shown(r.event).hasPrefix("A | 运行 ls") && c.count == 2, "拿掉的那条其实在跑：放回来")
+    r = c.update(["sessionUpdate": "tool_call_update", "toolCallId": "B", "status": "failed"])
+    check(r.changes == [.dropped(id: "B", title: "正在写命令", why: "没写完这一轮就收了，没执行")] && r.event == nil && c.count == 1, "没写完就收了：拿掉，不显示成失败")
+
+    c = calls(unattended: true)
+    _ = c.update(call("1", ["kind": "fetch", "rawInput": ["query": "天气"]]))
+    check(c.items["1"]?.kind == .search && c.reviewKind("1", shown: .search) == .fetch, "无人值守按原来的权限级别审批，不按显示的")
+    _ = c.update(call("2", ["kind": "read", "rawInput": ["command": "rm x"]]))
+    check(c.reviewKind("2", shown: .read) == .execute && c.reviewKind("没有的", shown: .edit) == .edit, "带命令的一律按跑命令审批")
+    check(c.permissionDetail("2") == "rm x" && c.items["2"]?.dreamTargets?.taskCommand == "rm x", "权限详情写完整的命令")
+    check(ACPToolText.insideFence("```json\n{") && !ACPToolText.insideFence("```\nx\n```\n"), "停在没收尾的代码块里")
+    check(words.outputText([["type": "diff", "path": "/Users/me/b.md"], ["type": "content", "content": ["type": "text", "text": String(repeating: "字", count: 400)]]])?.count == 301, "输出摘要最多 300 字")
 }
 
 // MARK: - 同步包装（completion 回到主线程，测试逻辑跑在后台线程等待）
@@ -686,6 +895,7 @@ func testAgentSessions(_ agent: RewriteAgent, required: Bool) {
 
 ACPRewriter.agentMemory = (AgentMemory.located, AgentMemory.guide)   // 应用里由 AppWiring 接上
 modelDefaultTests()
+if args.contains("--model-defaults") { unitTests(); aiUnitTests(); processExitTests(); draftTests(); protocolTests() }   // 都不联网
 if args.contains("--model-defaults") { exit(failures.isEmpty ? 0 : 1) }
 
 ACPRewriter.shared.statusDidChange = { agent, s in print("    · 状态[\(agent.rawValue)] \(s)") }
@@ -696,6 +906,7 @@ DispatchQueue.global().async {
     aiUnitTests()
     processExitTests()
     draftTests()
+    protocolTests()
 
     if args.contains("models") {
         // Agent 会话的模型设置：默认 → 指定模型+强度 → 只指定模型；每次都看实际生效的配置与学到的可选项

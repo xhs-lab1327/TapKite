@@ -1,5 +1,5 @@
 
-// 和实际 ACPClient 同文件编译。只给管道入口喂合成数据，不连接适配器或读取账号。
+// 和实际的 Sources/ACP*.swift 拼成同一个文件编译。只给管道入口喂合成数据，不连接适配器或读取账号。
 enum AIAgentSelector { static let effective = RewriteAgent.codex }
 
 func check(_ ok: Bool, _ reason: String) {

@@ -11,7 +11,7 @@
 // 两份页面测试共用 TAPKITE_LIBRARY_FIXTURE_DIR=新目录，生成窗口测试的 memory、skills、tasks、history。已有目标目录不覆盖。
 // ⚠️ 记忆目录一律建在临时目录里（AgentMemory.root 指过去，带临时 git 仓库），不碰 ~/tapkite；不开 Agent 会话、不开窗口、不截屏。
 //   mkdir -p build && swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -framework Cocoa -framework SwiftUI \
-//     Sources/Core.swift Sources/ACPClient.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
+//     Sources/Core.swift Sources/ACP*.swift Sources/AgentRouter.swift Sources/AIAgentSelector.swift Sources/AICardModel.swift \
 //     Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AgentMemory.swift Sources/MemoryEvidence.swift Sources/MemorySources.swift \
 //     Sources/History.swift Sources/Matters.swift Sources/DreamGuard.swift Sources/DreamReport.swift Sources/MemoryDream.swift \
 //     Sources/AgentSessions.swift Sources/DreamProjects.swift Sources/DesignSystem.swift Sources/MarkdownText.swift Sources/MemoryPage.swift \
