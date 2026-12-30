@@ -196,7 +196,7 @@ final class AgentInsertController {
     /// 输入胶囊里说的「插进去」「就这么回」：按最近那张草稿卡的插入（这一轮的从后往前，再是带过来的）；没有草稿卡、但结论行能插 → 整段插。
     /// 返回 false = 不是这句话 / 没有能插的（照常发给 Agent）
     func handleLocalCommand(_ text: String) -> Bool {
-        guard shell.editingIndex == nil, !shell.isClosing, AgentInsertPhrases.isInsertCommand(text) else { return false }
+        guard shell.editor.editingIndex == nil, !shell.isClosing, AgentInsertPhrases.isInsertCommand(text) else { return false }
         let r = shell.current
         for id in Array(r.order.reversed()) + r.carried {
             guard let c = r.cards[id], c.type == .draft, let st = r.states[id], st.dropped == nil, !st.stale,

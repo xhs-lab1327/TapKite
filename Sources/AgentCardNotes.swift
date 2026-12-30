@@ -22,7 +22,7 @@ final class AgentCardNotes {
     func annotate(_ id: String) {
         guard !shell.isClosing, let c = shell.current.cards[id] else { return }
         shell.current.states[id]?.markSeen()
-        if shell.editingIndex != nil { shell.endEdit(restoreDraft: true) }
+        if shell.editor.editingIndex != nil { shell.editor.endEdit(restoreDraft: true) }
         if let open = noteEditing, open != id { finishNote(open) }
         shell.touched()
         if let i = notes.firstIndex(where: { $0.id == id }) {

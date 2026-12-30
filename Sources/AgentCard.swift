@@ -147,9 +147,9 @@ final class AgentCard {
     /// 修改了第 index 句（从 0 数，首问是 0）后发出：调用方负责 rewind 并重新发给 Agent。设置后才有「修改 / 重说」
     var onEditMessage: ((Int, String) -> Void)? { get { impl.onEditMessage } set { impl.onEditMessage = newValue } }
     /// 正在修改某一句（这时语音追问的结果应交给 submitEdit）
-    var isEditing: Bool { impl.editingIndex != nil }
+    var isEditing: Bool { impl.editor.editingIndex != nil }
     /// 修改中：用这段文字（语音结果）发出
-    func submitEdit(_ text: String) { impl.submitEdit(text) }
+    func submitEdit(_ text: String) { impl.editor.submitEdit(text) }
     /// 第 index 句用户说的话
     func userText(at index: Int) -> String? { impl.userText(at: index) }
     /// 去掉第 index 句及之后的所有轮次，换成新的一句

@@ -33,7 +33,7 @@ final class AgentCarryBag {
     var attachments: [String] { carried.compactMap(\.path) }
     var carryFull: Bool { carried.count >= Self.carryMax }
     /// 这会儿能往输入胶囊里带东西（改之前那句时不能：改的只是那句话）
-    var canCarry: Bool { !shell.isClosing && !shell.compact && shell.editingIndex == nil }
+    var canCarry: Bool { !shell.isClosing && !shell.compact && shell.editor.editingIndex == nil }
 
     private(set) var picking = false
     /// 正在为这张卡截一块屏幕
@@ -136,7 +136,7 @@ final class AgentCarryBag {
 
     /// 用户在输入框里删掉了（或剪走了）哪个小标签，就不带哪一样。光球还在路上的那一样标签还没出来，不算
     func tokensChanged() {
-        guard shell.editingIndex == nil else { return }
+        guard shell.editor.editingIndex == nil else { return }
         let present = Set(shell.capsule.tokenIDs)
         let gone = carried.filter { !$0.flying && !present.contains($0.id) }.map(\.id)
         guard !gone.isEmpty else { return }
@@ -148,7 +148,7 @@ final class AgentCarryBag {
     /// 带着的每一样在输入框的句子里都有一个小标签：缺的插在光标处，对应的东西没了的去掉，字变了的跟着换。
     /// 改之前那句时输入框里放的是那句话，不摆（原来的那份连标签存在 draftBeforeEdit 里）
     func syncTokens() {
-        guard shell.editingIndex == nil else { return }
+        guard shell.editor.editingIndex == nil else { return }
         let want = carried.filter { !$0.flying }
         for id in shell.capsule.tokenIDs where !want.contains(where: { $0.id == id }) { shell.capsule.removeToken(id) }
         for c in want {
@@ -181,7 +181,7 @@ final class AgentCarryBag {
 
     /// ⌘V：剪贴板里是文件（访达里复制的）或图片（截图、网页上复制的图）→ 收成附件；是文字就返回 false，照常粘贴
     func handlePasteShortcut() -> Bool {
-        guard !shell.isClosing, !shell.compact, shell.editingIndex == nil else { return false }
+        guard !shell.isClosing, !shell.compact, shell.editor.editingIndex == nil else { return false }
         let pb = NSPasteboard.general
         var paths: [String] = []
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {

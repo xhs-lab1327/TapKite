@@ -163,11 +163,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private(set) var running = false
     private var stopping = false
     var listening = false
-    private(set) var editingIndex: Int?
-    private var revoicing = false
-    private var holdRevoice = false
-    /// 改之前那句时，输入框里原来写着的（连句子里的小标签）：改完放回来
-    private var draftBeforeEdit = NSAttributedString()
     private var detailOpen = false
     private var historyOpen = false
     private var historyExpanded: Int?
@@ -229,6 +224,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var editor = AgentQuestionEditor(self)
     private(set) lazy var permissions = AgentPermissionCards(self)
     private(set) lazy var bag = AgentCarryBag(self)
     private(set) lazy var carryPreview = AgentCarryPreview(self)
@@ -428,17 +424,17 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         // 问题全文上的「修改」「重说」：改的是这一轮（最后一轮）
         detail.editButton.onTap = { [weak self] in
             guard let self else { return }
-            self.beginEdit(self.rounds.count - 1, voice: false)
+            self.editor.beginEdit(self.rounds.count - 1, voice: false)
         }
         detail.revoiceButton.onTap = { [weak self] in
             guard let self else { return }
-            self.revoiceTap(self.rounds.count - 1)
+            self.editor.revoiceTap(self.rounds.count - 1)
         }
         detail.revoiceButton.onHold = { [weak self] down in
             guard let self else { return }
-            self.revoiceHold(self.rounds.count - 1, down: down)
+            self.editor.revoiceHold(self.rounds.count - 1, down: down)
         }
-        detail.revoiceButton.onHoldCancel = { [weak self] in self?.cancelEdit() }
+        detail.revoiceButton.onHoldCancel = { [weak self] in self?.editor.cancelEdit() }
         detail.revoiceButton.onHoldOutside = { [weak self] out in self?.onFollowUpVoiceHoldOutside?(out) }
 
         history.onToggle = { [weak self] in
@@ -452,10 +448,10 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             self.historyExpanded = self.historyExpanded == i ? nil : i
             self.flush(animated: true)
         }
-        history.onEdit = { [weak self] i in self?.beginEdit(i, voice: false) }
-        history.onRevoice = { [weak self] i in self?.revoiceTap(i) }
-        history.onRevoiceHold = { [weak self] i, down in self?.revoiceHold(i, down: down) }
-        history.onRevoiceHoldCancel = { [weak self] _ in self?.cancelEdit() }
+        history.onEdit = { [weak self] i in self?.editor.beginEdit(i, voice: false) }
+        history.onRevoice = { [weak self] i in self?.editor.revoiceTap(i) }
+        history.onRevoiceHold = { [weak self] i, down in self?.editor.revoiceHold(i, down: down) }
+        history.onRevoiceHoldCancel = { [weak self] _ in self?.editor.cancelEdit() }
         history.onRevoiceHoldOutside = { [weak self] out in self?.onFollowUpVoiceHoldOutside?(out) }
         history.onCopy = { [weak self] i in
             guard let self, self.rounds.indices.contains(i) else { return }
@@ -529,13 +525,13 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         capsule.onVoiceHold = { [weak self] down in self?.touched(); self?.onFollowUpVoiceHold?(down) }
         capsule.onVoiceHoldCancel = { [weak self] in
             guard let self else { return }
-            if self.editingIndex != nil { self.cancelEdit() } else { self.onFollowUpVoiceCancel?() }
+            if self.editor.editingIndex != nil { self.editor.cancelEdit() } else { self.onFollowUpVoiceCancel?() }
         }
         capsule.onVoiceHoldOutside = { [weak self] out in self?.onFollowUpVoiceHoldOutside?(out) }
         capsule.onChipClose = { [weak self] key in
             guard let self else { return }
             self.touched()
-            if key == "edit" { self.cancelEdit() }
+            if key == "edit" { self.editor.cancelEdit() }
             else if key == "notes" { self.noteBook.clearNotes() }
         }
         capsule.onPick = { [weak self] in self?.bag.requestCarry(.pick) }
@@ -727,7 +723,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func rewind(to index: Int, with text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isClosing, rounds.indices.contains(index), !t.isEmpty else { return }
-        if editingIndex != nil { endEdit(restoreDraft: true) }
+        if editor.editingIndex != nil { editor.endEdit(restoreDraft: true) }
         // 被换掉的轮次里还在等确认的权限：一并作废（会话那边随后会被停止）
         permissions.voidConfirms(from: index)
         deck.cancelBatch()       // 改了之前说的话：还在撤销期里的那几件不交出去了
@@ -752,7 +748,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// （它的结论、卡片栏照旧；被拆走那轮里还在等确认的权限作废，撤销期里的不交出去）。首问那轮去不掉
     func dropRounds(from index: Int) {
         guard !isClosing, index >= 1, index < rounds.count else { return }
-        if editingIndex != nil { endEdit(restoreDraft: true) }
+        if editor.editingIndex != nil { editor.endEdit(restoreDraft: true) }
         permissions.voidConfirms(from: index)
         deck.cancelBatch()
         rounds.removeSubrange(index...)
@@ -1752,57 +1748,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         flush(animated: true)
     }
 
-    @discardableResult
-    private func beginEdit(_ index: Int, voice: Bool, hold: Bool = false) -> Bool {
-        guard !isClosing, onEditMessage != nil, rounds.indices.contains(index) else { return false }
-        if editingIndex == nil { draftBeforeEdit = capsule.draft }
-        editingIndex = index
-        revoicing = voice
-        holdRevoice = hold
-        if !voice {
-            capsule.setText(rounds[index].question)
-            capsule.focus()
-        }
-        flush(animated: true)
-        return true
-    }
-
-    private func revoiceTap(_ index: Int) {
-        // 重说中再点一下 = 说完了（由语音那边结束并发送）
-        if revoicing && editingIndex == index { onFollowUpVoice?(); return }
-        guard beginEdit(index, voice: true) else { return }
-        onFollowUpVoice?()
-    }
-
-    private func revoiceHold(_ index: Int, down: Bool) {
-        if down, !(revoicing && editingIndex == index), !beginEdit(index, voice: true, hold: true) { return }
-        onFollowUpVoiceHold?(down)
-    }
-
-    func submitEdit(_ text: String) {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let k = editingIndex, !t.isEmpty else { return }
-        endEdit(restoreDraft: true)
-        onEditMessage?(k, t)
-    }
-
-    /// 取消修改 / 重说：还在听的语音一并停掉，不发送
-    private func cancelEdit() {
-        guard editingIndex != nil else { return }
-        if listening { onFollowUpVoiceCancel?() }
-        endEdit(restoreDraft: true)
-    }
-
-    func endEdit(restoreDraft: Bool) {
-        let wasText = editingIndex != nil && !revoicing
-        editingIndex = nil
-        revoicing = false
-        holdRevoice = false
-        if wasText { capsule.setDraft(restoreDraft ? draftBeforeEdit : NSAttributedString()) }
-        draftBeforeEdit = NSAttributedString()
-        flush(animated: true)
-    }
-
     func setListening(_ on: Bool) {
         guard !isClosing, on != listening else { return }
         listening = on
@@ -1810,10 +1755,10 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         refreshCapsule()
         scheduleFlush()
         // 重说的语音结束了：有字的话调用方紧接着 submitEdit；没有（没听到、没开始成、出错）就退出重说
-        guard !on, revoicing else { return }
+        guard !on, editor.revoicing else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.listening, self.revoicing else { return }
-            self.endEdit(restoreDraft: true)
+            guard let self, !self.listening, self.editor.revoicing else { return }
+            self.editor.endEdit(restoreDraft: true)
         }
     }
 
@@ -1859,7 +1804,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         guard previous !== self, previous.isClosing, !isClosing,
               let conversationKey, conversationKey == previous.conversationKey,
               capsule.draft.length == 0, bag.carried.isEmpty, noteBook.notes.isEmpty else { return }
-        let draft = previous.editingIndex == nil ? previous.capsule.draft : previous.draftBeforeEdit
+        let draft = previous.editingIndex == nil ? previous.capsule.draft : previous.editor.draftBeforeEdit
         bag.carried = previous.carried.filter { !$0.pending }
         capsule.setDraft(draft)
         bag.nextCarryID = max(bag.nextCarryID, (bag.carried.map(\.id).max() ?? 0) + 1)
@@ -1875,7 +1820,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         guard canSubmit else { submitWaiting = false; refreshCapsule(); return }
         if waited == 0, submitWaiting { return }
         // 指的那一处还在看：等它一下（最多 2 秒），别话先发出去、东西落在后面
-        if editingIndex == nil, bag.carried.contains(where: { $0.pending }), waited < 20 {
+        if editor.editingIndex == nil, bag.carried.contains(where: { $0.pending }), waited < 20 {
             submitWaiting = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.submitFromCapsule(text, waited: waited + 1) }
             return
@@ -1883,7 +1828,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         submitWaiting = false
         var text = text
         // 句子里的小标签这时才换成字：等过的那一处取到了，编号才对得上
-        if editingIndex == nil, !text.isEmpty { text = bag.composedText() }
+        if editor.editingIndex == nil, !text.isEmpty { text = bag.composedText() }
         if text.isEmpty {
             // 只写了标注：照样发（标注那几行由调用方用 takeNoteLines 接在后面）；只带了东西：替你说一句
             let ready = bag.carried.filter { !$0.pending }
@@ -1893,7 +1838,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             } else if noteBook.filledNotes.isEmpty { return }
         }
         capsule.setText("")
-        if editingIndex != nil { if !text.isEmpty { submitEdit(text) }; return }     // 改的是之前那句：空的不发（标注留着，随下一句）
+        if editor.editingIndex != nil { if !text.isEmpty { editor.submitEdit(text) }; return }     // 改的是之前那句：空的不发（标注留着，随下一句）
         if !text.isEmpty, handleLocalCommand(text) { return }      // 「插进去」「就这么回」：本地按插入，不发给 Agent
         refreshCapsule()
         onFollowUp?(text)
@@ -1936,9 +1881,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         capsule.setMode(mode, running: running, stopping: stopping, canSubmit: canSubmit)
         capsule.setTools(shown: bag.canCarry, full: bag.carryFull, picking: bag.picking, busy: listening || onCarryTool == nil, fullHelp: AgentCarryBag.carryFullHelp)
         let placeholder: String
-        if listening { placeholder = revoicing && holdRevoice ? "松开发送，滑开取消" : "正在听…" }
-        else if revoicing { placeholder = "说完再点一下发送" }
-        else if editingIndex != nil { placeholder = "修改后发送…" }
+        if listening { placeholder = editor.revoicing && editor.holdRevoice ? "松开发送，滑开取消" : "正在听…" }
+        else if editor.revoicing { placeholder = "说完再点一下发送" }
+        else if editor.editingIndex != nil { placeholder = "修改后发送…" }
         else if bag.picking { placeholder = AgentCarryBag.pickPlaceholder }
         else if !noted.isEmpty { placeholder = "补一句一起发，或直接发送" }
         else if !bag.carried.isEmpty { placeholder = "说说要拿它做什么（直接发也行）" }
@@ -1949,9 +1894,9 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         capsule.setPlaceholder(placeholder)
         // 输入框上面那排小标签：改之前那句时只有「修改这句」；否则标注了哪几张卡
         var chips: [AgentInputCapsule.Chip] = []
-        if let k = editingIndex {
+        if let k = editor.editingIndex {
             let which = k == rounds.count - 1 ? "这句" : "第 \(k + 1) 句"
-            chips.append(.init(key: "edit", text: revoicing ? "重说\(which)" : "修改\(which)", closeLabel: revoicing ? "取消重说" : "取消修改"))
+            chips.append(.init(key: "edit", text: editor.revoicing ? "重说\(which)" : "修改\(which)", closeLabel: editor.revoicing ? "取消重说" : "取消修改"))
         } else {
             if !noted.isEmpty {
                 // 标注了哪几张卡：一张写标题，几张写「标注 2 张：A、B」（放不下省略，鼠标停上去看全的）
@@ -2030,7 +1975,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if enlarge?.isOpen == true { enlarge?.close(); return }
         if carryPreview.previewID != nil { carryPreview.closePreview(); return }      // 开着小标签的预览：先收它
         if let id = noteBook.noteEditing { noteBook.cancelNote(id); return }
-        if editingIndex != nil { cancelEdit(); return }
+        if editor.editingIndex != nil { editor.cancelEdit(); return }
         if listening { onFollowUpVoiceCancel?(); return }
         if bag.picking { onCarryTool?(.pick); return }      // 正在指一处：不指了
         if capsule.hasText { capsule.setText(""); refreshCapsule(); return }
@@ -2404,7 +2349,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     }
 
     /// 有没发出去的：打了一半的字、带上的东西、卡片上的标注
-    var hasUnsent: Bool { capsule.draft.length > 0 || !bag.carried.isEmpty || !noteBook.notes.isEmpty || editingIndex != nil }
+    var hasUnsent: Bool { capsule.draft.length > 0 || !bag.carried.isEmpty || !noteBook.notes.isEmpty || editor.editingIndex != nil }
 
     /// Agent 停下来了，但它放到后台的东西（命令、监视…）还在跑：跑完它会自己接着做
     private(set) var backgroundTasks: [String] = []
@@ -2801,11 +2746,11 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if !modelInfo.isEmpty { pill.icon.toolTip = modelInfo }
 
         detail.set(question: r.question)
-        detail.canEdit = onEditMessage != nil && editingIndex == nil && !listening
-        detail.setRevoicing(revoicing && editingIndex == rounds.count - 1)
+        detail.canEdit = onEditMessage != nil && editor.editingIndex == nil && !listening
+        detail.setRevoicing(editor.revoicing && editor.editingIndex == rounds.count - 1)
 
         let earlier = Array(rounds.dropLast())
-        history.canEdit = onEditMessage != nil && editingIndex == nil && !listening
+        history.canEdit = onEditMessage != nil && editor.editingIndex == nil && !listening
         // 卡片后来怎么样了（在办 → 办好了、关掉了、结束了……）也算进去：往前的轮次里那行卡片清单跟着改
         let cardSig = earlier.map { r in r.order.map { id in r.states[id].map { "\($0.busy.count)\($0.usedLine ?? "")\($0.ended)\($0.ignored)\($0.stale)\($0.dropped != nil)" } ?? "" }.joined() }.joined(separator: "\u{1}")
         let key = earlier.map { $0.question }.joined(separator: "\u{1}") + "|\(historyOpen)|\(historyExpanded ?? -1)|\(history.canEdit)|" + cardSig
@@ -3839,4 +3784,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                                   trial: trial, rows: rows, completion: completion)
     }
     func declinePermissions() { permissions.declinePermissions() }
+    var editingIndex: Int? { editor.editingIndex }
+    func submitEdit(_ text: String) { editor.submitEdit(text) }
 }
