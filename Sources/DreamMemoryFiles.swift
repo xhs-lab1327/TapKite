@@ -54,4 +54,12 @@ enum DreamMemoryFiles {
             return (((try? home?.text(name)) ?? nil) ?? "").count
         }
     }
+
+    /// 记忆目录里这个文件写着什么（读不到是空的）
+    static func reader(_ dir: URL = AgentMemory.memoryDir) -> (String) -> String {
+        { (try? String(contentsOf: dir.appendingPathComponent($0), encoding: .utf8)) ?? "" }
+    }
+
+    /// 收尾要看的两样
+    static func reads() -> DreamWrapUpReads { DreamWrapUpReads(chars: counter(), memory: reader()) }
 }

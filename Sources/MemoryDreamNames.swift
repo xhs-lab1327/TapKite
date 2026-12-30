@@ -98,4 +98,53 @@ extension MemoryDream {
         DreamFinishRules.uncheckedDue(plan: plan, checks: checks, after: after)
     }
     static func nudge(_ gaps: [String]) -> String { DreamFinishRules.nudge(gaps) }
+
+    typealias DreamConcludeInput = DreamWrapUpInput
+    typealias DreamConcludeResult = DreamWrapUpResult
+    static let learningPrefix = DreamRunNotes.learningPrefix
+    static func conclude(_ input: DreamConcludeInput) -> DreamConcludeResult { DreamWrapUp.conclude(input, reads: DreamMemoryFiles.reads()) }
+    static func convRef(_ c: ConversationRecord, exists: Bool = true) -> DreamConvRef { DreamWorkRules.convRef(c, exists: exists) }
+    static func digestIndex(_ raw: String, count: Int) -> Int? { DreamWorkRules.digestIndex(raw, count: count) }
+    static func workItems(_ given: [DreamOutput.Work], fresh: [ConversationRecord], todo: [DreamTodo], after: [String: Matter],
+                          exists: (UUID) -> Bool, limit: Int, matterOf: (String?, ConversationRecord) -> (String, String)?,
+                          notes: inout [String], withoutAgent: Bool = false, trivial: Set<UUID> = []) -> [DreamWork] {
+        DreamWorkRules.workItems(given, fresh: fresh, todo: todo, after: after, exists: exists, limit: limit, matterOf: matterOf,
+                                 notes: &notes, withoutAgent: withoutAgent, trivial: trivial)
+    }
+    static func workGroups(_ work: [DreamWork], today: [DreamMatterToday]) -> [DreamWorkGroup] { DreamWorkRules.workGroups(work, today: today) }
+    static func fallbackChange(_ added: [MatterProgress], created: Bool) -> String { DreamWorkRules.fallbackChange(added, created: created) }
+    static func prose(_ r: DailyReport) -> String { DreamSayRules.prose(r) }
+    static func fallbackSay(_ r: DailyReport) -> String { DreamSayRules.fallbackSay(r) }
+    static func bestSentence(_ r: DailyReport) -> String? { DreamSayRules.bestSentence(r) }
+    static func sayProblem(_ raw: String) -> String? { DreamSayRules.sayProblem(raw) }
+    static func mergedTitle(_ t: String) -> Bool { DreamSayRules.mergedTitle(t) }
+    static func memoryChanges(nameStatus: String) -> (memories: Int, files: Int) { DreamRunNotes.memoryChanges(nameStatus: nameStatus) }
+    static func memoryFiles(nameStatus: String) -> [(status: String, path: String)] { DreamRunNotes.memoryFiles(nameStatus: nameStatus) }
+    static func candidateChanges(learningDiff: String) -> Int { DreamRunNotes.candidateChanges(learningDiff: learningDiff) }
+    static func candidateFiles(learningDiff: String) -> [(status: String, path: String)] { DreamRunNotes.candidateFiles(learningDiff: learningDiff) }
+    static func memoryLines(_ given: [DreamMemoryLine], convs: [[String]], files: [(status: String, path: String)], fresh: [ConversationRecord],
+                            record: (UUID) -> ConversationRecord?, exists: (UUID) -> Bool, dir: URL = AgentMemory.memoryDir,
+                            tidied: [TidyResult] = [], adopted: [String] = [], notes: inout [String]) -> [DreamMemoryLine] {
+        DreamRunNotes.memoryLines(given, convs: convs, files: files, fresh: fresh, record: record, exists: exists, read: DreamMemoryFiles.reader(dir),
+                                  tidied: tidied, adopted: adopted, notes: &notes)
+    }
+    static func memoryName(_ url: URL) -> String? { DreamRunNotes.memoryName((try? String(contentsOf: url, encoding: .utf8)) ?? "") }
+    static func ledgerBasis(_ lines: [DreamMemoryLine]) -> [String: [MemorySourceBasis]] { DreamRunNotes.ledgerBasis(lines) }
+    static func draftChanges(before: [String: Date], after: [String: Date]) -> (new: [String], updated: [String]) {
+        DreamRunNotes.draftChanges(before: before, after: after)
+    }
+    static func undoCard(base: String, head: String, files: Int, newDrafts: [String], counted: Bool) -> String? {
+        DreamRunNotes.undoCard(base: base, head: head, files: files, newDrafts: newDrafts, counted: counted, displayRoot: AgentMemory.displayRoot)
+    }
+    static func runLine(_ s: DreamStats) -> String { DreamRunNotes.runLine(s) }
+    static func deliveryProblem(_ s: String?) -> String? { DreamProjectRules.deliveryProblem(s) }
+    static func projectItems(_ given: [DreamOutput.Project], activity: AgentActivity?, after: [String: Matter], notes: inout [String]) -> [DreamProject] {
+        DreamProjectRules.projectItems(given, activity: activity, after: after, notes: &notes)
+    }
+    static func projectExclusionNotice(_ count: Int?) -> String? { DreamProjectRules.projectExclusionNotice(count) }
+    static func projectNotes(_ a: AgentActivity?) -> [String] { DreamProjectRules.projectNotes(a) }
+    static func projectLogLine(_ a: AgentActivity) -> String { DreamProjectRules.projectLogLine(a) }
+    static func projectOffLimits(_ c: AgentSessionsConfig, skipped: [String] = [], matters: [Matter], home: String = NSHomeDirectory()) -> [String] {
+        DreamProjectRules.projectOffLimits(c, skipped: skipped, matters: matters, home: home)
+    }
 }
