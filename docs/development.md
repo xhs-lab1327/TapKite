@@ -74,6 +74,8 @@ TAPKITE_UPDATES=1 ./build.sh fast     # 开发构建里也带上，用来试
 
 ## 代码结构
 
+文件分成 5 层、14 个模块，归属和允许的依赖写在 `scripts/modules.json`，`scripts/guard.py` 检查。下层不能用上层的东西；还没理顺的旧依赖登记在里面，只许减少。规矩见 [AGENTS.md](../AGENTS.md)。
+
 | 文件 | 职责 |
 |---|---|
 | `Sources/TouchLayer.swift` | 触控层：桌面层、标题栏触控条、全屏层，手势识别，鼠标穿透，触摸转发、滚动模拟，自愈，隐藏指针 |
@@ -179,7 +181,7 @@ scripts/test.sh                        # 自动测试，全部
 scripts/test.sh TaskTests RouteTests   # 只跑几项，名字见 scripts/test.sh --list
 ```
 
-`scripts/test.sh` 收的是不需要图形界面、麦克风、网络、AI 账号和已装应用的测试（`PiBridge` 和 `OfflineACP` 两项要用 Node.js 22 或以上）。它把源码编成一个库，各项测试链接它，默认同时跑 4 项（`TAPKITE_TEST_JOBS` 可改），日志在 `build/tests/`。新加这类测试时，把名字加进脚本开头的 `LINKED`。
+`scripts/test.sh` 收的是不需要图形界面、麦克风、网络、AI 账号和已装应用的测试（`PiBridge` 和 `OfflineACP` 两项要用 Node.js 22 或以上）。它把源码编成一个库，各项测试链接它，默认同时跑 4 项（`TAPKITE_TEST_JOBS` 可改），日志在 `build/tests/`。新加这类测试时，把名字加进脚本开头的 `LINKED`，在 `Tests/counts.txt` 登记查了多少条，并在 `scripts/modules.json` 里写上它管哪个模块。`--changed` 只跑改动涉及的几项。`TAPKITE_TEST_COVERAGE=1` 跑完后用 `scripts/coverage.sh` 看哪些源码没有覆盖。
 
 每次推送到 main 和每个 PR，GitHub Actions（`.github/workflows/build.yml`）会构建应用并跑这个脚本，不用任何密钥。下面其余的测试要开窗口、读本机应用或调用 AI，只能在自己的 Mac 上手动跑。
 
