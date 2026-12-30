@@ -1,4 +1,4 @@
-![Hold and say it, then decide and it gets done: ask how to fix a selected terminal error, pick one of two fixes, and TapKite changes the code and passes the tests](docs/images/hero.png)
+![Hold and say it, then decide and it gets done: a group chat has 99+ new messages, ask "what do I need to do?", TapKite picks out 3 things, and three clicks book the table, find the photos and set a reminder](docs/images/hero.webp)
 
 # TapKite
 
@@ -17,15 +17,15 @@ The first three do not go through AI. The fourth uses the Claude Code or Codex y
 
 **Hold and speak**: a capsule appears near your finger and shows what you say. With one finger it is black and white, for commands and dictation. With two fingers it is colored, and goes to AI.
 
-![Two listening capsules: a black and white one reading "set the volume to thirty", and one with a colored outline reading "make this more polite"](docs/images/capsule.png)
+![Two listening capsules: a black and white one reading "set the volume to thirty", and one with a colored outline reading "what do I need to do?"](docs/images/capsule.webp)
 
 **Or type**: double-tap the left ⌘ to open the AI input box. Selected text and screenshots can come along.
 
-![AI input box carrying 120 selected characters from Safari and a screenshot, with the text "check this passage against the numbers in the screenshot"](docs/images/composer.png)
+![It finds what does not match: the AI input box carries 120 selected characters and a screenshot, with the text "check this passage against the numbers in the screenshot"; the result card lists 2 mismatches and offers to fix the document](docs/images/agent-check.webp)
 
 **Results come as cards**: options to pick, actions to confirm and drafts to use, each with buttons you can click.
 
-![Four cards: a decision card for picking a time, a view card with reading progress, a permission card before running a command, and a draft email reply](docs/images/cards.png)
+![It proposes, you decide: an upload fails in the terminal, a card offers two fixes, and you click one](docs/images/agent-fix.webp)
 
 ## Requirements
 
@@ -138,6 +138,8 @@ The agent is a full Claude Code or Codex session. It knows where you pressed: on
 - Hold and speak somewhere else, and TapKite decides whether you are continuing or starting a new conversation. If it guesses wrong, one click fixes it.
 - A card you have not touched for a minute moves to the top-right corner of the screen as a dot. Long-running work moves there sooner. When it finishes or needs a decision it expands again, without taking focus from what you are typing.
 
+![You do your work, it does its own: while you write a weekly report, three jobs sit in the top-right corner, one done, one running, one waiting for your decision](docs/images/agent-parallel.webp)
+
 Things that need your decision, or are worth keeping, become cards:
 
 | Card | What it is for |
@@ -171,6 +173,8 @@ The backend is chosen automatically by default: Claude Code first if it is signe
 - **记忆 (Memory)**: preferences, corrections and project facts TapKite has noted. For each one you can see its source and change history, and delete it.
 - **自动任务 (Automated tasks)**: tell the agent "每天早上九点看看仓库有没有新 issue" (check the repo for new issues at nine every morning), confirm, and it runs on time. A task can also run only when some condition is met.
 - **记录 (Records)**: the history of voice entries and conversations. Closed conversations can be continued.
+
+![It checks on schedule: told to look for new issues at nine every day, it shows a card at 09:00 with 2 new issues and buttons to fix one and draft a reply to the other](docs/images/agent-schedule.webp)
 
 ## Privacy
 
