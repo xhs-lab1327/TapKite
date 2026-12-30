@@ -15,6 +15,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  guard:
+    name: 结构和行为护栏
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # 要和合入前的 main 比
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: 跨功能依赖、全局单例、文件大小、已有测试
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/guard.py --against "$BASE"
+
   build:
     name: 构建应用（只用命令行工具，${{ matrix.os }}）
     strategy:

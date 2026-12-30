@@ -1,0 +1,25 @@
+# 假应用目录：bundle id|英文名|中文名。自动测试只看得到这些和系统自带的应用，结果不随机器上装了什么变
+com.tencent.xinWeChat|WeChat|微信
+com.tencent.qq|QQ|QQ
+com.electron.lark|Lark|飞书
+com.alibaba.DingTalkMac|DingTalk|钉钉
+com.netease.163music|NeteaseMusic|网易云音乐
+com.tencent.meeting|TencentMeeting|腾讯会议
+com.tencent.WeWorkMac|WeCom|企业微信
+com.tencent.weread|WeRead|微信读书
+com.google.Chrome|Google Chrome|
+com.microsoft.edgemac|Microsoft Edge|
+com.microsoft.VSCode|Visual Studio Code|
+com.microsoft.Word|Microsoft Word|
+com.microsoft.Excel|Microsoft Excel|
+com.microsoft.Powerpoint|Microsoft PowerPoint|
+com.kingsoft.wpsoffice.mac|wpsoffice|WPS Office
+com.bot.pc.doubao|Doubao|豆包
+com.openai.codex|ChatGPT|
+com.baidu.netdisk|BaiduNetdisk|百度网盘
+com.alicloud.smartdrive|aDrive|阿里云盘
+com.lemon.lvpro|JianyingPro|剪映专业版
+com.oray.sunlogin.macclient|SunloginClient|向日葵远程控制
+com.xingin.discover|rednote|小红书
+com.apple.Safari|Safari|Safari浏览器
+com.apple.dt.Xcode|Xcode|
