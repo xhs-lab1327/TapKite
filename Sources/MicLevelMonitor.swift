@@ -15,6 +15,8 @@ final class MicLevelMonitor {
     private let queue = DispatchQueue(label: "tapkite.mic-level", qos: .userInitiated)
     // 只在 queue 上访问
     private var engine: AVAudioEngine?
+    /// 在设置里选了麦克风时用它听，不经过引擎
+    private var recorder: AudioDeviceRecorder?
     private var observer: NSObjectProtocol?
     private var restarts = 0
     // 主线程：每次开 / 关加一，旧引擎晚到的电平一律丢弃
@@ -45,6 +47,7 @@ final class MicLevelMonitor {
     private func startEngine(_ gen: UInt64, restarts n: Int = 0) {
         stopEngine()
         restarts = n
+        if startChosen(gen) { return }
         let e = AVAudioEngine()
         engine = e
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: nil) { [weak self, weak e] _ in
@@ -54,8 +57,27 @@ final class MicLevelMonitor {
         if !install(e, gen) { stopEngine() }
     }
 
+    private func startChosen(_ gen: UInt64) -> Bool {
+        let (device, following) = AudioInputDevice.current
+        guard !following, let device, let r = try? AudioDeviceRecorder(device) else { return false }
+        do {
+            try r.start(onBuffer: listener(r.format, gen)) { [weak self, weak r] in
+                self?.queue.asyncAfter(deadline: .now() + 0.15) {
+                    guard let self, let r, r === self.recorder, !r.isCurrent else { return }
+                    self.again(gen)
+                }
+            }
+        } catch { return false }   // 打不开：用系统默认的
+        recorder = r
+        return true
+    }
+
     private func restart(_ e: AVAudioEngine, _ gen: UInt64) {
         guard e === engine, !e.isRunning else { return }
+        again(gen)
+    }
+
+    private func again(_ gen: UInt64) {
         guard restarts < 3 else {
             stopEngine()
             DispatchQueue.main.async { Log.diag("音量监听：输入设备反复变化，先不听了") }
@@ -73,10 +95,25 @@ final class MicLevelMonitor {
             DispatchQueue.main.async { Log.diag("音量监听：没有可用的麦克风") }
             return false
         }
-        var meter = SpeechLevelMeter()
+        let listen = listener(format, gen)
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in listen(buffer) }
+        e.prepare()
+        do {
+            try e.start()
+            return true
+        } catch {
+            input.removeTap(onBus: 0)
+            DispatchQueue.main.async { Log.diag("音量监听：麦克风启动失败：\(error.localizedDescription)") }
+            return false
+        }
+    }
+
+    /// 算音量，投递到主线程
+    private func listener(_ format: AVAudioFormat, _ gen: UInt64) -> (AVAudioPCMBuffer) -> Void {
+        var mixer = SpeechMonoMixer(), meter = SpeechLevelMeter()
         meter.configure(sampleRate: format.sampleRate)
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            let levels = meter.process(buffer)
+        return { [weak self] buffer in
+            let levels = meter.process(mixer.mix(buffer))
             let chunk = meter.chunkDuration
             // 一个大缓冲（常见 100ms）切出多个电平：按时间错开投递，和识别时一样约 30Hz
             for (i, v) in levels.enumerated() {
@@ -91,18 +128,11 @@ final class MicLevelMonitor {
                 }
             }
         }
-        e.prepare()
-        do {
-            try e.start()
-            return true
-        } catch {
-            input.removeTap(onBus: 0)
-            DispatchQueue.main.async { Log.diag("音量监听：麦克风启动失败：\(error.localizedDescription)") }
-            return false
-        }
     }
 
     private func stopEngine() {
+        recorder?.stop()
+        recorder = nil
         if let o = observer { NotificationCenter.default.removeObserver(o) }
         observer = nil
         guard let e = engine else { return }

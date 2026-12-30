@@ -22,7 +22,7 @@ body:
     attributes:
       label: TapKite 版本
       description: 在「设置 → 通用」底部。自己编译的请注明。
-      placeholder: 0.16.0
+      placeholder: 0.16.1
     validations:
       required: true
   - type: input

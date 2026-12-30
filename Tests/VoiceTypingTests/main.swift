@@ -333,6 +333,21 @@ eq(PasteboardSnapshot.capture(pb), snap, "restoreNow 恢复原内容")
 
 pb.releaseGlobally()
 
+// MARK: - 用哪个麦克风
+
+do {
+    let builtin = AudioInputDevice(id: 1, uid: "builtin", name: "内置", isBluetooth: false)
+    let usb = AudioInputDevice(id: 2, uid: "usb", name: "USB", isBluetooth: false)
+    let follow = AudioInputDevice.choose("", from: [builtin, usb], systemDefault: builtin)
+    check(follow.device == builtin && follow.following, "没选麦克风：跟随系统")
+    let picked = AudioInputDevice.choose("usb", from: [builtin, usb], systemDefault: builtin)
+    check(picked.device == usb && !picked.following, "选了就用选中的")
+    let gone = AudioInputDevice.choose("usb", from: [builtin], systemDefault: builtin)
+    check(gone.device == builtin && gone.following, "选中的不在：退回系统默认")
+    let none = AudioInputDevice.choose("usb", from: [], systemDefault: nil)
+    check(none.device == nil && none.following, "一个麦克风都没有")
+}
+
 // MARK: - 结果
 
 print("VoiceTypingTests：通过 \(passed)，失败 \(failed)")

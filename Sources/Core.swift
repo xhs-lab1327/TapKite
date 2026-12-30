@@ -254,6 +254,8 @@ final class Settings {
             "moveTolerance": 12.0,
             "localeID": "zh-CN",
             "preferOnDevice": true,
+            "microphoneUID": "",
+            "microphoneName": "",
             "playSounds": true,
             "desktopEnabled": true,
             "headerEnabled": true,
@@ -385,6 +387,9 @@ final class Settings {
     var moveTolerance: Double { get { d.double(forKey: "moveTolerance") } set { d.set(newValue, forKey: "moveTolerance") } }
     var localeID: String { get { d.string(forKey: "localeID") ?? "zh-CN" } set { d.set(newValue, forKey: "localeID") } }
     var preferOnDevice: Bool { get { d.bool(forKey: "preferOnDevice") } set { d.set(newValue, forKey: "preferOnDevice") } }
+    /// 用哪个麦克风（设备的 UID），空 = 跟随系统。名字一起存着：没连接时设置里还能写出是哪个
+    var microphoneUID: String { get { d.string(forKey: "microphoneUID") ?? "" } set { d.set(newValue, forKey: "microphoneUID") } }
+    var microphoneName: String { get { d.string(forKey: "microphoneName") ?? "" } set { d.set(newValue, forKey: "microphoneName") } }
     var playSounds: Bool { get { d.bool(forKey: "playSounds") } set { d.set(newValue, forKey: "playSounds") } }
     /// 长按桌面触发语音
     var desktopEnabled: Bool { get { d.bool(forKey: "desktopEnabled") } set { d.set(newValue, forKey: "desktopEnabled") } }

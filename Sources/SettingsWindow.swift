@@ -400,6 +400,47 @@ final class SettingsModel: ObservableObject {
     @Published var mouseLongPress = Settings.shared.mouseLongPress { didSet { guard !preview else { return }; Settings.shared.mouseLongPress = mouseLongPress; TouchLayer.shared.syncPointerLongPress() } }
     @Published var playSounds = Settings.shared.playSounds { didSet { Settings.shared.playSounds = playSounds } }
     @Published var preferOnDevice = Settings.shared.preferOnDevice { didSet { Settings.shared.preferOnDevice = preferOnDevice } }
+    /// 选中的麦克风（UID），空 = 跟随系统
+    @Published var microphone = Settings.shared.microphoneUID {
+        didSet {
+            guard !preview, microphone != oldValue else { return }
+            Settings.shared.microphoneUID = microphone
+            Settings.shared.microphoneName = microphones.first { $0.uid == microphone }?.name ?? ""
+            SpeechEngine.shared.prewarm()
+        }
+    }
+    @Published private(set) var microphones: [AudioInputDevice] = []
+    @Published private(set) var systemMicrophone = ""
+    private var microphoneObserver: AnyObject?
+    /// 选中的没连接，这会儿用的是系统默认
+    var microphoneMissing: Bool { !microphone.isEmpty && !microphones.contains { $0.uid == microphone } }
+    var microphoneTitle: String {
+        if microphone.isEmpty { return "跟随系统" }
+        return microphones.first { $0.uid == microphone }?.name ?? Settings.shared.microphoneName
+    }
+    var microphoneNote: String? {
+        if microphoneMissing, microphonesLoaded { return "没连接，先用系统默认的" }
+        let builtin = provider == "builtin" || (provider == "auto" && currentVoiceProvider == "内置识别")
+        return builtin ? nil : "输入法听写时，用输入法自己的设置"
+    }
+    private var microphonesLoaded = false
+    /// 语音输入页开着时跟着设备插拔更新。系统音频偶尔会卡住，不在主线程上问
+    func watchMicrophones(_ on: Bool) {
+        guard !preview else { return }
+        microphoneObserver = on ? AudioInputDevice.observe { [weak self] in self?.loadMicrophones() } : nil
+        if on { loadMicrophones() }
+    }
+    private func loadMicrophones() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let all = AudioInputDevice.all(), system = AudioInputDevice.systemDefault?.name ?? ""
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.microphonesLoaded = true
+                self.microphones = all
+                self.systemMicrophone = system
+            }
+        }
+    }
     @Published var longPress = Settings.shared.longPressDuration { didSet { Settings.shared.longPressDuration = longPress } }
     @Published var command = ""
     @Published var keepHistory = Settings.shared.keepHistory { didSet { Settings.shared.keepHistory = keepHistory } }

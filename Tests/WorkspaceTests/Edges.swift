@@ -282,9 +282,9 @@ extension WorkspaceChecks {
             check(m.voiceTypingLongPress, "语音输入关闭时不接受修改长按输入框")
             input.click(571, 283)
             check(m.preferOnDevice != localDefault, "语音输入关闭时仍可修改设备端识别")
-            input.click(570, 370)
+            input.click(570, 438)
             check(!m.fullscreenGestures && !m.voiceTyping, "跨页手势的常驻开关可以独立关闭")
-            input.click(248, 472)
+            input.click(248, 540)
             func preferencesScroll(_ view: NSView) -> NSScrollView? {
                 if let scroll = view as? NSScrollView,
                    scroll.documentView?.bounds.height ?? 0 > scroll.contentSize.height + 1 {
@@ -319,7 +319,7 @@ extension WorkspaceChecks {
                 document.scrollToVisible(NSRect(x: 0, y: 0, width: 1, height: 1))
                 pump(0.8)
             }
-            input.click(570, 370)
+            input.click(570, 438)
             input.click(570, 215)
             check(m.voiceTypingBubble && m.fullscreenGestures && m.page == .typing, "当前页直接补齐随航双击缺项")
             try page("typing-complete")

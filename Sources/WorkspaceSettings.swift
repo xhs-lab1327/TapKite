@@ -350,6 +350,7 @@ struct TypingPage: View {
                 preferenceSwitch("优先使用设备端识别", $m.preferOnDevice)
                     .help("也用于桌面和窗口指令。设备不支持时会联网识别。")
             }
+            PreferenceRow("waveform", "麦克风", m.microphoneNote) { microphoneMenu }
             PreferenceRow("macwindow.on.rectangle", "在所有窗口上识别", GestureDisabled.sidecarEffect) {
                 preferenceSwitch("在所有窗口上识别", $m.fullscreenGestures)
                     .accessibilityHint(GestureDisabled.sidecarEffect)
@@ -399,8 +400,25 @@ struct TypingPage: View {
                     .padding(.leading, preferenceTextInset - 12)
             }.padding(.top, 16)
         }
-        .onAppear { m.refreshTypingProvider() }
+        .onAppear { m.refreshTypingProvider(); m.watchMicrophones(true) }
+        .onDisappear { m.watchMicrophones(false) }
         .sheet(isPresented: $editing) { VoiceConfiguration(m: m) }
+    }
+
+    private var microphoneMenu: some View {
+        Menu {
+            Picker("麦克风", selection: $m.microphone) {
+                Text(m.systemMicrophone.isEmpty ? "跟随系统" : "跟随系统（\(m.systemMicrophone)）").tag("")
+                ForEach(m.microphones, id: \.uid) { Text($0.name).tag($0.uid) }
+                if m.microphoneMissing { Text(m.microphoneTitle + "（没连接）").tag(m.microphone) }
+            }
+            .pickerStyle(.inline).labelsHidden()
+        } label: {
+            Text(m.microphoneTitle).lineLimit(1).truncationMode(.middle)
+        }
+        .frame(maxWidth: 190, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel("麦克风").accessibilityValue(m.microphoneTitle)
+        .accessibilityIdentifier("typing.microphone")
     }
 
     private func editingSwitch(_ name: String, _ binding: Binding<Bool>, available: Bool) -> some View {

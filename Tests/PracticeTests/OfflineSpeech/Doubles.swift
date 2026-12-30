@@ -49,10 +49,34 @@ final class SFSpeechAudioBufferRecognitionRequest {
     var taskHint = SFSpeechRecognitionTaskHint.search
     var contextualStrings:[String] = []
     var buffers = 0
+    var last: AVAudioPCMBuffer?
     func endAudio() {}
-    func append(_ buffer:AVAudioPCMBuffer) { buffers += 1 }
+    func append(_ buffer:AVAudioPCMBuffer) { buffers += 1; last = buffer }
 }
 
+struct AudioInputDevice: Equatable {
+    let id: UInt32
+    var isBluetooth = false
+    /// 测试里换：现在该用哪个设备、是不是跟着系统走
+    static var current: (device: AudioInputDevice?, following: Bool) = (nil, true)
+    static var systemDefault: AudioInputDevice?
+}
+/// 直接录指定设备的替身
+final class AudioDeviceRecorder {
+    static var last: AudioDeviceRecorder?
+    static var refuse = false
+    let device: AudioInputDevice
+    let format = AVAudioFormat(standardFormatWithSampleRate:48000,channels:2)!
+    private(set) var isRunning = false
+    var isCurrent = true
+    init(_ device: AudioInputDevice) throws { self.device = device; Self.last = self }
+    func start(onBuffer: @escaping (AVAudioPCMBuffer) -> Void, onChange: @escaping () -> Void) throws {
+        if Self.refuse { throw SpeechEngineError(message: "synthetic device refused") }
+        isRunning = true
+        AVAudioEngine.fire("record")
+    }
+    func stop() { isRunning = false }
+}
 final class AVAudioInputNode {
     var format = AVAudioFormat(standardFormatWithSampleRate:16000,channels:1)!
     private(set) var installed = false

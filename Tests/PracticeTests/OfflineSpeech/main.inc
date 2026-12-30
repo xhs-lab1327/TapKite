@@ -240,4 +240,106 @@ shared.cancel()
 pump(0.4)
 verify(cut == "-" && !shared.isRunning && AVAudioEngine.last?.isRunning == false, "cancelling during the tail delivers nothing and stops the microphone")
 print("PASS: release tail keeps the microphone, then stops")
+// 跟随系统时录系统默认的；选了麦克风就直接录它，不碰系统默认的那个
+AVAudioEngine.fire = { _ in }
+queue.sync {
+    let rig = AudioRig(queue: queue) { _ in }
+    func follow(_ id: UInt32) { AudioInputDevice.systemDefault = .init(id: id); AudioInputDevice.current = (.init(id: id), true) }
+    func choose(_ id: UInt32) { AudioInputDevice.current = (.init(id: id), false) }
+    func session(_ body: () -> Void) {
+        let tap = makeTap()
+        try! rig.start(tap)
+        body()
+        rig.stop(tap)
+        verify(AVAudioEngine.last?.isRunning != true && AudioDeviceRecorder.last?.isRunning != true, "nothing keeps recording")
+    }
+    follow(1)
+    var first: AVAudioEngine?
+    session { first = AVAudioEngine.last; verify(first!.isRunning && AudioDeviceRecorder.last == nil, "following the system uses the engine") }
+    session { verify(AVAudioEngine.last === first, "same device reuses the engine") }
+    follow(2)
+    session { verify(AVAudioEngine.last !== first, "a new system default gets a fresh engine even without a notification") }
+
+    choose(3)
+    AVAudioEngine.last = nil
+    rig.prewarm()
+    session { verify(AudioDeviceRecorder.last?.device.id == 3 && AudioDeviceRecorder.last!.isRunning, "a chosen microphone is recorded directly") }
+    verify(AVAudioEngine.last == nil, "and the system default is never opened")
+    AudioDeviceRecorder.refuse = true
+    AudioInputDevice.systemDefault = .init(id: 5)
+    session { verify(AVAudioEngine.last?.isRunning == true, "a microphone that will not open falls back to the system default") }
+    AudioDeviceRecorder.refuse = false
+
+    let tap = makeTap()
+    try! rig.start(tap)
+    let before = AudioDeviceRecorder.last!
+    verify(try! rig.restart(tap, allowed: true) == .unchanged && before.isRunning, "a false alarm keeps recording")
+    before.isCurrent = false
+    verify(try! rig.restart(tap, allowed: true) == .restarted && !before.isRunning && AudioDeviceRecorder.last!.isRunning, "a changed format reopens it")
+    follow(2)   // 录着录着拔了
+    verify(try! rig.restart(tap, allowed: true) == .restarted && !AudioDeviceRecorder.last!.isRunning && AVAudioEngine.last!.isRunning,
+           "unplugging the chosen microphone moves to the system default")
+    choose(3)   // 又插回来了
+    verify(try! rig.restart(tap, allowed: true) == .restarted && AudioDeviceRecorder.last!.isRunning && !AVAudioEngine.last!.isRunning,
+           "plugging it back in returns to it")
+    rig.stop(tap)
+
+    let closed = makeTap()
+    AVAudioEngine.fire = { if $0 == "record" { closed.close() } }
+    try! rig.start(closed)
+    AVAudioEngine.fire = { _ in }
+    verify(!AudioDeviceRecorder.last!.isRunning, "cancelling while it opens closes it")
+    rig.shutdown()
+    AudioInputDevice.current = (nil, true)
+    AudioInputDevice.systemDefault = nil
+}
+print("PASS: chosen microphone, changed default, refusal and unplugging")
+
+// 多声道合成单声道
+private func tone(_ channels: Int, _ gains: [Float], frames: Int = 4800, rate: Double = 48000, interleaved: Bool = false) -> AVAudioPCMBuffer {
+    let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | UInt32(channels))!
+    let f = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, interleaved: interleaved, channelLayout: layout)
+    let b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: AVAudioFrameCount(frames))!
+    b.frameLength = AVAudioFrameCount(frames)
+    for c in 0..<channels { for i in 0..<frames {
+        let v = gains[c] * sin(Float(i) * 2 * .pi * 440 / Float(rate))
+        if interleaved { b.floatChannelData![0][i * channels + c] = v } else { b.floatChannelData![c][i] = v }
+    } }
+    return b
+}
+private func peak(_ b: AVAudioPCMBuffer) -> Float {
+    (0..<Int(b.frameLength)).reduce(0) { max($0, abs(b.floatChannelData![0][$1])) }
+}
+for (channels, gains, name) in [(2, [0, 0.4], "second channel only"), (2, [0.4, 0.4], "both channels alike"), (4, [0, 0, 0.4, 0], "third of four"),
+                                (8, [0.4, 0, 0, 0, 0, 0, 0, 0], "first of eight")] as [(Int, [Float], String)] {
+    for interleaved in [false, true] {
+        let request = SFSpeechAudioBufferRecognitionRequest(), tap = makeTap(request)
+        let b = tone(channels, gains, interleaved: interleaved)
+        tap.setInputFormat(b.format)
+        tap.handle(b)
+        verify(request.last?.format.channelCount == 1 && request.last?.frameLength == b.frameLength, "recognition gets one channel: " + name)
+        verify(abs(peak(request.last!) - 0.4) < 0.01, "at the original loudness: " + name)
+    }
+}
+do {
+    var mixer = SpeechMonoMixer(), meter = SpeechLevelMeter()
+    meter.configure(sampleRate: 48000)
+    verify((meter.process(mixer.mix(tone(4, [0, 0, 0, 0.4]))).last ?? 0) > 0.5, "the level follows a voice on channel four")
+    let one = pcm()
+    verify(mixer.mix(one) === one, "a single channel passes through untouched")
+    _ = mixer.mix(tone(2, [0.4, 0]))
+    let moved = mixer.mix(tone(2, [0, 0.4]))
+    let p = moved.floatChannelData![0]
+    verify((1..<Int(moved.frameLength)).allSatisfy { abs(p[$0] - p[$0 - 1]) < 0.05 }, "moving to another channel does not click")
+    let silent = mixer.mix(tone(2, [0, 0]))
+    verify(peak(silent) == 0, "silence stays silent")
+    // 会话中从双声道 48k 换到单声道 16k：仍按最初的单声道 48k 送
+    let request = SFSpeechAudioBufferRecognitionRequest(), tap = makeTap(request)
+    tap.setInputFormat(tone(2, [0.4, 0.4]).format)
+    tap.handle(tone(2, [0.4, 0.4]))
+    tap.setInputFormat(pcm().format)
+    tap.handle(pcm(1600))
+    verify(request.buffers == 2 && request.last?.format.sampleRate == 48000 && request.last?.format.channelCount == 1, "switching devices keeps one format")
+}
+print("PASS: multichannel input becomes one channel")
 print("TOTAL \(total) offline audio checks · 0 failures")

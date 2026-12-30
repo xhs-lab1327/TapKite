@@ -81,8 +81,8 @@ final class SpeechEngine {
     static let preRoll: TimeInterval = 0.5
     /// 提前开的麦克风最多开这么久，没等来会话就关掉
     static var warmLifetime: TimeInterval = 2.5
-    /// 默认输入设备是不是蓝牙（在音频队列上问）。测试里换掉
-    static var inputIsBluetooth: () -> Bool = { AudioInputDevice.defaultIsBluetooth }
+    /// 要用的麦克风是不是蓝牙（在音频队列上问）。测试里换掉
+    static var inputIsBluetooth: () -> Bool = { AudioInputDevice.current.device?.isBluetooth == true }
     /// 麦克风多久没启动起来算系统音频卡住（平时几十到几百毫秒；蓝牙耳机切通话模式要一两秒）
     static var audioStartTimeout: TimeInterval = 3
     static let audioHungRetryMessage = "麦克风没响应，再试一次"
@@ -878,24 +878,6 @@ fileprivate final class SpeechWarm {
     init(tap: SpeechTap) { self.tap = tap }
 }
 
-/// 默认输入设备（CoreAudio）
-enum AudioInputDevice {
-    /// 是不是蓝牙（查不到当不是）
-    static var defaultIsBluetooth: Bool {
-        var device = AudioDeviceID(0)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
-                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
-              device != 0 else { return false }
-        var transport = UInt32(0)
-        size = UInt32(MemoryLayout<UInt32>.size)
-        address.mSelector = kAudioDevicePropertyTransportType
-        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport) == noErr else { return false }
-        return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
-    }
-}
-
 // MARK: - 音频引擎（只在自己那条串行队列上访问）
 
 /// 一条音频队列和它上面的引擎。pending 等只在主线程访问。
@@ -929,6 +911,12 @@ fileprivate final class AudioRig {
     private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
     private var needsRebuild = false
+    /// 现在这台引擎是照着哪个设备建的（引擎只录系统默认的）
+    private var builtFor: AudioDeviceID?
+    /// 在设置里选了麦克风时用它录，不经过引擎
+    private var recorder: AudioDeviceRecorder?
+    /// 正在录哪个设备
+    private var recordingFrom: AudioDeviceID?
     /// 正在往里送声音的 tap；没在录时为 nil
     private var tap: SpeechTap?
 
@@ -943,13 +931,17 @@ fileprivate final class AudioRig {
 
     /// 提前创建引擎、读一次输入格式（不开麦克风）
     func prewarm() {
+        guard AudioInputDevice.current.following else { return }   // 选了麦克风：不碰系统默认的那个
         _ = engine(forceRebuild: false).inputNode.outputFormat(forBus: 0)
     }
 
     private func engine(forceRebuild: Bool) -> AVAudioEngine {
-        if let e = engine, !needsRebuild, !forceRebuild { return e }
+        // 引擎停着时换了默认输入或换了设置，不一定有通知：每次用之前自己核对一遍，免得还录着原来那个
+        let device = AudioInputDevice.systemDefault?.id
+        if let e = engine, !needsRebuild, !forceRebuild, builtFor == device { return e }
         release()
         let e = AVAudioEngine()
+        builtFor = device
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: e, queue: nil
         ) { [weak self, weak e] _ in
@@ -969,6 +961,27 @@ fileprivate final class AudioRig {
         DispatchQueue.main.async { cb(sid) }
     }
 
+    /// 从设置里选的麦克风录。没选、或者打不开返回 false（改用系统默认的）
+    private func startChosen(_ tap: SpeechTap) -> Bool {
+        let (device, following) = AudioInputDevice.current
+        guard !following, let device else { return false }
+        do {
+            let r = try AudioDeviceRecorder(device)
+            tap.setInputFormat(r.format)
+            guard !tap.isClosed else { return true }
+            let changed = onConfigurationChange
+            try r.start(onBuffer: { tap.handle($0) }, onChange: { changed(tap.sessionID) })
+            guard !tap.isClosed else { r.stop(); return true }
+            recorder = r
+            recordingFrom = device.id
+            self.tap = tap
+            return true
+        } catch {
+            Log.info("[语音] 选中的麦克风用不了，改用系统默认：\((error as? SpeechEngineError)?.message ?? error.localizedDescription)")
+            return false
+        }
+    }
+
     /// 安装 tap 并启动引擎；失败时重建引擎再试一次，仍失败则抛出中文错误
     func start(_ tap: SpeechTap, debugHang: TimeInterval = 0) throws {
         guard !tap.isClosed else { return }
@@ -976,6 +989,7 @@ fileprivate final class AudioRig {
             Thread.sleep(forTimeInterval: debugHang)
             throw SpeechEngineError(message: "调试：模拟系统音频卡住 \(debugHang) 秒")
         }
+        if startChosen(tap) { return }
         var startError: Error?
         for attempt in 0..<2 {
             guard !tap.isClosed else { return }
@@ -1008,6 +1022,7 @@ fileprivate final class AudioRig {
                     return
                 }
                 self.tap = tap
+                recordingFrom = builtFor
                 return
             } catch {
                 input.removeTap(onBus: 0)
@@ -1025,6 +1040,9 @@ fileprivate final class AudioRig {
     func stop(_ tap: SpeechTap, rebuild: Bool = false) {
         guard self.tap === tap else { return }
         self.tap = nil
+        recordingFrom = nil
+        recorder?.stop()
+        recorder = nil
         if rebuild { needsRebuild = true }
         guard let e = engine else { return }
         e.stop()
@@ -1037,7 +1055,10 @@ fileprivate final class AudioRig {
     func restart(_ tap: SpeechTap, allowed: Bool) throws -> Restart {
         guard self.tap === tap else { return .unchanged }   // 已经停了
         if tap.isClosed { stop(tap); return .unchanged }
-        if let e = engine, e.isRunning, let cur = tap.currentInputFormat,
+        let wanted = AudioInputDevice.current.device?.id
+        if let r = recorder {
+            if r.isRunning, recordingFrom == wanted, r.isCurrent { return .unchanged }
+        } else if let e = engine, e.isRunning, recordingFrom == wanted, let cur = tap.currentInputFormat,
            e.inputNode.outputFormat(forBus: 0).isSameStream(as: cur) {
             return .unchanged
         }
@@ -1056,6 +1077,8 @@ fileprivate final class AudioRig {
     }
 
     private func release() {
+        recorder?.stop()
+        recorder = nil
         if let o = observer { NotificationCenter.default.removeObserver(o) }
         observer = nil
         guard let e = engine else { return }
@@ -1079,9 +1102,10 @@ fileprivate final class SpeechTap {
 
     private let lock = NSLock()
     private var closed = false
-    private var targetFormat: AVAudioFormat?     // 本次识别请求的格式（首个输入格式）
+    private var targetFormat: AVAudioFormat?     // 本次识别请求的格式（首个输入格式合成单声道后）
     private var inputFormat: AVAudioFormat?
-    private var converter: AVAudioConverter?     // 会话中切换了输入设备且格式不同时使用
+    private var mixer = SpeechMonoMixer()
+    private var converter: AVAudioConverter?     // 会话中切换了输入设备且采样率不同时使用
     private var meter = SpeechLevelMeter()
     private var gotFirstBuffer = false
 
@@ -1134,11 +1158,13 @@ fileprivate final class SpeechTap {
     func setInputFormat(_ f: AVAudioFormat) {
         lock.lock(); defer { lock.unlock() }
         inputFormat = f
+        mixer = SpeechMonoMixer()
         meter.configure(sampleRate: f.sampleRate)
+        let mono = SpeechMonoMixer.output(for: f)
         if let target = targetFormat {
-            converter = f.isSameStream(as: target) ? nil : AVAudioConverter(from: f, to: target)
+            converter = mono.isSameStream(as: target) ? nil : AVAudioConverter(from: mono, to: target)
         } else {
-            targetFormat = f
+            targetFormat = mono
             converter = nil
         }
     }
@@ -1154,8 +1180,9 @@ fileprivate final class SpeechTap {
     func handle(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
         if closed { lock.unlock(); return }
-        var out: AVAudioPCMBuffer? = buffer
-        if let conv = converter, let target = targetFormat { out = Self.convert(buffer, with: conv, to: target) }
+        let mono = mixer.mix(buffer)
+        var out: AVAudioPCMBuffer? = mono
+        if let conv = converter, let target = targetFormat { out = Self.convert(mono, with: conv, to: target) }
         guard let request else {
             // 提前开着、还没有会话：收着最近的一段（拷贝一份：引擎可能复用这块缓冲）
             if let out, let copy = Self.copy(out) {
@@ -1167,7 +1194,7 @@ fileprivate final class SpeechTap {
             return
         }
         if let out { request.append(out) }
-        let levels = meter.process(buffer)
+        let levels = meter.process(mono)
         let chunk = meter.chunkDuration
         let first = !gotFirstBuffer
         gotFirstBuffer = true
@@ -1223,6 +1250,56 @@ fileprivate final class SpeechTap {
     }
 }
 
+// MARK: - 多声道合成单声道
+
+/// 系统的在线识别实际只听单声道，或双声道的第 1 路：麦克风插在声卡的第 2 路，或者声卡有 4 路、8 路时一个字也出不来。
+/// 所以送去识别前先合成一路。按各路的能量加权：只有一路有声音时音量不变，几路一样时也不会叠到爆音，空着的几路不添底噪。
+struct SpeechMonoMixer {
+    private var energy: [Double] = []
+    private var weights: [Float] = []
+
+    /// 合成后的格式。本来就是单声道、或者不是浮点（引擎给的都是浮点）时原样
+    static func output(for f: AVAudioFormat) -> AVAudioFormat {
+        guard f.channelCount > 1, f.commonFormat == .pcmFormatFloat32 else { return f }
+        return AVAudioFormat(standardFormatWithSampleRate: f.sampleRate, channels: 1) ?? f
+    }
+
+    mutating func mix(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+        let format = Self.output(for: buffer.format)
+        let frames = Int(buffer.frameLength), channels = Int(buffer.format.channelCount)
+        guard format !== buffer.format, format.channelCount == 1, channels > 1, let data = buffer.floatChannelData,
+              let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: max(buffer.frameLength, 1)), let mono = out.floatChannelData?[0]
+        else { return buffer }
+        out.frameLength = buffer.frameLength
+        guard frames > 0 else { return out }
+        let interleaved = buffer.format.isInterleaved, stride = buffer.stride
+        func channel(_ c: Int) -> UnsafeMutablePointer<Float> { interleaved ? data[0] + c : data[c] }
+
+        // 起声立刻跟上，停下来慢慢放（约半秒），免得字和字之间的空隙里来回换
+        let keep = pow(0.5, Double(frames) / buffer.format.sampleRate / 0.25)
+        if energy.count != channels { energy = Array(repeating: 0, count: channels) }
+        for c in 0..<channels {
+            let p = channel(c)
+            var sum = 0.0
+            for i in 0..<frames { let v = Double(p[i * stride]); sum += v * v }
+            energy[c] = max(sum / Double(frames), energy[c] * keep)
+        }
+        let total = energy.reduce(0, +)
+        let next = total > 0 ? energy.map { Float($0 / total) } : Array(repeating: 1 / Float(channels), count: channels)
+        let from = weights.count == channels ? weights : next
+        weights = next
+        // 权重在 10 毫秒里渐变，不出咔哒声
+        let ramp = min(frames, max(1, Int(buffer.format.sampleRate / 100)))
+        for i in 0..<frames { mono[i] = 0 }
+        for c in 0..<channels where from[c] > 0 || next[c] > 0 {
+            let p = channel(c), a = from[c], b = next[c]
+            for i in 0..<ramp { mono[i] += p[i * stride] * (a + (b - a) * Float(i) / Float(ramp)) }
+            for i in ramp..<max(ramp, frames) { mono[i] += p[i * stride] * b }
+        }
+        return out
+    }
+}
+
 // MARK: - 电平计（RMS → dB(-50…0) → 0…1，指数平滑，约 30Hz 一个值）
 
 struct SpeechLevelMeter {
@@ -1242,7 +1319,7 @@ struct SpeechLevelMeter {
 
     mutating func process(_ buffer: AVAudioPCMBuffer) -> [Float] {
         let frames = Int(buffer.frameLength)
-        let channels = min(Int(buffer.format.channelCount), 2)
+        let channels = Int(buffer.format.channelCount)
         guard frames > 0, channels > 0 else { return [] }
         let interleaved = buffer.format.isInterleaved
         let stride = buffer.stride
