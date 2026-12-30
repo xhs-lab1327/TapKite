@@ -103,7 +103,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     var isDismissable: Bool { !isPinned && !isActive && !isClosing }
     /// 运行中、等你确认、卡片上点的还在办、一摞里还有待发的 / 交回 Agent 的还没结果：点别处不收起
     var isActive: Bool {
-        running || !pending.isEmpty || current.hasBusyCards || batch != nil || handoff.state.isBusy
+        running || !pending.isEmpty || current.hasBusyCards || deck.batch != nil || handoff.state.isBusy
     }
 
     // 对外回调
@@ -224,7 +224,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 底边那条「新到 N 条」/「更新了 N 张」里的几张（先来的在前；点一下带你去看第一张）
     private(set) var notices: [(id: String, line: String, update: Bool)] = []
     /// 下次排完位置要滚到的卡（新到的一阵里第一张、点了底边那条 / 进度里那件）
-    private var pendingReveal: String?
+    var pendingReveal: String?
     /// 换了内容、等它露出来再亮一下的卡
     private var flashPending: Set<String> = []
     /// 亮过的卡、滚过去给你看的卡（按先后，测试用）
@@ -263,13 +263,11 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     var handoffs: [String: AgentHandoff] { handoff.state.items }
     private(set) lazy var handoff = AgentHandoffStore(self)
+    private(set) lazy var deck = AgentDeckController(self)
     private(set) lazy var opener = AgentCardOpener(self)
     private(set) lazy var repair = AgentBlockRepair(self)
     private(set) lazy var canvas = AgentCanvasController(self)
     private(set) lazy var insert = AgentInsertController(self)
-    /// 一摞里待发的一批：5 秒撤销期，再拍一件计时重来（从第一件算最多 15 秒）
-    private var batch: (rows: [AgentDeckRow], first: CFTimeInterval, due: CFTimeInterval, window: TimeInterval)?
-    private var batchGen = 0
     /// 交回 Agent 的隐藏消息（按先后，测试用；含【画布自检】）
     var sentLog: [String] = []
     // 1 分钟规则 / 右上角（阶段 4a；AgentShelf 改这些、按这些办）
@@ -797,7 +795,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         if editingIndex != nil { endEdit(restoreDraft: true) }
         // 被换掉的轮次里还在等确认的权限：一并作废（会话那边随后会被停止）
         voidConfirms(from: index)
-        cancelBatch()       // 改了之前说的话：还在撤销期里的那几件不交出去了
+        deck.cancelBatch()       // 改了之前说的话：还在撤销期里的那几件不交出去了
         rounds.removeSubrange(index...)
         // 拿回到被换掉的那几轮的不再算（新的这一轮从头带）
         for x in rounds { for st in x.states.values where st.broughtBack.contains(where: { $0 >= index }) { st.broughtBack = st.broughtBack.filter { $0 < index } } }
@@ -821,7 +819,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         guard !isClosing, index >= 1, index < rounds.count else { return }
         if editingIndex != nil { endEdit(restoreDraft: true) }
         voidConfirms(from: index)
-        cancelBatch()
+        deck.cancelBatch()
         rounds.removeSubrange(index...)
         resetLive()
         stream.reset()
@@ -1394,7 +1392,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         return p.count == 2 ? (p[0], p[1]) : nil
     }
 
-    private var lastPressed: [String: String] = [:]
+    var lastPressed: [String: String] = [:]
 
     // MARK: 边做边报（照稿里 lvNew / lvUpd / lvDrop / lvNotify / lvState / lvOnScreen）
 
@@ -1853,13 +1851,13 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             Log.info("AI 卡片：一摞\(r.deckSpread ? "摊开" : "叠回去")")
             flush(animated: true)
         case .deckLater:
-            deckLater()
+            deck.deckLater()
         case .deckIgnore:
             if let top = r.deckQueue.first { ignore(top) }
         case .ignore(let id):
             ignore(id)
         case .deckUndo(let id):
-            deckUndo(id)
+            deck.deckUndo(id)
         case .deckRetry(let id):
             if let h = handoffs.values.first(where: { $0.inDeck && $0.cardId == id && $0.phase == .failed }) { handoff.send(.retryTapped(target: h.target, at: CACurrentMediaTime())) }
         case .deckRow(let id):
@@ -2063,7 +2061,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
                 flush(animated: true)
                 return
             }
-            deckAct(r, id, key: key, action: a)
+            self.deck.deckAct(r, id, key: key, action: a)
             return
         }
         switch a.kind {
@@ -2140,22 +2138,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     }
 
     // MARK: 一摞（照稿里 deckRun / deckUndo / deckFlush / deckAdvance）
-
-    /// 能进一摞的：决策卡、不是权限确认卡、没用完、没撤回 / 过时、没在「处理过」里、没失败 / 没在重试、没按过会用完它的按钮
-    func deckEligible(_ id: String, in r: AgentShellRound) -> Bool {
-        guard let c = r.cards[id], let st = r.states[id], c.isDecision, !r.permIDs.contains(id), !st.ignored, !st.talked,
-              st.usedAt == nil || spentShowing(st, c, id, in: r),
-              st.dropped == nil, !st.stale, !st.removed, st.failed == nil, st.retryNote == nil,
-              !r.deckRows.contains(where: { $0.id == id }) else { return false }
-        for k in st.busy.union(st.done) { if let a = c.action(for: k), c.usesUp(k, a) { return false } }
-        return true
-    }
-
-    /// 一摞里能按的都按完了的那张：和拍了板一样先在最上面停一下（0.4 秒）再走，下一张升上来
-    private func spentShowing(_ st: AICardState, _ c: AICard, _ id: String, in r: AgentShellRound) -> Bool {
-        guard let u = st.usedAt, r.deckQueue.contains(id), st.nothingLeft(on: c) else { return false }
-        return Date().timeIntervalSince(u) < M.usedDelay
-    }
 
     /// 决策卡上能拍板的按钮都按完了（做完了 / 找不到了）、也没在办：卡上没东西可按了，算拍过板 ——
     /// 和按了用完它的按钮一样，0.4 秒后进「用过的」（一摞里的先在最上面停一下再走），不再算「等你」
@@ -2246,185 +2228,6 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         flush(animated: true)
     }
 
-    /// 这一轮第一次有 2 张以上要你拍板、又不在边做边报（没在跑）时叠成一摞；叠过以后这一轮一直按一摞办
-    private func updateDeckOn(_ r: AgentShellRound) {
-        guard deckEnabled, !folderMode, !r.deckOn, !running, r === current else { return }
-        let elig = r.allIDs.filter { deckEligible($0, in: r) }
-        guard elig.count >= 2 else { return }
-        r.deckOn = true
-        r.deckQueue = []
-        r.deckSpread = false
-        Log.info("AI 卡片：要你拍板的有 \(elig.count) 张 → 叠成一摞")
-    }
-
-    /// 一摞里现在有哪几张（最上面的在前）：不能进的拿掉，新来的放进去 —— 确认类排在前面（但不顶掉最上面那张），别的放最后
-    @discardableResult
-    private func syncDeck(_ r: AgentShellRound) -> [String] {
-        let elig = r.allIDs.filter { deckEligible($0, in: r) }
-        r.deckQueue.removeAll { !elig.contains($0) }
-        let fresh = elig.filter { !r.deckQueue.contains($0) }
-        let isConfirm: (String) -> Bool = { r.cards[$0]?.type == .confirm }
-        for id in fresh where isConfirm(id) {
-            let after = r.deckQueue.lastIndex(where: isConfirm).map { $0 + 1 } ?? 0
-            r.deckQueue.insert(id, at: min(r.deckQueue.isEmpty ? 0 : max(1, after), r.deckQueue.count))
-        }
-        r.deckQueue += fresh.filter { !isConfirm($0) }
-        if r.deckQueue.count < 2 { r.deckSpread = false }
-        return r.deckQueue
-    }
-
-    /// 一摞里拍了板：按钮弹一下，这件先待发（撤销期 5 秒，再拍别的计时重来、从第一件算最多 15 秒），0.3 秒后翻到下一张
-    private func deckAct(_ r: AgentShellRound, _ id: String, key: String, action a: AICardAction) {
-        guard let card = r.cards[id], let st = r.states[id] else { return }
-        st.deckPending = key
-        if let p = Self.optionPair(key) { st.selected = p.option }
-        let row = AgentDeckRow(id: id, key: key, action: a, extra: toneExtra(card, st))
-        let now = CACurrentMediaTime()
-        var b = batch ?? (rows: [], first: now, due: now, window: 0)
-        b.rows.append(row)
-        b.due = min(now + timing.undo, b.first + timing.undoMax)
-        b.window = max(0.05, b.due - now)
-        batch = b
-        batchGen += 1
-        let g = batchGen
-        DispatchQueue.main.asyncAfter(deadline: .now() + b.window) { [weak self] in
-            guard let self, self.batchGen == g, !self.isClosing else { return }
-            self.flushBatch()
-        }
-        rail.view(for: id)?.bounce(key: key)
-        Log.info("AI 卡片：一摞里「\(card.title)」点了「\(a.title)」→ 先放 \(AgentHandoffReducer.secs(b.window)) 秒，能撤销"
-                 + (b.rows.count > 1 ? "（和前面 \(b.rows.count - 1) 件并成一批，计时重来）" : ""))
-        DispatchQueue.main.asyncAfter(deadline: .now() + timing.flip) { [weak self, weak row] in
-            guard let self, let row, !row.shown, row.phase == .pending, st.deckPending == key, !self.isClosing else { return }
-            self.deckAdvance(row)
-        }
-        notifyStateChanged()
-        flush(animated: true)
-    }
-
-    /// 翻：拍了板的那张从一摞里拿掉，变成「处理过」里的一行（飞过去），下一张升上来
-    private func deckAdvance(_ row: AgentDeckRow, refresh: Bool = true) {
-        guard let r = rounds.last(where: { $0.states[row.id] != nil }) else { return }
-        row.shown = true
-        r.deckQueue.removeAll { $0 == row.id }
-        if !r.deckRows.contains(where: { $0 === row }) { r.deckRows.append(row) }
-        if r.deckQueue.count < 2 { r.deckSpread = false }
-        if let next = r.deckQueue.first { pendingReveal = next }
-        guard refresh else { return }
-        notifyStateChanged()
-        flush(animated: true)
-    }
-
-    /// 撤销（只在待发的 5 秒里）：这张回到一摞最上面，什么都没发出去；同一批的其余几件照常计时
-    private func deckUndo(_ id: String) {
-        guard var b = batch, let i = b.rows.firstIndex(where: { $0.id == id && $0.phase == .pending }) else { return }
-        let row = b.rows.remove(at: i)
-        if b.rows.isEmpty { batch = nil; batchGen += 1 } else { batch = b }
-        guard let r = rounds.last(where: { $0.states[id] != nil }), let st = r.states[id] else { return }
-        st.deckPending = nil
-        r.deckRows.removeAll { $0 === row }
-        if let k = r.rowCarried.firstIndex(of: id) {
-            // 上一轮带过来的那行撤销了：这张当带过来的决策卡回到一摞
-            r.rowCarried.remove(at: k)
-            r.carried.insert(id, at: 0)
-        }
-        r.deckQueue.removeAll { $0 == id }
-        r.deckQueue.insert(id, at: 0)
-        r.deckSpread = false
-        if r.openRow == id { r.openRow = nil }
-        pendingReveal = id
-        Log.info("AI 卡片：撤销「\(r.cards[id]?.title ?? id)」→ 回到一摞最上面" + (batch == nil ? "，什么都没发出去" : "，同一批的其余几件照常计时"))
-        notifyStateChanged()
-        flush(animated: true)
-    }
-
-    /// 稍后：最上面这张放到最后（在办的不动）
-    private func deckLater() {
-        let r = current
-        guard r.deckOn, r.deckQueue.count >= 2, let top = r.deckQueue.first, let st = r.states[top],
-              st.deckPending == nil, st.busy.isEmpty else { return }
-        r.deckQueue.removeFirst()
-        r.deckQueue.append(top)
-        st.deferred = true
-        pendingReveal = r.deckQueue.first
-        Log.info("AI 卡片：一摞「稍后」→「\(r.cards[top]?.title ?? top)」放到最后")
-        flush(animated: true)
-    }
-
-    /// 到点：交给 Agent 的合成一条隐藏消息发出去（那几行转圈等回报），本地的 TapKite 直接办（✓）
-    private func flushBatch() {
-        guard let b = batch else { return }
-        batch = nil
-        batchGen += 1
-        var items: [(card: AICard, key: String, action: AICardAction)] = []
-        var extras: [String?] = []
-        var sent: [AgentDeckRow] = []
-        var local: [String] = []
-        for row in b.rows {
-            guard let r = rounds.last(where: { $0.states[row.id] != nil }), let card = r.cards[row.id], let st = r.states[row.id] else { continue }
-            if !row.shown { deckAdvance(row, refresh: false) }
-            st.deckPending = nil
-            // 待发期间这张撤回了 / 被更正了：不交出去（那一行写原因）
-            if st.dropped != nil || st.stale {
-                row.phase = .done
-                row.note = (st.dropped.map { "撤回了：" + $0 } ?? "后来有更正") + "，没交出去"
-                continue
-            }
-            if let p = Self.optionPair(row.key) { st.picked = p }
-            lastPressed[row.id] = row.key
-            if row.action.kind == .agent || row.action.kind == .allow {
-                st.busy.insert(row.key)
-                row.phase = .sending
-                items.append((card, row.key, row.action))
-                extras.append(row.extra)
-                sent.append(row)
-            } else {
-                st.done.insert(row.key)
-                row.phase = .done
-                local.append(row.action.title)
-            }
-        }
-        if !local.isEmpty { Log.info("AI 卡片：到点 → TapKite 本地办掉：\(local.joined(separator: "、"))") }
-        if !items.isEmpty {
-            if onCardAction != nil {
-                for row in sent { handoff.send(.handedOff(cardId: row.id, key: row.key, action: row.action, inDeck: true, at: CACurrentMediaTime())) }
-                current.actionDone = nil
-                current.actionReply = nil
-                Log.info("AI 卡片：到点 → 一条隐藏消息交给 Agent（\(items.count) 件）")
-                send(AICardProtocol.batchMessage(items, extras: extras),
-                     label: items.count == 1 ? Self.actionLabel(items[0].0, items[0].2)
-                        : "在卡片上一起拍板了 \(items.count) 件：" + items.map { "「\($0.2.title)」" }.joined(separator: "、"))
-            } else {
-                for row in sent {
-                    row.phase = .failed
-                    if let st = rounds.last(where: { $0.states[row.id] != nil })?.states[row.id] {
-                        st.busy.remove(row.key)
-                        st.failed = "还没连上 Agent"
-                        st.failedKey = row.key
-                    }
-                }
-            }
-        }
-        notifyStateChanged()
-        flush(animated: true)
-    }
-
-    /// 改了之前说的话（rewind）：还在撤销期里的那几件不交出去了（都回到没拍的样子）
-    private func cancelBatch() {
-        guard let b = batch else { return }
-        batch = nil
-        batchGen += 1
-        for row in b.rows {
-            for r in rounds {
-                r.states[row.id]?.deckPending = nil
-                r.deckRows.removeAll { $0 === row }
-            }
-        }
-    }
-
-    /// 测试用：待发的那一批什么时候交出去、从第一件拍下算起
-    var batchTimes: (first: CFTimeInterval, due: CFTimeInterval, count: Int)? { batch.map { ($0.first, $0.due, $0.rows.count) } }
-
     /// 「用过的」那一行：选项卡写选了哪个 + 按钮做完的字，其它写按钮做完的字
     private func usedLine(_ c: AICard, key: String, action a: AICardAction) -> String {
         let done = a.done ?? a.title
@@ -2435,7 +2238,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     }
 
     /// 草稿换过语气：告诉 Agent 用的是哪一版
-    private func toneExtra(_ c: AICard, _ st: AICardState) -> String? {
+    func toneExtra(_ c: AICard, _ st: AICardState) -> String? {
         guard c.type == .draft, let t = st.tone, t != c.defaultTone, c.tones.indices.contains(t) else { return nil }
         let tone = c.tones[t]
         return "用的是「\(tone.name)」那一版：\(tone.text.prefix(200))"
@@ -3068,8 +2871,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         liveTimer = nil
         handoff.send(.closed)
         if let o = linkObserver { NotificationCenter.default.removeObserver(o); linkObserver = nil }
-        batch = nil         // 关掉了：还在撤销期里的不交出去（会话也跟着关）
-        batchGen += 1
+        deck.batch = nil         // 关掉了：还在撤销期里的不交出去（会话也跟着关）
+        deck.batchGen += 1
         let waiting = pending
         pending.removeAll()
         for (_, p) in waiting { p.completion(nil) }   // 待确认的权限一律回调 nil
@@ -3497,7 +3300,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
 
     /// 在干活：这一轮在跑、卡片上点的在办、一摞里有待发的、交回 Agent 的在等回报 / 等着重试
     var isWorking: Bool {
-        running || current.hasBusyCards || batch != nil || handoff.state.isBusy || !backgroundTasks.isEmpty
+        running || current.hasBusyCards || deck.batch != nil || handoff.state.isBusy || !backgroundTasks.isEmpty
     }
 
     /// 有没发出去的：打了一半的字、带上的东西、卡片上的标注
@@ -3620,7 +3423,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         let bg = r.deckRows.filter { $0.phase == .sending || $0.phase == .retrying }.count
         let u = undecidedCount
         if u > 0 { return .init(line: "还有 \(u) 件要你拍板" + (bg > 0 ? " · 后台在做 \(bg) 件" : ""), ind: "\(u)", tone: newUndecidedCount > 0 ? .amber : .plain) }
-        if let b = batch { return .init(line: "马上交出去 \(b.rows.count) 件", ind: "…") }
+        if let b = deck.batch { return .init(line: "马上交出去 \(b.rows.count) 件", ind: "…") }
         if bg > 0 || r.hasBusyCards { return .init(line: "后台在处理 \(max(bg, 1)) 件", ind: "…") }
         if !r.errors.isEmpty { return .init(line: "出错了 · 点开看", ind: "!", tone: seen ? .plain : .amber) }
         let blue = r.cardStates.contains { $0.1.isUnseen }
@@ -3894,7 +3697,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     private func refreshBlocks() {
         let r = current
         pill.setQuestion(r.question, animated: swapQuestion)
-        pill.icon.ring = !pending.isEmpty ? .wait : (running || r.hasBusyCards || batch != nil) ? .run : .none
+        pill.icon.ring = !pending.isEmpty ? .wait : (running || r.hasBusyCards || deck.batch != nil) ? .run : .none
         if !modelInfo.isEmpty { pill.icon.toolTip = modelInfo }
 
         detail.set(question: r.question)
@@ -4054,7 +3857,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// （接进来的一轮只留「接着问 · 带上了 …」+「改成新对话」那一行，见 AgentProcessModel.headless）
     private func processQuiet(_ r: AgentShellRound) -> Bool {
         guard !running, !r.hasBusyCards, doneTitle(r) == nil, r.plan == nil, r.interjections.isEmpty, r.steps.isEmpty,
-              r.deckRows.isEmpty, batch == nil, handoff.busy(in: r) == nil else { return false }
+              r.deckRows.isEmpty, deck.batch == nil, handoff.busy(in: r) == nil else { return false }
         if r.permIDs.contains(where: { pending[$0] != nil }) { return false }
         if handoffs.values.contains(where: { $0.phase == .failed && r.states[$0.cardId] != nil }) { return false }
         return true
@@ -4397,8 +4200,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
             return e
         }
         // 一摞：要你拍板的 ≥ 2 张叠起来（权限确认卡不进、单独在最上面）；拍过板的在「处理过」里，不再当卡片排
-        updateDeckOn(r)
-        let deckIDs = r.deckOn ? syncDeck(r) : []
+        deck.updateDeckOn(r)
+        let deckIDs = r.deckOn ? deck.syncDeck(r) : []
         let rowIDs = Set(r.deckRows.map(\.id))
         for id in live where r.cards[id]?.isDecision == true && !used(r.states[id]!) && !deckIDs.contains(id) && !rowIDs.contains(id) {
             if let e = entry(id, mode: r.states[id]!.collapsed ? .collapsed : .full) { m.top.append(ignorable(e)) }
@@ -4504,7 +4307,7 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
         else if pending { p.right = nil }
         else if bg > 0 { p.right = "拍板完了 · 后台还在做 \(bg) 件"; p.rightTone = .purple }
         else { p.right = "都处理完了"; p.rightTone = .green }
-        if pending, let b = batch { p.due = b.due; p.window = b.window }
+        if pending, let b = deck.batch { p.due = b.due; p.window = b.window }
         return p
     }
 
@@ -4887,4 +4690,5 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     func handleLocalCommand(_ text: String) -> Bool { insert.handleLocalCommand(text) }
     var enlarge: AgentCanvasEnlarge? { canvas.enlarge }
     func toggleEnlarge(_ id: String) { canvas.toggleEnlarge(id) }
+    var batchTimes: (first: CFTimeInterval, due: CFTimeInterval, count: Int)? { deck.batchTimes }
 }

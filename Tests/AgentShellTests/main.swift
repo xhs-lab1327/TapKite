@@ -381,5 +381,17 @@ do {
     check(all.carried.count == 10 && all.pileTop == "m9", "不是你打字开的：全部带过去")
 }
 
+section("AgentDeckRules：一摞怎么排")
+do {
+    let confirm: (String) -> Bool = { $0.hasPrefix("q") }
+    check(AgentDeckRules.order([], eligible: ["a", "q1", "b", "q2"], isConfirm: confirm) == ["q1", "q2", "a", "b"], "第一次叠：确认类在前，各按到的先后")
+    check(AgentDeckRules.order(["a", "b"], eligible: ["a", "b", "c", "q1"], isConfirm: confirm) == ["a", "q1", "b", "c"], "后来的确认类不顶掉最上面那张")
+    check(AgentDeckRules.order(["b", "x", "a"], eligible: ["a", "b"], isConfirm: confirm) == ["b", "a"], "不能进的拿掉，翻过的顺序照旧")
+    let t = AgentShellTiming()
+    check(AgentDeckRules.undoWindow(first: 100, now: 100, timing: t) == (105, 5), "拍一件：5 秒后交")
+    check(AgentDeckRules.undoWindow(first: 100, now: 104, timing: t) == (109, 5) && AgentDeckRules.undoWindow(first: 100, now: 112, timing: t) == (115, 3), "又拍一件重新计时，从第一件算最多 15 秒")
+    check(AgentDeckRules.undoWindow(first: 100, now: 120, timing: t).window == 0.05, "早就过了：马上交")
+}
+
 print(failed == 0 ? "全部通过：\(passed) 项" : "失败 \(failed) 项（通过 \(passed) 项）")
 exit(failed == 0 ? 0 : 1)

@@ -6,6 +6,8 @@
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
         "AgentCardShell.swift",
+        "AgentDeckController.swift",
+        "AgentDeckRules.swift",
         "AgentCardOpener.swift",
         "AgentOpenRules.swift",
         "AgentBlockRepair.swift",
@@ -245,6 +247,7 @@
     }
   },
   "domain": [
+    "AgentDeckRules.swift",
     "AgentRoundCarry.swift",
     "AgentReplyText.swift",
     "AgentInsertRules.swift",
