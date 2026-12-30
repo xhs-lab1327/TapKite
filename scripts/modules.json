@@ -102,13 +102,19 @@
     },
     "Tasks": {
       "files": [
+        "TaskDetailView.swift",
         "TaskProbe.swift",
         "TaskRecovery.swift",
         "TaskScheduler.swift",
         "TaskStore.swift",
+        "TaskToolArgs.swift",
+        "TaskToolText.swift",
         "TaskTools.swift",
+        "TaskTrial.swift",
         "TaskWatcher.swift",
+        "TasksDisplay.swift",
         "TasksPage.swift",
+        "TasksPageRecords.swift",
         "UnattendedRun.swift"
       ],
       "tests": [
@@ -206,6 +212,7 @@
         "GestureDemoCard.swift",
         "GestureDemoMotion.swift",
         "GestureDemoStage.swift",
+        "OnboardingAPI.swift",
         "OnboardingPractice.swift",
         "OnboardingView.swift",
         "PermissionGuide.swift",
@@ -241,6 +248,7 @@
         "DesignSystem.swift",
         "EventSynth.swift",
         "FloatingTouch.swift",
+        "GestureSettings.swift",
         "Glow.swift",
         "HUD.swift",
         "MainThreadWatch.swift",
@@ -271,7 +279,10 @@
     "PermissionGuideModel.swift",
     "PointerHit.swift",
     "RecordConversations.swift",
-    "RecordDriveRules.swift"
+    "RecordDriveRules.swift",
+    "TaskToolArgs.swift",
+    "TaskToolText.swift",
+    "TasksDisplay.swift"
   ],
   "maxLines": 1500,
   "legacyLines": {
@@ -291,8 +302,6 @@
     "HUD.swift": 1631,
     "MemoryDream.swift": 3282,
     "MemoryPage.swift": 2325,
-    "TaskTools.swift": 1513,
-    "TasksPage.swift": 1778,
     "TouchLayer.swift": 2835,
     "VoiceTyping.swift": 2717
   },
@@ -400,9 +409,6 @@
     "Onboarding -> Voice": [
       "SpeechEngine"
     ],
-    "Onboarding -> Workspace": [
-      "SettingsModel"
-    ],
     "Tasks -> Cards": [
       "AICardLinkOutcome",
       "AICardProtocol",
@@ -503,8 +509,7 @@
       "OnboardingView",
       "PracticeDevice",
       "PracticePermissions",
-      "PracticeScene",
-      "PracticeWay"
+      "PracticeScene"
     ],
     "Workspace -> Tasks": [
       "TapKiteTask",
@@ -524,10 +529,7 @@
       "SpeechEngineError"
     ]
   },
-  "legacyCycles": [
-    "Onboarding -> Workspace",
-    "Workspace -> Onboarding"
-  ],
+  "legacyCycles": [],
   "singletons": {
     "ACPRewriter": 24,
     "AICardLinks": 4,
@@ -567,7 +569,7 @@
     "TaskTools": 2,
     "TasksPageNavigator": 2,
     "TouchHub": 4,
-    "TouchLayer": 51,
+    "TouchLayer": 48,
     "TrackpadContacts": 5,
     "UnattendedRun": 6,
     "VoiceRouter": 7,

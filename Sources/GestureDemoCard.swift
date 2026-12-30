@@ -107,7 +107,7 @@ enum GestureDisabled: Equatable {
     static let windowGestureNotice = "用于长按输入框和随航手势。" + sidecarEffect + "。"
     case paused, device(PracticeDevice), window, desktop, typing, input, fullscreen, ai
 
-    static func reason(_ m: SettingsModel, scene: PracticeScene, device: PracticeDevice) -> Self? {
+    static func reason(_ m: GestureSettings, scene: PracticeScene, device: PracticeDevice) -> Self? {
         guard m.enabled else { return .paused }
         guard device == .mouse ? m.mouseLongPress : m.trackpadLongPress else { return .device(device) }
         switch scene {
@@ -122,7 +122,7 @@ enum GestureDisabled: Equatable {
     }
 
     /// 偏好和可用性分开。只标出已选择、但语音输入页还需要补齐的条件。
-    static func typingBlock(_ m: SettingsModel, device: PracticeDevice) -> Self? {
+    static func typingBlock(_ m: GestureSettings, device: PracticeDevice) -> Self? {
         guard m.voiceTypingLongPress, let block = reason(m, scene: .typing, device: device),
               block == .typing || block == .fullscreen else { return nil }
         return block
@@ -154,7 +154,7 @@ enum GestureDisabled: Equatable {
         }
     }
 
-    func enable(_ m: SettingsModel) {
+    func enable(_ m: GestureSettings) {
         guard !m.preview else { return }
         switch self {
         case .paused: m.enabled = true
@@ -171,7 +171,9 @@ enum GestureDisabled: Equatable {
 }
 
 struct GestureDemoCard: View {
-    @ObservedObject var m: SettingsModel
+    @ObservedObject var m: GestureSettings
+    /// 主窗口打开过几次：再打开时示范从头演
+    let shown: Int
     let scene: PracticeScene
     @Binding var device: PracticeDevice
     var mode: GestureDemoMode = .settings
@@ -263,7 +265,7 @@ struct GestureDemoCard: View {
         }
         .onAppear { start() }
         .onDisappear { player.reset(animated:false) }
-        .onChange(of:m.shown) { _,_ in start() }
+        .onChange(of:shown) { _,_ in start() }
         .onChange(of:scene) { _,_ in start() }
         .onChange(of:device) { _,_ in start() }
         .onChange(of:m.aiInputMode) { _,_ in start() }   // 换了说话 / 打字：示范从头按新的演
@@ -309,7 +311,8 @@ struct GestureDemoCard: View {
 }
 
 struct GestureGuidePage: View {
-    @ObservedObject var m: SettingsModel
+    @ObservedObject var m: GestureSettings
+    let shown: Int
     @Binding var scene: PracticeScene
     @Binding var device: PracticeDevice
     let adjust: (PracticeScene) -> Void
@@ -339,7 +342,7 @@ struct GestureGuidePage: View {
                     if !narrow, let repair { repairRow(repair) }
                     HStack(alignment:.top,spacing:proxy.size.width < 810 ? 22 : 37) {
                         choices(compact: narrow)
-                        GestureDemoCard(m:m,scene:scene,device:$device,mode:.guide)
+                        GestureDemoCard(m:m,shown:shown,scene:scene,device:$device,mode:.guide)
                     }
                 }
                 .padding(.top,W.top)
