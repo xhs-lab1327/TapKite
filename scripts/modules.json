@@ -4,6 +4,8 @@
       "files": [
         "ACPAgentTypes.swift",
         "ACPClient.swift",
+        "ACPModelOptions.swift",
+        "ACPOptionCatalog.swift",
         "ACPTypes.swift",
         "AIAgentSelector.swift",
         "AgentCardBlocks.swift",
@@ -232,6 +234,7 @@
   },
   "domain": [
     "ACPAgentTypes.swift",
+    "ACPOptionCatalog.swift",
     "AICardModel.swift",
     "AICardProtocol.swift",
     "AIViewFlow.swift",
