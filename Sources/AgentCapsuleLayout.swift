@@ -1,15 +1,8 @@
-// AgentCapsuleRules.swift — 输入胶囊的纯规则：右端的钮是什么、长什么样，「＋」和「指一处」亮不亮，各样摆在哪，发出去的话怎么拼
+// AgentCapsuleLayout.swift — 输入胶囊的纯规则：右端的钮长什么样，「＋」和「指一处」亮不亮，各样摆在哪，发出去的话怎么拼
 import Foundation
 
 /// 右端那个钮此刻是什么：空着是麦克风，有字是 ↑，运行中是 ■，正在听是说完了发送
-enum AgentCapsuleMode {
-    case mic, send, stop, rec
-
-    /// hasContent：打了字、带着东西或者写了标注（有东西能发，运行中也是发送 = 插话）
-    static func now(listening: Bool, hasContent: Bool, running: Bool) -> AgentCapsuleMode {
-        listening ? .rec : hasContent ? .send : running ? .stop : .mic
-    }
-}
+enum AgentCapsuleMode { case mic, send, stop, rec }
 
 /// 右端那个钮长什么样
 struct AgentCapsuleButton: Equatable {

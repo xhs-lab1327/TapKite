@@ -1,7 +1,7 @@
 // RouteTests — 「接着问还是新开」的纯逻辑测试：本地规则（「新开一个」「接着刚才的」）、候选筛选、规则表的先后、
 // 本地启发式（审阅页 #route 的例子）、快速判断的 route 字段解析、提示词里的候选列表、卡片上的字、提前收（流式 JSON 写到哪能收）
 //   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AgentRouter.swift Tests/RouteTests/main.swift -o build/route-tests && ./build/route-tests
-// 后面几节是对话卡片各块和卡片栏的纯规则（AgentProcessRules、AgentCapsuleRules、AgentRailGeometry…）：要和 Sources 里别的文件一起编，用 scripts/test.sh RouteTests 跑
+// 后面几节是对话卡片各块和卡片栏的纯规则（AgentProcessRules、AgentCapsuleLayout、AgentRailGeometry…）：要和 Sources 里别的文件一起编，用 scripts/test.sh RouteTests 跑
 // 例子照审阅页 v3.3 #route：先在 Mail 里说「帮我写这次的纪要」，再去别的窗口长按
 import Foundation
 
@@ -597,13 +597,9 @@ section("过程块：各处的字") {
     eq([["好"], [auto], ["好", auto]].map(AgentBlockText.interjectionsTitle), ["你插了 1 句", "自动任务插了 1 句", "插进来 2 句"], "谁插的话")
 }
 
-// MARK: - 输入胶囊（AgentCapsuleRules）
+// MARK: - 输入胶囊（AgentCapsuleLayout）
 
 section("输入胶囊：右端那个钮") {
-    func now(_ l: Bool, _ c: Bool, _ r: Bool) -> AgentCapsuleMode { .now(listening: l, hasContent: c, running: r) }
-    eq([now(false, false, false), now(false, true, false), now(false, false, true)], [.mic, .send, .stop], "空着是麦克风，有字是发送，在跑是停止")
-    eq(now(false, true, true), .send, "在跑又打了字：发送（插话）")
-    eq(now(true, true, true), .rec, "正在听：说完了发送")
     func look(_ m: AgentCapsuleMode, running: Bool = false, stopping: Bool = false, can: Bool = true) -> AgentCapsuleButton { .init(m, running: running, stopping: stopping, canSubmit: can) }
     let mic = look(.mic, can: false)
     check(mic.symbol == "mic.fill" && !mic.solid && mic.label == "语音追问" && !mic.dimmed && !mic.pulsing, "麦克风：淡底；没连上也能按")
