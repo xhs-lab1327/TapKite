@@ -73,4 +73,19 @@ extension MemoryDream {
         DreamTidyRules.tidyNotes(results, sweep: sweep, nowFiles: nowFiles)
     }
     static func tidyBrief(_ results: [TidyResult], sweep: CandidateSweep) -> [String] { DreamTidyRules.tidyBrief(results, sweep: sweep) }
+
+    static let agentsFile = DreamLists.agentsFile
+    static let tidyFile = DreamLists.tidyFile
+    static func digest(_ c: ConversationRecord) -> String { DreamLists.digest(c) }
+    static func weekIndex(_ all: [ConversationRecord], now: Date) -> String { DreamLists.weekIndex(all, now: now, skip: skipApps) }
+    static func pendingList(_ plan: DreamPlan, files: [UUID: String]) -> String { DreamLists.pendingList(plan, files: files) }
+    static func dueList(_ plan: DreamPlan) -> String { DreamLists.dueList(plan) }
+    static func ideasList(_ plan: DreamPlan) -> String { DreamLists.ideasList(plan) }
+    static func tidyList(_ plan: DreamPlan) -> String? { DreamLists.tidyList(plan).map(AgentMemory.located) }
+    static func makeRunDirectory(stamp: String) throws -> URL { try DreamMaterials.makeRunDirectory(stamp: stamp) }
+    static func discardAgentsFile(in dir: URL) { DreamMaterials.discardAgentsFile(in: dir) }
+    static func prepare(_ plan: DreamPlan, dir: URL, all: [ConversationRecord]) -> (written: Int, earlier: Int, files: [UUID: String], agentsReady: Bool) {
+        DreamMaterials.prepare(plan, dir: dir, all: all, skip: skipApps)
+    }
+    static func prompt(dir: String, plan: DreamPlan, budget: DreamBudget) -> String { DreamPrompt.prompt(dir: dir, plan: plan, budget: budget) }
 }

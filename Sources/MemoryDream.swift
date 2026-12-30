@@ -380,7 +380,7 @@ final class MemoryDream: ObservableObject {
 
         func discardExcerpt() {
             if plan.external?.isEmpty == false, scope.privateDirectory?.isValid == true {
-                MemoryDream.discardAgentsFile(in: dir)
+                DreamMaterials.discardAgentsFile(in: dir)
             }
         }
 
@@ -395,14 +395,6 @@ final class MemoryDream: ObservableObject {
         return DreamScope(allowed: [AgentMemory.memoryDir.path, MatterStore.shared.dir.path, AgentMemory.draftsDir.path,
                                     r.dailyDir.path, r.weeklyDir.path],
                           root: AgentMemory.root.path, offLimits: offLimits, privateDirectory: privateDirectory)
-    }
-
-    /// 同一秒重试也不共用目录，避免混入上一轮的 agents.md 或 daily.json。
-    static func makeRunDirectory(stamp: String) throws -> URL {
-        let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("tapkite-dream-\(stamp)-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        return dir
     }
 
     /// 创建会话也是异步的。回到主线程后，发送前用当前设置核对整份摘录。
@@ -484,7 +476,7 @@ final class MemoryDream: ObservableObject {
         let all = history().conversations
         guard permitted(access) else { running = false; return }
         let stamp = DreamText.stampFormatter.string(from: plan.now)
-        guard let dir = try? Self.makeRunDirectory(stamp: stamp),
+        guard let dir = try? DreamMaterials.makeRunDirectory(stamp: stamp),
               let privateDirectory = ACPPrivateDirectory(dir) else {
             running = false
             recordFailure("无法创建本轮临时目录", preflight: true, now: clock())
@@ -545,7 +537,7 @@ final class MemoryDream: ObservableObject {
                     self.finish(a, why: "本轮临时目录已改变")
                     return
                 }
-                let prep = Self.prepare(plan, dir: dir, all: all)
+                let prep = DreamMaterials.prepare(plan, dir: dir, all: all, skip: Self.skipApps)
                 guard prep.agentsReady else {
                     self.finish(a, why: "无法写入其它项目摘录")
                     return
@@ -613,7 +605,7 @@ final class MemoryDream: ObservableObject {
                     default: break
                     }
                 }
-                let prompt = AgentMemory.located(Self.prompt(dir: dir.path, plan: plan, budget: self.budget))
+                let prompt = AgentMemory.located(DreamPrompt.prompt(dir: dir.path, plan: plan, budget: self.budget))
                 guard privateDirectory.isValid else {
                     self.finish(a, why: "本轮临时目录已改变")
                     return
@@ -884,28 +876,6 @@ final class MemoryDream: ObservableObject {
         return true
     }
 
-    /// 一份对话的摘录：对话 id、还没收尾的事（TapKite 按记录算的）、场景、每一轮（回答带 tapkite 块原文：卡片上给了什么）、用户在卡片上做了什么
-    static func digest(_ c: ConversationRecord) -> String {
-        var out = "# 对话：\(DreamText.line(c.title, 60))\n"
-        out += "对话 id：\(c.id.uuidString)\n"
-        // 从日报上「接着聊这件」开的：开场话里带着事项 id，写在最前面，Agent 不用猜归到哪件
-        if let mid = DreamFactRules.chatMatter(c) { out += "接着聊的事项：\(mid)（用户在日报上点「接着聊这件」开的这份对话，进展记回这件、对话 id 加进它的「相关对话」）\n" }
-        out += "时间：\(DreamText.timeFormatter.string(from: c.started)) – \(DreamText.timeFormatter.string(from: c.updated))　引擎：\(c.agent)　应用：\(c.app ?? "—")\n"
-        out += "\n## 还没收尾的事（TapKite 按记录算的）\n" + DreamFactRules.factsText(DreamFactRules.facts(c))
-        if let s = c.scene { out += "\n## 当时的场景\n" + DreamText.clip(s, 1500) + "\n" }
-        out += "\n## 对话\n"
-        for t in c.turns {
-            let body = t.role == .assistant ? (t.raw ?? t.text) : t.text
-            out += "\n**\(t.role == .user ? "用户" : "助手")**（\(DreamText.shortFormatter.string(from: t.date))）" + (t.tools.isEmpty ? "" : "（用过：\(t.tools.prefix(12).joined(separator: "、"))）") + "\n" + DreamText.clip(body, 3000) + "\n"
-            if let e = t.error { out += "（出错：\(e)）\n" }
-        }
-        if let cs = c.cardStates, !cs.isEmpty,
-           let data = try? JSONEncoder().encode(cs), let json = String(data: data, encoding: .utf8) {
-            out += "\n## 卡片上做过的事（键 = 第几轮/卡片 id；pickedOption 选了第几个、done 点过的按钮、ignored 忽略、dropped 撤回）\n" + DreamText.clip(json, 2000) + "\n"
-        }
-        return out
-    }
-
     /// 整理收尾、提交之前 TapKite 补的两样，返回运行明细里的几行（不给用户看）：
     /// - 四段里这一轮被清空了的（整理前有字，整理后空了或整段没了）：沿用上一次的那一段写回去。提示语要求没结果也写「还没有结果」，
     ///   空着多半是 Agent 重写文件时丢了；讲法不该因为一次漏写倒退
@@ -942,147 +912,6 @@ final class MemoryDream: ObservableObject {
     /// 「找过你的」一份日报最多列几条（等你动手的排前面，多的不列，运行明细里记一笔）
     static let inboxLimit = 20
 
-    /// 最近 7 天的对话一行一份（时间、第一句、id），含这次没给摘录的：技能草稿问「这周第 N 次」时按它数
-    static func weekIndex(_ all: [ConversationRecord], now: Date) -> String {
-        let since = now.addingTimeInterval(-7 * 86400)
-        let week = all.filter { !skipApps.contains($0.app ?? "") && $0.started > since }.sorted { $0.started < $1.started }.suffix(300)
-        var out = "# 最近 7 天的对话（\(week.count) 份，每份第一句）\n"
-        for c in week { out += "- \(DreamText.shortFormatter.string(from: c.started))「\(DreamText.line(c.title, 60))」 id: \(c.id.uuidString)\n" }
-        return out
-    }
-
-    /// 其它项目的摘录在这一轮临时目录里的文件名
-    static let agentsFile = "agents.md"
-
-    /// 只清理本轮创建的摘录，保留其它材料；不递归删除目录。
-    static func discardAgentsFile(in dir: URL) {
-        let path = dir.appendingPathComponent(agentsFile).path
-        if unlink(path) != 0 && errno != ENOENT { Log.info("后台整理：未能移除本轮其它项目摘录") }
-    }
-
-    /// 这一轮的材料写进临时目录：新对话的摘录 NN.md、要细看的没办完的事所在的更早的对话 earlier/NN.md、pending.md、due.md、week.md。
-    /// 返回写出来的摘录数（运行说明里「读了几份」）
-    static func prepare(_ plan: DreamRoundPlan, dir: URL, all: [ConversationRecord]) -> (written: Int, earlier: Int, files: [UUID: String], agentsReady: Bool) {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        var written = 0, earlier = 0
-        var files: [UUID: String] = [:]
-        for (i, c) in plan.fresh.enumerated() {
-            let name = String(format: "%02d.md", i + 1)
-            if (try? digest(c).write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)) != nil { written += 1 }
-            files[c.id] = name
-        }
-        let old = plan.reviewed.filter { files[$0.conv.id] == nil }
-        if !old.isEmpty { try? fm.createDirectory(at: dir.appendingPathComponent("earlier"), withIntermediateDirectories: true) }
-        for (i, it) in old.enumerated() {
-            let name = String(format: "earlier/%02d.md", i + 1)
-            if (try? digest(it.conv).write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)) != nil { earlier += 1 }
-            files[it.conv.id] = name
-        }
-        try? pendingList(plan, files: files).write(to: dir.appendingPathComponent("pending.md"), atomically: true, encoding: .utf8)
-        try? dueList(plan).write(to: dir.appendingPathComponent("due.md"), atomically: true, encoding: .utf8)
-        try? weekIndex(all, now: plan.now).write(to: dir.appendingPathComponent("week.md"), atomically: true, encoding: .utf8)
-        if let t = tidyList(plan) { try? t.write(to: dir.appendingPathComponent(tidyFile), atomically: true, encoding: .utf8) }
-        try? ideasList(plan).write(to: dir.appendingPathComponent(ideasFile), atomically: true, encoding: .utf8)
-        // 其它项目的摘录：TapKite 摘好放这里（整理那一轮不去读那些会话、不进那些目录）；没有活动不写这个文件
-        var agentsReady = true
-        if let e = plan.external, !e.isEmpty {
-            agentsReady = fm.createFile(atPath: dir.appendingPathComponent(agentsFile).path, contents: Data(AgentScan.file(e).utf8),
-                                        attributes: [.posixPermissions: 0o600])
-        }
-        return (written, earlier, files, agentsReady)
-    }
-
-    /// pending.md：要模型判断的没办完的事（编号、在哪份摘录、对话 id、当时要的、TapKite 按记录算的事实、已经归到哪件事项），
-    /// 后面是用户点过「不用了」的几件（认「换了个对话的同一件」用）
-    static func pendingList(_ plan: DreamRoundPlan, files: [UUID: String]) -> String {
-        var out = "# 没办完的事：要你逐件判断（\(plan.reviewed.count) 件，编号 C1…C\(max(plan.reviewed.count, 1))）\n"
-        if plan.reviewed.isEmpty { out += "\n这次没有要判断的没办完的事：daily.json 的 items 写空数组。\n" }
-        for (k, it) in plan.keyed {
-            let c = it.conv
-            out += "\n## \(k)「\(DreamText.line(c.title, 60))」\n"
-            out += "- 标记：" + (it.shown.map { DreamCarryRules.carryLabel(shown: $0, now: plan.now) } ?? "新出现的") + "\n"
-            // 上次日报里叫什么：事情没变就沿用，用户在两天的日报里认得出是同一件
-            if let b = it.brief { out += "- 上次日报里的标题：\(b.title)" + (b.matter.map { "（事项 \($0)）" } ?? "") + "\n" }
-            out += "- 摘录：\(files[c.id] ?? "—")\n"
-            out += "- 对话 id：\(c.id.uuidString)\n"
-            out += "- 开始 / 最后更新：\(DreamText.timeFormatter.string(from: c.started)) / \(DreamText.timeFormatter.string(from: c.updated))\n"
-            if let m = plan.matters.first(where: { $0.conversations.contains(c.id) }) ?? DreamFactRules.chatMatter(c).flatMap({ id in plan.matters.first { $0.id == id } }) {
-                out += "- 已经归到事项：\(m.id)（\(m.title)）\n"
-            }
-            out += "- 还没收尾的事（TapKite 按记录算的）：\n"
-            out += DreamFactRules.factsText(it.facts).split(separator: "\n").map { "  " + $0 + "\n" }.joined()
-            // 卡上是哪个按钮、点了会怎样（TapKite 按上面的事实定的）：resume 写「接下来做什么」要和它说得上
-            let a = DreamFactRules.nextAction(it.facts)
-            out += "- 卡上的按钮：「\(a.button)」——\(a.effect)\n"
-        }
-        if !plan.dismissed.isEmpty {
-            out += "\n# 用户点过「不用了」的（换了个对话的同一件事，判断写 dismissed、same_as 写编号）\n"
-            for d in plan.dismissed { out += "- \(d.key)「\(d.title)」（\(DreamDates.short(d.at)) 点的，对话 id \(d.conv.uuidString)）\n" }
-        }
-        return out
-    }
-
-    /// due.md：到了该核实的事项（TapKite 挑的：没办完、今天还没核实过的，见 MatterStore.due）——每件带上现在记的「到哪了、下一步、在等谁」，
-    /// 核实就是拿它和现实对；末尾是四段没写全的事项（旧格式只有「背景」的、空着的、写成空话的），让 Agent 顺手补齐
-    static func dueList(_ plan: DreamRoundPlan) -> String {
-        var out = "# 到了该核实的事项（\(plan.due.count) 件，TapKite 挑的：没办完、今天还没核实过的；每件都要在 daily.json 的 checks 里有一条）\n"
-        if plan.due.isEmpty { out += "\n这次没有：只核实第 2 步碰过的事项。\n" }
-        for m in plan.due {
-            out += "\n## \(m.id)「\(m.title)」（\(m.status.label)）\n"
-            if !m.stage.isEmpty { out += "- 现在记的：\(m.stage)\n" }
-            if !m.next.isEmpty { out += "- 下一步记的：\(m.next)\n" }
-            if let w = m.waitingOn, !w.isEmpty { out += "- 在等：\(w)\n" }
-            out += "- 上次核实：\(m.lastCheck ?? "没核实过")" + (m.nextCheck.map { "；该看的日子：\($0)" } ?? "") + "\n"
-            if m.sources.isEmpty { out += "- 去哪看：还没记（按这件事里提到的人、仓库、文档自己找，找到了补进「去哪看最新情况」）\n" }
-            else { out += "- 去哪看：\n" + m.sources.map { "  - \($0)\n" }.joined() }
-        }
-        let gaps = MatterStore.incomplete(plan.matters)
-        if !gaps.isEmpty {
-            out += "\n# 四段没写全的事项（\(gaps.count) 件）：按事项文件和相关对话补齐（不用为这个去核实）\n"
-            for m in gaps {
-                var why: [String] = []
-                if m.fromBackground { why.append("旧格式，只有「背景」（先当成「遇到的问题」）") }
-                else if !m.missingStory.isEmpty { why.append("空着：" + m.missingStory.joined(separator: "、")) }
-                let vague = m.storyLines.filter { MatterStory.isVague($0.text) }.map(\.label)
-                if !vague.isEmpty { why.append("写成了空话：" + vague.joined(separator: "、")) }
-                out += "- \(m.id)「\(m.title)」：" + why.joined(separator: "；") + "\n"
-            }
-        }
-        return out
-    }
-
-    static let tidyFile = "tidy.md"
-
-    static let ideasFile = "ideas.md"
-
-    /// ideas.md：现在有哪些自动任务、之前建议过哪些（都不要再建议）
-    static func ideasList(_ plan: DreamRoundPlan) -> String {
-        var out = "# 自动任务：已经有的、之前建议过的（都不要再建议）\n\n## 现在启用着的自动任务\n"
-        out += plan.tasks.isEmpty ? "（一条都没有）\n" : plan.tasks.map { "- " + DreamText.oneLine($0) + "\n" }.joined()
-        out += "\n## 之前在日报里建议过的（建没建都算提过：没建就是用户不要，不要换个说法再提）\n"
-        let past = plan.pastIdeas.suffix(30)
-        out += past.isEmpty ? "（还没有建议过）\n" : past.map { "- \(DreamDates.short($0.at))：\(DreamText.oneLine($0.what))（\($0.key)）\n" }.joined()
-        return out
-    }
-
-    /// tidy.md：该收短的每一份（现在多少字、要收到多少字以内）和该去掉的候选行；都没有就不写这个文件
-    static func tidyList(_ plan: DreamRoundPlan) -> String? {
-        guard !plan.tidy.isEmpty || !plan.sweep.adopted.isEmpty else { return nil }
-        var out = "# 该收拾的（TapKite 挑的）\n"
-        if !plan.tidy.isEmpty {
-            out += "\n## 写长了的（照第 1 步「收拾」整份重写）\n"
-            for t in plan.tidy {
-                out += "- ~/tapkite/memory/\(t.file)：现在 \(t.chars) 字，收到 \(t.limit) 字以内" + (t.isNow ? "（现状：只留此刻算数的）" : "") + "\n"
-            }
-        }
-        if !plan.sweep.adopted.isEmpty {
-            out += "\n## 已经采用成技能的候选（从 LEARNING.md 里去掉这几行，证据文件留着）\n"
-            for n in plan.sweep.adopted { out += "- \(n)\n" }
-        }
-        return AgentMemory.located(out)
-    }
-
     // MARK: 做完了没有（TapKite 数，不听它说「写好了」）
 
     /// 这一轮还缺什么（给模型看的话，一条一句；空 = 齐了）：日报交了没有、pending.md 的每件判断了没有、due.md 的每件核实了没有
@@ -1095,7 +924,7 @@ final class MemoryDream: ObservableObject {
         // 该收短的：没动、也没说为什么留着的，点名
         let long = DreamMemoryFiles.tidyOutcome(plan.tidy, kept: out.tidyKept, dir: memoryDir, budget: budget).filter { $0.state == .untouched }
         if !long.isEmpty {
-            gaps.append("\(tidyFile) 里还有没收短的：" + long.map { "\($0.target.file)（现在 \($0.chars) 字，要 \($0.target.limit) 字以内）" }.joined(separator: "、")
+            gaps.append("\(DreamLists.tidyFile) 里还有没收短的：" + long.map { "\($0.target.file)（现在 \($0.chars) 字，要 \($0.target.limit) 字以内）" }.joined(separator: "、")
                         + "（照第 1 步「收拾」重写；确实都是稳定的引用、压不下来，在 daily.json 的 tidy 里写 kept 和原因）")
         }
         let missing = plan.keyed.map(\.key).filter { out.items[$0] == nil }
@@ -1105,7 +934,7 @@ final class MemoryDream: ObservableObject {
             gaps.append("due.md 里还有 \(unchecked.count) 件没核实：" + unchecked.map { "\($0.id)" }.joined(separator: "、") + "（去看了写进 checks，有变化再写进事项进度；查不到也在 checks 里写原因）")
         }
         if plan.inboxSince != nil, out.inbox == nil { gaps.append("还没看谁找过你（第 4 步，写 inbox；查不了就写 scanned: false 和原因）") }
-        if let e = plan.external, !e.isEmpty, out.projects.isEmpty { gaps.append("\(agentsFile) 里的项目还没写（projects）") }
+        if let e = plan.external, !e.isEmpty, out.projects.isEmpty { gaps.append("\(DreamLists.agentsFile) 里的项目还没写（projects）") }
         return gaps
     }
 
@@ -1124,151 +953,6 @@ final class MemoryDream: ObservableObject {
     static func nudge(_ gaps: [String]) -> String {
         "还没做完，接着做（读过的不用重读）：\n" + gaps.map { "- \($0)\n" }.joined()
             + "补完把 daily.json 里对应的部分写上（已经写好的留着），最后只回一句「写好了」。"
-    }
-
-    // MARK: 提示语
-
-    static func prompt(dir: String, plan: DreamRoundPlan, budget: DreamBudget) -> String {
-        let now = plan.now
-        let today = DreamDates.day(now)
-        let n = plan.fresh.count
-        let material = n > 0
-            ? "- 01.md、02.md……：上次整理以来的 \(n) 份对话，一份一个文件（对话 id、当时的场景、每一轮的回答和卡片原文、用户在卡片上做了什么；开头一段「还没收尾的事」是 TapKite 按记录算的事实，以它为准）。"
-            : "- 上次整理以来没有新对话：第 1 步跳过，第 2 步只处理核实到的进展和找过用户的事。"
-        // 其它项目的进展：这一轮有外面的活动才提（关着、没有活动时提示语里没有这一节）
-        let outside = !(plan.external?.isEmpty ?? true)
-        let agentsLine = outside ? "\n- \(agentsFile)：用户用其它 Agent 在别的项目里做的事（TapKite 摘的，只有用户的话和 Agent 最后的回复），用来写 projects；不读原始会话，不据此记记忆。里面等用户拍板、要跟几天的事可以记进事项（见第 2 步）。" : ""
-        // 可以查证的项目：并进第 3 步的只读核实（同一套规矩，预算另加）
-        let verifyLine = plan.verifiable > 0 ? "\n- \(agentsFile) 里「可以查证」的项目：到它写的目录看交付到哪（提交、合并请求、发版），另给 \(plan.verifiable * budget.stepsPerProject) 步，查不到凭摘录。" : ""
-        let gitMore = plan.verifiable > 0 ? "、branch、worktree list，gh、glab 只用 view、list" : ""
-        let projectsField = outside ? "\n  \"projects\": [{\"key\": \"P1\", \"did\": \"做了什么\", \"stopped\": \"停在哪\", \"delivery\": \"交付到哪\", \"asks\": [\"等用户定的事，一件一句\"], \"matter\": \"明显属于某件事项才写\"}]," : ""
-        let projectsRule = outside ? "\nprojects 照 \(agentsFile) 一个项目一条：did、stopped 各一两句人话，不抄路径、命令；delivery 有依据才写一句（还在改 / 提交了 / 提了合并请求 / 合了 / 发版了，几个 worktree、分支并行的各到哪），不许猜。asks 是 Agent 最后把决定交回给用户、摘录里没见用户回的事（何时合并、要不要发版、选哪个方案、要他手动做的一步），一件一句、\(DreamReportLayout.askLength) 字以内；定了的不写，没有写空数组。" : ""
-        let mattersFromOutside = outside ? "\(agentsFile) 里明显要跟几天的（等用户拍板、等合并 / 发版、等别人）、" : ""
-        // 找过用户的人：设置里关了就写明这一步不查（步骤的编号不变）
-        let inboxStep: String
-        if let since = plan.inboxSince {
-            inboxStep = """
-            用你有的能读工作消息的技能或命令行（聊天、邮件；记忆里记着用哪个、怎么查的照记忆），只读地查 \(DreamDates.stamp(since)) 到现在（这个起点是 TapKite 按上次查到的时间给的，不要自己缩短）：
-            - 点名找用户的（@ 他、提到他的名字）；私聊里对方最后说了话、他还没回的；和在跟的事项有关的人发的要紧消息。他自己发的、闲聊、机器人播报不算。
-            - 每条判断要不要他动手：need 写等他做什么（「回他周五能不能交初稿」「周三前把表填好发回去」），对方给了期限的写 due；只是知会的 need 不写；他已经回过、办过的不列。
-            - 有期限的、不是回一句就完的：照第 2 步记成事项（或归到已有的），matter 写事项文件名。
-            - 查了就写 scanned: true（没人找也写，items 空着）。没有能读消息的工具、没登录、查不了：scanned: false，note 写原因，不要编。
-            """
-        } else {
-            inboxStep = "用户在设置里关了这一步：不要去查谁找过他，daily.json 的 inbox 写 {\"scanned\": false, \"note\": \"设置里关了\"}。"
-        }
-        // 收拾：有写长了的记忆 / 现状、该去掉的候选行才多出这几处（没有时提示语里一个字不提）
-        let tidying = tidyList(plan) != nil
-        let tidyLine = tidying ? "\n- \(tidyFile)：该收拾的（TapKite 按字数挑的）：写长了的记忆和现状 \(plan.tidy.count) 份" + (plan.sweep.adopted.isEmpty ? "" : "、该去掉的候选 \(plan.sweep.adopted.count) 行") + "；没有新对话也要做。" : ""
-        let tidyStep = plan.tidy.isEmpty ? "" : """
-
-        - 收拾（\(tidyFile) 里的每一份）：整份重写。只留几周都不会变的（路径、仓库、文档和群的链接、谁负责、定下的规矩和原因、用户确认过的口径）；当前进度（版本、包号、合并请求、日期）挪进 ~/tapkite/memory/now/<同名>.md 对应段落。删去过期进度。同一件事只留最新那句。同一个链接只留一处；删去弃用方案和历史参考。「上次确认」放在最后。收到 \(tidyFile) 写的字数以内，同步缩短索引，无需证据。daily.json 的 memory 里照样一条，change 写「\(DreamTidyRules.tidyVerb)」，what 写挪走了什么、删了什么（字数不用写，TapKite 数了会补上；这一份还改了别的，也写在这同一条里）。流水账里夹着以后还用得上的做法（构建要带的参数、容易认错的地址、踩过的坑）：把那半句拆出来留下——删掉的每一句，要么已经过去，要么被后来的取代，要么写明了去哪能查到。有一份确实都是稳定的引用、压不下来：不要硬删，在 daily.json 的 tidy 里写为什么留着。TapKite 会数字数，没动的会让你接着做。
-        """
-        let adoptedStep = plan.sweep.adopted.isEmpty ? "" : "\n- \(tidyFile) 末尾列的候选已经采用成技能：从 LEARNING.md 里去掉那几行（这几行不用在 daily.json 的 memory 里交代）。"
-        let tidyField = plan.tidy.isEmpty ? "" : "\n  \"tidy\": [{\"file\": \"\(tidyFile) 里没收短的那一份\", \"kept\": \"为什么留着\"}],"
-        return """
-        【后台整理】这是 TapKite 在用户空闲时自动发起的一轮。用户不在电脑前，不会回答问题：自己判断、做完，不要提问，也不要中途停下来汇报。现在是 \(today)（\(DreamDates.weekday(now))）\(DreamDates.stamp(now).suffix(5))。
-
-        用户早上看日报，是要知道三件事：哪些事要他动手、在跟的事现在真的到哪了、昨天做了什么。日报说「还在等某人」而对方其实早回了，或者把随口打个招呼列成「要你接着办」，比不出日报还糟——每个判断都要看过才写，时间是够的（整轮 \(Int(budget.totalMinutes)) 分钟），不要赶着交。
-
-        这一轮的材料在 \(dir)/：
-        \(material)
-        - pending.md：要你逐件判断的没办完的事，\(plan.reviewed.count) 件，编号 C1、C2……；末尾是用户点过「不用了」的几件（编号 D1……）。earlier/ 下是这几件所在的更早的对话（之前整理过）：只用来判断这几件，不要从里面记记忆、记事项进度。
-        - due.md：到了该核实的事项，\(plan.due.count) 件（TapKite 挑的）；末尾是四段没写全的事项，顺手补齐。
-        - week.md：最近 7 天全部对话的第一句，数「这周第几次」用。
-        - \(ideasFile)：现在已经有的自动任务、之前在日报里建议过的自动任务（第 5 步后面「自动任务的建议」用）。\(agentsLine)\(tidyLine)
-
-        规矩（说死的）：
-        - 只写这几处：~/tapkite/memory/（记忆）、~/tapkite/matters/（事项）、~/tapkite/skills/_drafts/（技能草稿）、\(dir)/（这一轮的临时目录）。用写文件工具还是 shell 都一样，别处一个字都不要写。
-        - 不要提交 git：TapKite 在你做完后统一提交。
-        - 不要发消息、发邮件，不要推送、提交或改动别的仓库，不要打开、操作别的应用，不要登录，不要触发任何流程（构建、部署、发布、跑任务、装东西）。
-        - 可以只读地看：读文件、git log / status / show / diff、打开网页看内容、用你有的技能和命令行查消息、文档、需求单（只用查询、搜索、读取的命令）。超出范围的动作 TapKite 会拦下，并写进日报。
-
-        第 1 步 记忆（格式照系统提示里的【记忆】）
-        先读 MEMORY.md、LEARNING.md 和相关的记忆文件，再逐份读对话，找这几种信号：纠正（区分只管这一次的、个人偏好、以后同类事都该这样的）；明确的规则（「以后…」「记住…」）；重复的摩擦（想清楚用户期望一直成立的是什么，不要把一次报错当结论）；认可（点了主按钮、选了方案、没再改；没回应、忽略、撤回的不算）；重复的流程；用户是谁、外部资源在哪；提到的项目和源头。
-        - 明确要求的、明确纠正的、第二次出现的：写进或更新 MEMORY 和对应文件；从 LEARNING 升上来的保留原名，删掉 LEARNING 里那一行。只出现一次、靠推断的：进 LEARNING.md，注明出现次数和证据。
-        - 每一处改动在 ~/tapkite/memory/cases/ 下写一份证据（对话 id、用户原话、为什么这样记）。
-        - 有源头的只记引用（项目档案、文档、需求单）；提到的项目没有档案的建一条，已有的核对路径还在不在（本地路径用 ls 看）。源头和用户最新说法不一致的按用户说的记、标注「源头未更新」。
-        - 在变的进度不写进记忆（那是第 2 步事项的事）；一次性的请求、没结论的现象、猜测都不记；重复的合并，过时的删掉。
-        - 用户纠正了做法、换个项目也成立的：单独记成一条 feedback，不要只写进那个项目的档案。
-        - 现状（~/tapkite/memory/now/<和项目档案同名>.md，格式照【记忆】）是会话白天写的此刻快照，这一步也看一遍：「这几天定下、还没进档案的」里已经稳定的升进项目档案、从现状里删掉；已经过去的行删掉；项目办完了、停了的，这份现状删掉。对话里有进度而现状没跟上的，照对话把它改对（没有这份、项目还在连着做的就建）。它不进索引、不写证据、不算 memory 里的一条。\(tidyStep)\(adoptedStep)
-        - 技能草稿：同一类流程出现 2 次以上、做成了、用户认可的，打包成 ~/tapkite/skills/_drafts/<英文短名>/SKILL.md（开头 frontmatter：name、description 写清什么时候用；正文写步骤），能写成脚本的写成同目录下的脚本（只读的优先，涉及发送、删除的步骤保留确认，不写密钥）。已有同名的就改它。
-
-        第 2 步 事项（~/tapkite/matters/）
-        事项 = 用户在推进的一件具体的事：一个项目里的一段工作、一件要交付的东西、一件在等别人的事、别人找他要办的一件事。记忆记稳定的事实和偏好，事项记在变的进度；项目档案（记忆里的 project-*.md）是事项的上级，事项里写 project: 文件名 引用它，不重复它的内容。
-        先读 ~/tapkite/matters/INDEX.md 和相关的事项文件，再逐份对话；项目有现状（~/tapkite/memory/now/）的，进度以它和对话为准：
-        - 属于已有事项的（分在几份对话里的归到同一件；摘录写着「接着聊的事项」的就是那件）：「进度」末尾加一条，更新 stage、next、waiting_on、updated，对话 id 加进「相关对话」。
-        - 新的、会持续几天或要交付东西的事：新建一件，文件名用英文短名（小写字母、数字、连字符），如 blog-theme.md。一次问完就结束的不建。
-        - 不只从对话里来：\(mattersFromOutside)第 4 步里有人找用户要办的事（有期限的、不是回一句就完的），也归到已有事项或新建一件，「去哪看最新情况」记下在哪看到的（哪个群、哪个仓库、哪份文档）。只是知会、回一句就完的不建。
-        - 一件事项只讲一件事：同一个人前后说的两件事（这周的周会汇报、下个月的年度总结）不要并成一件，拿不准是不是同一件就回去看原话。
-        - 办完了：status 写 done、done 写日期，进度写一条怎么办完的。在等别人的：status 写 waiting，waiting_on 写清等谁、等什么，知道哪天再看的写 next_check。
-        - 四段是这件事的讲法，碰过的每件都要写准、写新：每段一两句、40 字左右，写具体的事、数字和收益，不写「推进中」「持续优化」这类空话；还没结果写「还没有结果，卡在…」，不编收益。换了办法、出了结果就改写那一段。例：遇到的问题「博客首页打开要 8 秒，读者等不及」；想做到什么样「首页 2 秒内打开」；怎么做「查出图片没压缩，压缩后按需加载」；结果和收益「首页 1.5 秒打开，流量省一半」。只有「背景」的旧文件改成四段。
-        - 进度是流水：一条一行，日期写事情发生的那天，写清谁做了什么、结果如何，以前的不改不删。「去哪看最新情况」只记引用，括号里写怎么看。
-        格式（TapKite 要读，照写，段落标题不要改）：
-        \(MatterFile.format)
-
-        第 3 步 只读地核实进度
-        due.md 里的每一件、加上第 2 步碰过的事项，都去看现在真的到哪了。事项里写的「现在 / 下一步 / 在等谁」是上一次记的，可能已经过时：核实就是拿它和现实对。
-        - 先看事项「去哪看最新情况」记下的地方：仓库看 git log / git status、文件看在不在 / 改到哪、文档和页面打开看写着什么。没记的，按事项里提到的人、仓库、文档自己找，找到了补进「去哪看最新情况」。
-        - 再看人这一侧：事项在等谁回话、等谁交东西，或者是别人在推进的，用你有的能读工作消息的技能或命令行（聊天、邮件、需求单；记忆里记着用哪个、怎么查的照记忆）只读地查——那个人在私聊里回了没有、相关的群这几天说了什么。不要只看事项里记的那一个群：按人名和这件事的关键词跨会话搜一遍，别的群、私聊里常有这件事的新情况。事项里写着「发没发、对方怎么回不知道」的，这一步就是去弄清楚。没有这样的工具就只看得到的地方，照实写。
-        - 看到的和事项写的不一样（对方已经回了、东西已经交了、期限变了、当时问的其实是另一件事）：改 stage、next、waiting_on 和对应的那一段；办完了就记办完；不再是在等别人就改 status。
-        - 预算：一晚最多核实 \(budget.maxChecks) 件，每件最多 \(budget.stepsPerCheck) 步（一条命令、读一个文件、打开一个网页各算一步），总共不超过 \(Int(budget.checkMinutes)) 分钟；先 due.md 里排在前面的。用完就停，超出的 TapKite 会拦下。
-        - 严格只读：git 只用 log、status、show、diff\(gitMore)，不要 fetch、pull、checkout；网页只打开看，不要登录、不要点会改东西的按钮或接口；读消息的工具只用查询、搜索、读取，发送、回复、新建、修改、删除一律不要。
-        - 进度只记变化：看到的和事项上次记的（stage、next、waiting_on、进度最后几条）不一样，才在进度里加一条 `- \(today) 核实（HH:mm 看 <哪里>）：<变了什么>`。和上次一样（还是那次提交、还没公布、对方还没回）就不往进度里加，同一句「仍没改」天天写没用。
-        - 查不到、没权限、要登录的，照实写进 checks，不要猜、不要编；第一次查不到、或者原因变了，进度里加一条 `- \(today) 核实（HH:mm 看 <哪里>）：没查到，<原因>`，和上次一样查不到的不再加。
-        - due.md 里每一件都要在 daily.json 的 checks 里有一条（看到了什么，或者为什么没查到），没变化的也要写：TapKite 凭它记下这件今天看过了（frontmatter 的 checked 是 TapKite 写的，不用改）。TapKite 会数，缺了会让你接着补。\(verifyLine)
-
-        第 4 步 找过用户的人
-        \(inboxStep)
-
-        第 5 步 没办完的事（pending.md）
-        每一件都要判断，一件不落、不合并、不自己挑。「还没收尾的事」只是 TapKite 按记录算的线索（被停掉了、出错了、卡片没点），要不要接着办你来判断：看用户当时要的是什么、后来在别处办了没有、现在还需不需要。
-        - open：还没办完，用户要接着办。point 先用一句话说关键（要用户做什么、为什么，如「满房了没订成，要你换一家或换日期」），再写四样：你当时要的（引用原话和时间）、做到了哪一步、为什么停了（中断 / 等拍板 / 没办成，报错写关键的一句）、resume 写接下来做什么（具体到从哪接着做，和 pending.md 里那件的按钮说得上）。归到事项的，和那件的 next 说同一件事。写了「上次日报里的标题」的，事情没变就沿用。
-        - done：其实办完了（多半是后来在别的对话里办的）。必须给依据：是哪份对话（evidence_conversation 写对话 id）或者哪个核实到的事实（evidence_where 写在哪看到的）表明办完了。没有依据就写 open。
-        - not_todo：不是要接着办的事——打个招呼、试一下就停了；随口一问、问完就不需要了；当场要看懂的一句话，过了那一刻就没用了；助手客套地问了一句。停在半路不等于要接着办。evidence 写理由（一句人话，日报里会给用户看）。交给助手办、助手回报没办成的那种（「没成功的交回」），用户多半以为办了：说不用办要给依据（evidence_conversation 或 evidence_where），没有就写 open。
-        - dismissed：就是 pending.md 末尾某件点过「不用了」的，只是换了个对话。same_as 写那件的编号（D1……）。
-        拿不准的写 open。TapKite 会记下你的判断：判断不用办的不再提醒，日报里留一行理由。
-
-        自动任务的建议（daily.json 的 tasks；多数日子一条都没有，最多 \(budget.taskIdeas) 条）
-        用户可以让 TapKite 按时间、或者按条件自己做事（自动任务：定时的；或者 TapKite 在本机每隔几分钟跑一段探针脚本，查到新东西才叫 Agent 处理）。看今天的对话和在跟的事项里，有没有该交给它、现在却靠人记着的：
-        - 用户让助手自己盯着、跟到底（「你自己关注一下」「有更新你就处理」「这件事你负责」），那份对话里却没有建任务，事情也还没完；
-        - 事项在等某个人的回复、某次构建或发布的结果，而且有一个能自动查的地方（一个群、一个合并请求、一个网页、一条命令）——现在要等每天这一轮核实才知道，隔了一夜；
-        - 用户连着几天手动问同一件例行的事（week.md 里看得出）。
-        不建议的：\(ideasFile) 里已经有一条差不多的任务；\(ideasFile) 里列着之前建议过的（没建就是用户不要，不要换个说法再提）；说不清到哪里、用什么自动查的；一两天内就结束的小事。拿不准就不建议——天天看到建议却没有一条有用，比没有这个功能还糟。
-        每条写：key（英文短名）、what（到时候做什么，一句话，把「这个」「他」换成具体的东西，不带时间）、when（什么时候，或者多久到哪里查一次，说人话）、why（为什么建议：引用户原话和时间，或者哪件事项在等什么）、how（给之后建任务的那一轮看的：查哪里、用什么命令、路径、链接、相关的人，写全——那一轮看不到今天这些对话）。只是建议：不要自己建任务，不要写探针脚本。
-
-        第 6 步 写 \(dir)/daily.json
-        TapKite 只读这个文件来出日报和卡片，不看你最后的回答，也不要写卡片（```tapkite）。JSON 格式，字段名照写，没有的写空数组：
-        {
-          "headline": "一句话：今天最要紧的那件（不要写件数，件数 TapKite 会算）",
-          "say": "对话卡片上跟用户说的两三句话",
-          "work": [{"convs": ["01"], "matter": "事项文件名，没有不写", "title": "这件事（动宾短语）", "why": "因为什么", "did": "做了什么", "choice": "为什么这么做", "result": "结果和收益"}],\(projectsField)
-          "items": [
-            {"key": "C1", "verdict": "open", "title": "这件事本身（动宾短语，不要抄对话标题）", "matter": "事项文件名（不带 .md）", "point": "一句关键的话",
-             "wanted": "你当时要的", "quote": "用户原话", "quote_at": "MM-DD HH:mm", "progress": "做到了哪一步", "stopped": "为什么停了", "resume": "接下来做什么"},
-            {"key": "C2", "verdict": "done", "title": "…", "matter": "…", "evidence": "依据", "evidence_conversation": "对话 id"},
-            {"key": "C3", "verdict": "done", "title": "…", "evidence": "依据", "evidence_where": "在哪看到的"},
-            {"key": "C4", "verdict": "not_todo", "title": "…", "evidence": "理由"},
-            {"key": "C5", "verdict": "dismissed", "title": "…", "same_as": "D1", "evidence": "为什么是同一件"}
-          ],
-          "checks": [
-            {"matter": "事项文件名", "where": "看了哪里", "found": "看到了什么", "ok": true},
-            {"matter": "事项文件名", "where": "看了哪里", "found": "没查到的原因", "ok": false}
-          ],
-          "inbox": {"scanned": true, "note": "没查成才写原因", "items": [
-            {"who": "谁", "at": "MM-DD HH:mm", "where": "哪个群 / 私聊", "said": "说了什么（一两句）", "need": "等用户做什么，只是知会不写", "due": "期限，没有不写", "matter": "记成了哪件事项，没有不写"}
-          ]},
-          "memory": [{"file": "记忆文件名（候选写名字）", "change": "新记 | 更新 | 升级 | 删除 | 候选", "what": "变了什么", "why": "依据", "convs": ["01"]}],\(tidyField)
-          "tasks": [{"key": "英文短名", "what": "到时候做什么", "when": "什么时候 / 多久到哪里查一次", "why": "为什么建议", "how": "查哪里、用什么命令、路径和链接"}],
-          "skills": [{"name": "草稿短名", "title": "这周第 N 次<做这件事>，存成一句话？", "body": "采用以后说哪句话就照这几步做、来自哪几天的对话", "trigger": "触发场景", "scripts": "包含的脚本"}]
-        }
-        work 是「今天做了什么」：每份新对话都归进一件，同一件事的几份合成一件，convs 写摘录编号（01、02……，不写对话 id）。四样各一两句、40 字以内，写具体的事和数字，不写「推进中」「按需求完成」这类空话：why 是当时的情况或起因（遇到了什么、谁要的、卡在哪）；did 是做成的那件事，不罗列步骤；choice 是当时的取舍（有别的做法吗、为什么选这个、用户怎么定的），看不出取舍写「按你说的直接做了」，不编理由；result 是做成了什么、带来了什么，没做成写停在哪、为什么。例：why「下载文件夹堆了 200 多个文件，找东西要翻半天」，did「按类型建了 4 个文件夹，把文件分进去」，choice「没直接删：先挪进文件夹，你看过再删」，result「只剩 4 个文件夹，一眼找得到」。\(projectsRule)
-        memory 每处改动一条（候选也算）：why 引用户原话说清为什么，不写「根据对话更新」；convs 写依据的摘录编号。
-        say 像早上当面交代的两三句口语：先点名要他动手的（没办完要他接着办的、有人等他回的、别的项目里等他定的；多的说还有几件在日报里），再说最要紧的进展或卡住的。只说事情，不写份数条数、记忆、候选、证据、路径、命令、英文；不寒暄不总结，不用列表、加粗。例：「下载文件夹断在截图那一步，你说一声我接着弄；爬山还等你挑时间。」反例：「本次读取 6 份对话，更新 2 条记忆，详见日报。」
-        items 写 pending.md 的每一件（按编号）。每件单独一条，不要写成「A、B 等几件」。数字（读了几份、改了几条、核实了几件）不要写，TapKite 自己数。
-
-        最后的回答只写一句：「写好了」。没做完就接着做，不要停下来说「未完成」：TapKite 会检查 daily.json 交了没有、due.md 的每件核实了没有、看没看谁找过用户，缺了会让你接着补。
-        """
     }
 
     // MARK: 模型交回的 daily.json
