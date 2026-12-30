@@ -72,7 +72,8 @@
         "DreamProtocol",
         "OfflineACP",
         "PiBridge",
-        "MCPDiscovery"
+        "MCPDiscovery",
+        "DemosCompile"
       ]
     },
     "Memory": {
@@ -142,7 +143,8 @@
       "tests": [
         "ExecutorTests",
         "PointerPressTests",
-        "UpdaterTests"
+        "UpdaterTests",
+        "DemosCompile"
       ]
     },
     "CardUI": {
@@ -165,7 +167,8 @@
       "tests": [
         "AnswerLogic",
         "CardProtocolTests",
-        "DailyPageTests"
+        "DailyPageTests",
+        "DemosCompile"
       ]
     },
     "Input": {
@@ -182,7 +185,8 @@
         "RouterTests",
         "ComposerTests",
         "PointerPressTests",
-        "OfflineCoordinator"
+        "OfflineCoordinator",
+        "DemosCompile"
       ]
     },
     "Workspace": {

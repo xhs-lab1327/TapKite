@@ -105,7 +105,9 @@ app.setActivationPolicy(.accessory)
 UserDefaults.standard.setVolatileDomain(["aiCardPileThreshold": 3, "aiCardRailSide": "auto", "aiCardColumnWidth": 0], forName: UserDefaults.argumentDomain)
 // 应用里卡片栏是卡片夹。这份演示里大部分检查照看的是以前那种排法（摊成一列、摞、一摞要拍板的；代码还在、应用里走不到），
 // 所以先关掉；卡片夹那一段自己打开
-AgentCardShell.usesFolder = false
+// 自动测试（static）照应用现在的样子跑，不关
+let usesFolderByDefault = ProcessInfo.processInfo.environment["ANSWER_DEMO_ONLY"] == "static"
+AgentCardShell.usesFolder = usesFolderByDefault
 var opened: [AgentCardShell.OpenTarget] = []
 // tapkite:// 照样交给 AICardLinks（下面登记了演示用的「接着办」「不用了」「撤销」，不碰后台整理和对话记录），别的只记一笔
 AgentCardShell.performOpen = { t, done in
@@ -1283,7 +1285,7 @@ do {
 // 点开时往外长出阅读区（清单挨着对话那一列不动）、阅读区里的按钮照样交回 Agent
 do {
     AgentCardShell.usesFolder = true
-    defer { AgentCardShell.usesFolder = false }
+    defer { AgentCardShell.usesFolder = usesFolderByDefault }
     let sh = AgentCardShell(appBundleID: nil)
     check(sh.folderMode, "卡片夹：这张卡打开时就是卡片夹")
     sh.replaying = true          // 不排窗口（离屏）
@@ -1501,7 +1503,7 @@ do {
 // （出过一次：卡留在上一轮，清单里没有它、阅读区里那张的按钮是灰的）
 do {
     AgentCardShell.usesFolder = true
-    defer { AgentCardShell.usesFolder = false }
+    defer { AgentCardShell.usesFolder = usesFolderByDefault }
     let opts = [(id: "allow_once", name: "建这条任务", kind: "allow_once"), (id: "reject_once", name: "不建", kind: "reject_once")]
     func fresh() -> AgentCardShell {
         let sh = AgentCardShell(appBundleID: nil)

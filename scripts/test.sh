@@ -23,7 +23,7 @@ esac
 # 链接上面那个库的测试：Tests/<名字>/main.swift
 LINKED="RouterTests ParserTests ExecutorTests VoiceTypingTests PointerHitTests PointerPressTests ComposerTests PermissionGuideTests
   RecordDriverTests CardProtocolTests RouteTests DreamTests MemoryPageTests TaskTests TaskToolTests TaskWatchTests
-  AgentSessionsTests DailyPageTests TasksPageTests MenuChoiceTests UpdaterTests ACPTests"
+  AgentSessionsTests DailyPageTests TasksPageTests MenuChoiceTests UpdaterTests ACPTests DemosCompile"
 # 自己带脚本的测试：要取源码片段和替身一起编，或者用 node 跑
 SCRIPTED="AnswerLogic DreamProtocol MCPDiscovery LogPrivacy OfflineCoordinator OfflineSpeech OfflineACP PiBridge"
 # 查的是零点几秒里该发生什么。和别的测试抢 CPU 时计时会被拖晚、误报失败，所以等别的都跑完再一项一项跑
@@ -65,6 +65,16 @@ run_suite() {
     sandbox-exec -p '(version 1)(allow default)(deny network*)(deny device-microphone)')
   case "$name" in
     DreamProtocol)      "${limit[@]}" /bin/bash Tests/DreamTests/run-acp.sh ;;
+    DemosCompile)   # 要开窗口或真实账号、平时没人跑的那些：至少保证跟着源码还编得过
+      local d t bad=0
+      for d in Tests/*/; do
+        t="$(basename "$d")"
+        case " $(echo $LINKED) AnswerDemo DreamTests LogPrivacyTests PracticeTests WorkspaceTests " in *" $t "*) continue ;; esac
+        [ -f "$d/main.swift" ] || continue
+        if "${swift[@]}" -typecheck -module-name "$t" -I "$out/lib" -Xfrontend -testable-import-module -Xfrontend TapKiteSources "$d/main.swift"; then
+          echo "✓ $t"; else echo "✗ $t 跟不上源码，编不过"; bad=1; fi
+      done
+      return "$bad" ;;
     AnswerLogic)        "${limit[@]}" /bin/bash Tests/AnswerDemo/run-static.sh ;;
     MCPDiscovery)       "${limit[@]}" /bin/bash Tests/MCPServerTests/run-discovery.sh ;;
     LogPrivacy)         "${limit[@]}" /bin/bash Tests/LogPrivacyTests/run.sh ;;
