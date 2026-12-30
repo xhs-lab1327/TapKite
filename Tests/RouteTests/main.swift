@@ -597,5 +597,53 @@ section("过程块：各处的字") {
     eq([["好"], [auto], ["好", auto]].map(AgentBlockText.interjectionsTitle), ["你插了 1 句", "自动任务插了 1 句", "插进来 2 句"], "谁插的话")
 }
 
+// MARK: - 输入胶囊（AgentCapsuleRules）
+
+section("输入胶囊：右端那个钮") {
+    func now(_ l: Bool, _ c: Bool, _ r: Bool) -> AgentCapsuleMode { .now(listening: l, hasContent: c, running: r) }
+    eq([now(false, false, false), now(false, true, false), now(false, false, true)], [.mic, .send, .stop], "空着是麦克风，有字是发送，在跑是停止")
+    eq(now(false, true, true), .send, "在跑又打了字：发送（插话）")
+    eq(now(true, true, true), .rec, "正在听：说完了发送")
+    func look(_ m: AgentCapsuleMode, running: Bool = false, stopping: Bool = false, can: Bool = true) -> AgentCapsuleButton { .init(m, running: running, stopping: stopping, canSubmit: can) }
+    let mic = look(.mic, can: false)
+    check(mic.symbol == "mic.fill" && !mic.solid && mic.label == "语音追问" && !mic.dimmed && !mic.pulsing, "麦克风：淡底；没连上也能按")
+    check(look(.send).help == "发送" && look(.send, running: true).help.hasPrefix("插话：") && look(.send).solid, "发送；在跑时写明是插话")
+    let wait = look(.send, running: true, can: false)
+    check(wait.dimmed && wait.help == "请等待对话连接后再发送", "还没连上：变淡，写为什么")
+    check(look(.stop).pointSize == 12 && !look(.stop).dimmed && look(.stop, stopping: true).dimmed && look(.stop, stopping: true).help == "正在停止…", "停止；正在停时变淡")
+    check(look(.rec).pulsing && look(.rec).symbol == "arrow.up" && look(.rec).label == "结束语音追问", "正在听：一闪一闪")
+}
+
+section("输入胶囊：「＋」和「指一处」") {
+    func look(full: Bool = false, picking: Bool = false, busy: Bool = false) -> AgentCapsuleTools { .init(full: full, picking: picking, busy: busy, fullHelp: "满了") }
+    check(!look().addDimmed && !look().pickDimmed && look().pickLabel == CarryTools.pickTitle && look().pickHelp.contains(CarryTools.pickKey), "平时都亮着，写快捷键")
+    check(look(full: true).addDimmed && look(full: true).pickDimmed && look(full: true).addHelp == "满了" && look(full: true).pickHelp == "满了", "带满了：都变淡，写满了")
+    check(look(busy: true).addDimmed && look(busy: true).pickDimmed && look(busy: true).addHelp.hasPrefix("带上别的"), "正在听：都变淡")
+    let p = look(full: true, picking: true)
+    check(p.addDimmed && !p.pickDimmed && p.pickLabel == "不指了" && p.pickHelp == "不指了（Esc）", "正在指：再点一下不指了，一直能点")
+}
+
+section("输入胶囊：摆在哪") {
+    typealias L = AgentCapsuleLayout
+    check(L.field(width: 360, tools: true) == (18, 232) && L.field(width: 360, tools: false) == (18, 292), "两个钮不摆时输入框宽一截")
+    check(L.field(width: 60, tools: true).w == 0, "再窄也不是负的")
+    eq(L.chipLimit(width: 360), 340, "标签最宽一整排")
+    eq(L.chipLimit(width: 40), 60, "太窄时至少 60")
+    let f = L.chips([100, 100, 200, 340], width: 360)
+    eq(f.map(\.origin), [CGPoint(x: 10, y: 9), CGPoint(x: 116, y: 9), CGPoint(x: 10, y: 39), CGPoint(x: 10, y: 69)], "往右排，放不下折到下一排")
+    eq(L.chipExtra([], textTop: 16), 0, "没有标签：不多出来")
+    eq(L.chipExtra(f, textTop: 16), 86, "最下面一排离字 7pt")
+    eq(L.height(text: 16, line: 16, row: 48, chipExtra: 0), 48, "一行 48pt")
+    eq(L.height(text: 32.5, line: 16, row: 48, chipExtra: 26), 91, "多一行长一行，再加标签那一排")
+}
+
+section("输入胶囊：发出去的话") {
+    let s = "把\u{FFFC}改成\u{FFFC}这样\u{FFFC}"
+    let at = [(id: 7, at: 1), (id: 8, at: 4)]
+    eq(AgentCapsuleLayout.spoken(s, tokens: at) { $0 == 7 ? "〔第 2 处：标题〕" : nil }, "把〔第 2 处：标题〕改成这样", "标签换成那段字，给 nil 的和不认识的对象字符去掉")
+    eq(AgentCapsuleLayout.spoken("😀好\u{FFFC}", tokens: [(id: 1, at: 3)]) { _ in "〔附件 1〕" }, "😀好〔附件 1〕", "位置按 NSString 数")
+    eq(AgentCapsuleLayout.spoken("", tokens: []) { _ in "x" }, "", "空的")
+}
+
 print(failed == 0 ? "\n全部通过（\(passed) 项）" : "\n失败 \(failed) 项（通过 \(passed) 项）")
 exit(failed == 0 ? 0 : 1)

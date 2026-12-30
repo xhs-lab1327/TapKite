@@ -10,7 +10,7 @@ fileprivate typealias S = AgentShellStyle
 // 标注、「修改这句」是输入框上面一排小标签（放不下折行）
 
 final class AgentInputCapsule: AIGlassBlock, TouchHoldProxy, MouseHoldProxy, NSTextFieldDelegate {
-    enum Mode { case mic, send, stop, rec }
+    typealias Mode = AgentCapsuleMode
 
     /// 输入框上面的一个小标签。key：点 ✕ 时报回去的名字
     struct Chip: Equatable {
@@ -74,20 +74,18 @@ final class AgentInputCapsule: AIGlassBlock, TouchHoldProxy, MouseHoldProxy, NST
         // 句子里要放小标签（附件字符）：输入框收带格式的字。别处粘进来的格式、图片在 tidy 里去掉
         field.allowsEditingTextAttributes = true
         field.importsGraphics = true
-        field.onEdit = { [weak self] in
-            guard let self, !self.quiet else { return }
-            self.tidy()
-            let now = self.tokenIDs
-            if now != self.lastTokens {
-                self.lastTokens = now
-                self.onTokensChange?()
-            }
+        field.onEdit = { [weak self] in self?.tokens.edited() }
+        tokens.onRewrite = { [weak self] in
+            guard let self else { return }
+            self.lastMeasure = nil
+            self.needsLayout = true
+            self.field.needsDisplay = true
         }
         field.tokenAt = { [weak self] point in self?.token(at: point) }
         field.onTokenClick = { [weak self] id in self?.onTokenClick?(id) }
         field.onChange = { [weak self] in
-            guard let self, !self.quiet else { return }
-            self.lastTokens = self.tokenIDs
+            guard let self, !self.tokens.quiet else { return }
+            self.tokens.remember()
             self.needsLayout = true        // 输入框马上按新的行数排（胶囊等卡片重排时再跟着长高）
             self.onTextChange?()
         }
@@ -101,7 +99,7 @@ final class AgentInputCapsule: AIGlassBlock, TouchHoldProxy, MouseHoldProxy, NST
         }
         contentView.addSubview(morph)
         for b in [add, pick] {
-            b.layer?.cornerRadius = Self.toolSide / 2
+            b.layer?.cornerRadius = AgentCapsuleLayout.toolSide / 2
             b.baseTint = S.t2
             b.onColor = S.t1
             contentView.addSubview(b)
@@ -139,88 +137,33 @@ final class AgentInputCapsule: AIGlassBlock, TouchHoldProxy, MouseHoldProxy, NST
 
     // MARK: 句子里的小标签（带上的东西）
 
+    private lazy var tokens = AgentCapsuleTokens(field: field)
+    private var tokenArea: NSTrackingArea?
     /// 用户在输入框里删掉了（或剪走了）小标签：外壳据此不带那一样
-    var onTokensChange: (() -> Void)?
-    /// 自己在改（插标签、换字、整个换掉）：这时字变了不往外报
-    private var quiet = false
-    private var lastTokens: [Int] = []
-    private static let textAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: S.t1]
-
-    /// 正在编辑时的字段编辑器
-    private var editor: NSTextView? { isEditingText ? field.currentEditor() as? NSTextView : nil }
-
-    /// 输入框里现在的内容，连小标签（改之前那句时先存着，改完放回来）
-    var draft: NSAttributedString {
-        if let s = editor?.textStorage { return NSAttributedString(attributedString: s) }
-        return field.attributedStringValue
-    }
-
-    private static func tokens(in s: NSAttributedString) -> [(id: Int, at: Int, cell: AgentCapsuleToken)] {
-        var out: [(id: Int, at: Int, cell: AgentCapsuleToken)] = []
-        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length)) { value, range, _ in
-            guard let cell = (value as? NSTextAttachment)?.attachmentCell as? AgentCapsuleToken else { return }
-            out.append((cell.id, range.location, cell))
-        }
-        return out
-    }
-
-    /// 句子里现在有哪几个小标签（按先后）
-    var tokenIDs: [Int] { Self.tokens(in: draft).map(\.id) }
-
-    /// 句子里各个小标签上写的字（按先后；测试、无障碍用）
-    var tokenLabels: [String] { Self.tokens(in: draft).map(\.cell.label) }
-
-    private func piece(id: Int, label: String, symbol: String, dim: Bool) -> NSAttributedString {
-        let a = NSTextAttachment()
-        a.attachmentCell = AgentCapsuleToken(id: id, label: label, symbol: symbol, dim: dim)
-        let p = NSMutableAttributedString(attachment: a)
-        p.addAttributes(Self.textAttributes, range: NSRange(location: 0, length: p.length))
-        return p
-    }
-
-    // MARK: 小标签在哪、鼠标停在 / 点在哪一个上（外壳据此出预览：这一样到底带了什么）
-
+    var onTokensChange: (() -> Void)? { didSet { tokens.onTokensChange = onTokensChange } }
     /// 鼠标停到了哪个小标签上（nil = 挪开了）。只在换了一个时报
-    var onTokenHover: ((Int?) -> Void)?
+    var onTokenHover: ((Int?) -> Void)? { didSet { tokens.onTokenHover = onTokenHover } }
     /// 点了一下哪个小标签
     var onTokenClick: ((Int) -> Void)?
-    private var hoveredToken: Int?
-    private var tokenArea: NSTrackingArea?
 
-    /// 句子里各个小标签占的地方（窗口坐标）。正在编辑时问字段编辑器；没在编辑时照输入框画字的办法排一遍
-    func tokenRects() -> [(id: Int, rect: NSRect)] {
-        let now = draft
-        let found = Self.tokens(in: now)
-        guard !found.isEmpty, window != nil else { return [] }
-        if let tv = editor, let lm = tv.layoutManager, let tc = tv.textContainer {
-            let origin = tv.textContainerOrigin
-            return found.map { t in
-                let g = lm.glyphRange(forCharacterRange: NSRange(location: t.at, length: 1), actualCharacterRange: nil)
-                let r = lm.boundingRect(forGlyphRange: g, in: tc).offsetBy(dx: origin.x, dy: origin.y)
-                return (t.id, tv.convert(r, to: nil))
-            }
-        }
-        guard let cell = field.cell else { return [] }
-        let box = cell.titleRect(forBounds: field.bounds)
-        let storage = NSTextStorage(attributedString: now)
-        let lm = NSLayoutManager()
-        let tc = NSTextContainer(size: NSSize(width: box.width, height: .greatestFiniteMagnitude))
-        tc.lineFragmentPadding = 2
-        lm.addTextContainer(tc)
-        storage.addLayoutManager(lm)
-        lm.ensureLayout(for: tc)
-        return found.map { t in
-            let g = lm.glyphRange(forCharacterRange: NSRange(location: t.at, length: 1), actualCharacterRange: nil)
-            let r = lm.boundingRect(forGlyphRange: g, in: tc).offsetBy(dx: box.minX, dy: box.minY)
-            return (t.id, field.convert(r, to: nil))
-        }
-    }
-
+    /// 输入框是否正在编辑（字段编辑器是第一响应者）
+    var isEditingText: Bool { tokens.isEditing }
+    /// 输入框里现在的内容，连小标签（改之前那句时先存着，改完放回来）
+    var draft: NSAttributedString { tokens.draft }
+    /// 句子里现在有哪几个小标签（按先后）
+    var tokenIDs: [Int] { tokens.ids }
+    /// 句子里各个小标签上写的字（按先后；测试、无障碍用）
+    var tokenLabels: [String] { tokens.labels }
+    func tokenRects() -> [(id: Int, rect: NSRect)] { tokens.rects() }
     /// 这个小标签占的地方（窗口坐标）；句子里没有它是 nil
     func tokenRect(_ id: Int) -> NSRect? { tokenRects().first { $0.id == id }?.rect }
-
     /// 窗口里这一点落在哪个小标签上
-    func token(at windowPoint: NSPoint) -> Int? { tokenRects().first { $0.rect.contains(windowPoint) }?.id }
+    func token(at windowPoint: NSPoint) -> Int? { tokens.token(at: windowPoint) }
+    func insertToken(id: Int, label: String, symbol: String, dim: Bool) { tokens.insert(id: id, label: label, symbol: symbol, dim: dim) }
+    func updateToken(id: Int, label: String, symbol: String, dim: Bool) { tokens.update(id: id, label: label, symbol: symbol, dim: dim) }
+    func removeToken(_ id: Int) { tokens.remove(id) }
+    /// 输入框里的话，小标签换成 mention 给的那段字（给 nil 的去掉）
+    func text(mention: (Int) -> String?) -> String { tokens.text(mention: mention) }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -230,136 +173,14 @@ final class AgentInputCapsule: AIGlassBlock, TouchHoldProxy, MouseHoldProxy, NST
         tokenArea = a
     }
 
-    private func hover(_ id: Int?) {
-        guard id != hoveredToken else { return }
-        hoveredToken = id
-        onTokenHover?(id)
-    }
-
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        hover(token(at: event.locationInWindow))
+        tokens.hover(token(at: event.locationInWindow))
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
-        if event.trackingArea === tokenArea { hover(nil) }
-    }
-
-    /// 改一下里面的内容：正在编辑就改字段编辑器里的（记进撤销），否则改输入框存着的。body 返回改完光标放哪（nil = 不动）
-    private func rewrite(_ body: (NSMutableAttributedString, NSRange?) -> Int?) {
-        quiet = true
-        defer {
-            quiet = false
-            lastTokens = tokenIDs
-            lastMeasure = nil
-            needsLayout = true
-            field.needsDisplay = true
-        }
-        if let tv = editor, let storage = tv.textStorage {
-            if tv.hasMarkedText() {      // 输入法正在组的字先上屏
-                tv.unmarkText()
-                tv.inputContext?.discardMarkedText()
-            }
-            var sel = tv.selectedRange()
-            if sel.location == NSNotFound || NSMaxRange(sel) > storage.length { sel = NSRange(location: storage.length, length: 0) }
-            let copy = NSMutableAttributedString(attributedString: storage)
-            let caret = body(copy, sel)
-            let whole = NSRange(location: 0, length: storage.length)
-            if tv.shouldChangeText(in: whole, replacementString: copy.string) {
-                storage.setAttributedString(copy)
-                tv.didChangeText()
-            } else {
-                storage.setAttributedString(copy)
-            }
-            tv.setSelectedRange(NSRange(location: min(caret ?? min(sel.location, copy.length), copy.length), length: 0))
-            tv.typingAttributes = Self.textAttributes
-        } else {
-            let copy = NSMutableAttributedString(attributedString: field.attributedStringValue)
-            _ = body(copy, nil)
-            field.attributedStringValue = copy
-        }
-    }
-
-    /// 在光标处插上一个小标签（选中了一段就替换掉；没在编辑就接在最后）。已经有了就只换上面的字
-    func insertToken(id: Int, label: String, symbol: String, dim: Bool) {
-        if tokenIDs.contains(id) { updateToken(id: id, label: label, symbol: symbol, dim: dim); return }
-        let p = piece(id: id, label: label, symbol: symbol, dim: dim)
-        rewrite { s, sel in
-            let r = sel ?? NSRange(location: s.length, length: 0)
-            s.replaceCharacters(in: r, with: p)
-            return r.location + p.length
-        }
-    }
-
-    /// 那一样的内容变了（场景取到了）：小标签上的字、图标跟着换。没变就不动
-    func updateToken(id: Int, label: String, symbol: String, dim: Bool) {
-        let now = draft
-        guard let t = Self.tokens(in: now).first(where: { $0.id == id }) else { return }
-        guard t.cell.label != label || t.cell.symbol != symbol || t.cell.dim != dim else { return }
-        let p = piece(id: id, label: label, symbol: symbol, dim: dim)
-        rewrite { s, sel in
-            s.replaceCharacters(in: NSRange(location: t.at, length: 1), with: p)
-            return sel?.location
-        }
-    }
-
-    func removeToken(_ id: Int) {
-        guard let t = Self.tokens(in: draft).first(where: { $0.id == id }) else { return }
-        rewrite { s, sel in
-            s.deleteCharacters(in: NSRange(location: t.at, length: 1))
-            return sel.map { $0.location > t.at ? $0.location - 1 : $0.location }
-        }
-    }
-
-    /// 输入框里的话，小标签换成 mention 给的那段字（给 nil 的去掉）
-    func text(mention: (Int) -> String?) -> String {
-        let now = draft
-        let s = now.string as NSString
-        var out = "", at = 0
-        for t in Self.tokens(in: now) {
-            out += s.substring(with: NSRange(location: at, length: t.at - at))
-            out += mention(t.id) ?? ""
-            at = t.at + 1
-        }
-        out += s.substring(from: at)
-        return out.replacingOccurrences(of: "\u{FFFC}", with: "")
-    }
-
-    /// 用户改了字之后收拾一遍：别处粘进来的格式去掉（都是输入框自己的字体、颜色），不认识的对象字符（粘进来的图、
-    /// 复制出来的重复标签）去掉。输入法正在组字时不动
-    private func tidy() {
-        guard let tv = editor, let storage = tv.textStorage, !tv.hasMarkedText() else { return }
-        var strays: [NSRange] = [], seen = Set<Int>(), plain: [NSRange] = []
-        let whole = NSRange(location: 0, length: storage.length)
-        storage.enumerateAttribute(.attachment, in: whole) { value, range, _ in
-            guard value != nil else { plain.append(range); return }
-            for i in range.location..<NSMaxRange(range) {
-                let cell = (storage.attribute(.attachment, at: i, effectiveRange: nil) as? NSTextAttachment)?.attachmentCell as? AgentCapsuleToken
-                if let cell, cell.id >= 0, seen.insert(cell.id).inserted { continue }
-                strays.append(NSRange(location: i, length: 1))
-            }
-        }
-        quiet = true
-        storage.beginEditing()
-        for r in plain {
-            // 光是打字的时候属性本来就对：不白白重设（重设会让整段重新排版）
-            var same = true
-            storage.enumerateAttributes(in: r) { attrs, _, stop in
-                if attrs.count != 2 || (attrs[.font] as? NSFont) != Self.font { same = false; stop.pointee = true }
-            }
-            if !same { storage.setAttributes(Self.textAttributes, range: r) }
-        }
-        for r in strays.reversed() { storage.deleteCharacters(in: r) }
-        storage.endEditing()
-        quiet = false
-        tv.typingAttributes = Self.textAttributes
-    }
-
-    /// 输入框是否正在编辑（字段编辑器是第一响应者）
-    var isEditingText: Bool {
-        guard let tv = window?.firstResponder as? NSTextView else { return false }
-        return (tv.delegate as? NSTextField) === field
+        if event.trackingArea === tokenArea { tokens.hover(nil) }
     }
 
     func setPlaceholder(_ p: String) {
@@ -400,12 +221,13 @@ final class AgentInputCapsule: AIGlassBlock, TouchHoldProxy, MouseHoldProxy, NST
         toolsFull = full
         add.isHidden = !shown
         pick.isHidden = !shown
-        add.dimmed = full || busy
-        pick.dimmed = (full || busy) && !picking
+        let look = AgentCapsuleTools(full: full, picking: picking, busy: busy, fullHelp: fullHelp)
+        add.dimmed = look.addDimmed
+        pick.dimmed = look.pickDimmed
         pick.isOn = picking
-        add.toolTip = full ? fullHelp : "带上别的：指一处、截一块屏幕；图片和文件用 ⌘V 贴进来"
-        pick.toolTip = picking ? "不指了（Esc）" : full ? fullHelp : "\(CarryTools.pickTitle)：\(CarryTools.pickDetail)（\(CarryTools.pickKey)）"
-        pick.setAccessibilityLabel(picking ? "不指了" : CarryTools.pickTitle)
+        add.toolTip = look.addHelp
+        pick.toolTip = look.pickHelp
+        pick.setAccessibilityLabel(look.pickLabel)
     }
 
     /// 「＋」里的两行（和字条的一样；系统菜单，快捷键标在右边）+ 一句说明
@@ -443,7 +265,7 @@ final class AgentInputCapsule: AIGlassBlock, TouchHoldProxy, MouseHoldProxy, NST
 
     /// 新带上的东西落在哪（窗口坐标）：光标处（小标签就插在那儿；光球往这儿飞）。没在编辑就是输入框里字的末尾
     var carryLanding: NSPoint {
-        if let tv = editor, let w = window {
+        if let tv = tokens.editor, let w = window {
             let r = tv.firstRect(forCharacterRange: tv.selectedRange(), actualRange: nil)
             if r.origin.x.isFinite, r.origin.y.isFinite, r != .zero { return w.convertPoint(fromScreen: NSPoint(x: r.minX, y: r.midY)) }
         }
@@ -454,34 +276,14 @@ final class AgentInputCapsule: AIGlassBlock, TouchHoldProxy, MouseHoldProxy, NST
 
     func setMode(_ m: Mode, running: Bool, stopping: Bool, canSubmit: Bool = true) {
         mode = m
-        switch m {
-        case .mic:
-            morph.setSymbol("mic.fill", pointSize: 15)
-            morph.fill = NSColor(white: 1, alpha: 0.09)
-            morph.baseTint = S.t1
-            morph.setAccessibilityLabel("语音追问")
-            morph.toolTip = "语音追问：点一下开始，或按住说话、松开发送（滑开取消）"
-        case .send:
-            morph.setSymbol("arrow.up", pointSize: 15)
-            morph.fill = .white
-            morph.baseTint = S.ink
-            morph.setAccessibilityLabel("发送")
-            morph.toolTip = !canSubmit ? "请等待对话连接后再发送" : running ? "插话：Agent 马上看到，不用等它做完" : "发送"
-        case .stop:
-            morph.setSymbol("stop.fill", pointSize: 12)
-            morph.fill = .white
-            morph.baseTint = S.ink
-            morph.setAccessibilityLabel("停止")
-            morph.toolTip = stopping ? "正在停止…" : "停止（按住可以插话）"
-        case .rec:
-            morph.setSymbol("arrow.up", pointSize: 15)
-            morph.fill = .white
-            morph.baseTint = S.ink
-            morph.setAccessibilityLabel("结束语音追问")
-            morph.toolTip = "说完了，发送"
-        }
-        morph.dimmed = (m == .stop && stopping) || (m == .send && !canSubmit)
-        morph.setPulsing(m == .rec)
+        let look = AgentCapsuleButton(m, running: running, stopping: stopping, canSubmit: canSubmit)
+        morph.setSymbol(look.symbol, pointSize: look.pointSize)
+        morph.fill = look.solid ? .white : NSColor(white: 1, alpha: 0.09)
+        morph.baseTint = look.solid ? S.ink : S.t1
+        morph.setAccessibilityLabel(look.label)
+        morph.toolTip = look.help
+        morph.dimmed = look.dimmed
+        morph.setPulsing(look.pulsing)
     }
 
     /// keepCaret：已经在这个输入框里打字的，光标留在原处（指一处时：小标签要插在说到它的那个位置）
@@ -500,13 +302,7 @@ final class AgentInputCapsule: AIGlassBlock, TouchHoldProxy, MouseHoldProxy, NST
 
     /// 整个换成存着的那份（连小标签）
     func setDraft(_ d: NSAttributedString) {
-        let clean = NSMutableAttributedString(attributedString: d)
-        clean.enumerateAttribute(.attachment, in: NSRange(location: 0, length: clean.length)) { value, range, _ in
-            if value == nil { clean.setAttributes(Self.textAttributes, range: range) }
-        }
-        field.attributedStringValue = clean
-        field.currentEditor()?.selectedRange = NSRange(location: clean.length, length: 0)
-        lastTokens = tokenIDs
+        tokens.setDraft(d)
         lastMeasure = nil
         needsLayout = true
         onTextChange?()
@@ -577,8 +373,7 @@ final class AgentInputCapsule: AIGlassBlock, TouchHoldProxy, MouseHoldProxy, NST
 
     /// 最多露出几行，再多在框里滚动（光标在哪滚到哪）
     static let maxLines = 6
-    private static let font = NSFont.systemFont(ofSize: 13.5)
-    private static let morphSide: CGFloat = 36
+    private static let font = AgentCapsuleTokens.font
     /// 量字高用的（和输入框一样的字体、折行方式）
     private static let measureCell: NSTextFieldCell = {
         let c = NSTextFieldCell(textCell: "")
@@ -617,61 +412,34 @@ final class AgentInputCapsule: AIGlassBlock, TouchHoldProxy, MouseHoldProxy, NST
     private func textHeight(width: CGFloat) -> CGFloat {
         let now = draft
         // 小标签上的字变了宽度也跟着变：一起算进有没有变
-        let t = now.string + "\u{1}" + Self.tokens(in: now).map(\.cell.label).joined(separator: "\u{1}")
+        let t = now.string + "\u{1}" + AgentCapsuleTokens.labels(in: now).joined(separator: "\u{1}")
         if let m = lastMeasure, m.text == t, m.width == width { return m.height }
         let h = min(Self.measure(now, width: width), Self.maxTextHeight)
         lastMeasure = (t, width, h)
         return h
     }
 
-    static let toolSide: CGFloat = 28
-    /// 小标签那一排：离顶边、左右两边多远，标签之间、两排之间隔多少，最下面一排离输入框的字多远
-    private static let chipTop: CGFloat = 9
-    private static let chipInset: CGFloat = 10
-    private static let chipGap: CGFloat = 6
-    private static let chipRowGap: CGFloat = 4
-    private static let chipToText: CGFloat = 7
-
     /// 输入框左右：右边让开右端的钮和「＋」「指一处」
-    private func fieldSpan(_ width: CGFloat) -> (x: CGFloat, w: CGFloat) {
-        let x: CGFloat = 18
-        let right = toolsShown ? width - 6 - Self.morphSide - 4 - 2 * Self.toolSide - 2 - 6 : width - 6 - Self.morphSide - 8
-        return (x, max(0, right - x))
-    }
+    private func fieldSpan(_ width: CGFloat) -> (x: CGFloat, w: CGFloat) { AgentCapsuleLayout.field(width: width, tools: toolsShown) }
 
-    /// 小标签一个个往右排，放不下折到下一排（一个标签最宽一整排）
     private func chipFrames(width: CGFloat) -> [NSRect] {
-        let x0 = Self.chipInset, maxX = max(x0 + 60, width - Self.chipInset)
-        var x = x0, y = Self.chipTop
-        return chipViews.map { v in
-            let w = v.width(limit: maxX - x0)
-            if x > x0, x + w > maxX {
-                x = x0
-                y += AgentCapsuleChip.height + Self.chipRowGap
-            }
-            defer { x += w + Self.chipGap }
-            return NSRect(x: x, y: y, width: w, height: AgentCapsuleChip.height)
-        }
+        let limit = AgentCapsuleLayout.chipLimit(width: width)
+        return AgentCapsuleLayout.chips(chipViews.map { $0.width(limit: limit) }, width: width)
     }
 
     /// 有小标签时，输入框（和整个胶囊）比没有时往下多出多少
-    private func chipExtra(width: CGFloat) -> CGFloat {
-        guard let last = chipFrames(width: width).last else { return 0 }
-        return max(0, ceil(last.maxY + Self.chipToText - Self.textTop))
-    }
+    private func chipExtra(width: CGFloat) -> CGFloat { AgentCapsuleLayout.chipExtra(chipFrames(width: width), textTop: Self.textTop) }
 
-    /// 胶囊要多高：一行是 48pt，多一行长一行；有小标签再加上那一排
     private func preferredHeight(forWidth w: CGFloat) -> CGFloat {
-        let th = textHeight(width: fieldSpan(w).w)
-        return max(AgentShellMetrics.capsule, ceil(th + AgentShellMetrics.capsule - Self.lineHeight)) + chipExtra(width: w)
+        AgentCapsuleLayout.height(text: textHeight(width: fieldSpan(w).w), line: Self.lineHeight, row: AgentShellMetrics.capsule, chipExtra: chipExtra(width: w))
     }
 
     override func layoutContent() {
         let b = contentView.bounds
-        let s = Self.morphSide
+        let s = AgentCapsuleLayout.morphSide
         // 长高了：右端的钮贴底（和最后一行对齐），输入框贴着上面（胶囊长高时第一行不跳，新的一行从下面露出来）；只有一行、没有小标签时都上下居中
         morph.frame = NSRect(x: b.width - 6 - s, y: max(0, b.height - 6 - s), width: s, height: s)
-        let t = Self.toolSide
+        let t = AgentCapsuleLayout.toolSide
         pick.frame = NSRect(x: morph.frame.minX - 4 - t, y: morph.frame.midY - t / 2, width: t, height: t)
         add.frame = NSRect(x: pick.frame.minX - 2 - t, y: pick.frame.minY, width: t, height: t)
         for (v, f) in zip(chipViews, chipFrames(width: b.width)) { v.frame = f }

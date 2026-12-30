@@ -74,7 +74,7 @@ final class AgentCapsuleToken: NSTextAttachmentCell {
 
 /// 输入胶囊里的一个小标签：字（前面可以有个图标）+ 右边的 ✕
 final class AgentCapsuleChip: AgentShellFlipped {
-    static let height: CGFloat = 26
+    static let height = AgentCapsuleLayout.chipHeight
     /// 字最宽多少（再长省略，鼠标停上去看全的）
     static let maxText: CGFloat = 150
     let label = AgentShellText()
