@@ -1411,7 +1411,7 @@ final class AnswerIconButton: NSView, NSGestureRecognizerDelegate {
                 Log.diag("补系统抬起：用户已再次按下，不补")
                 return
             }
-            if !Coordinator.foreignMouseTapOwners().isEmpty, ProcessInfo.processInfo.systemUptime < deadline {
+            if !EventSynth.foreignMouseTapOwners().isEmpty, ProcessInfo.processInfo.systemUptime < deadline {
                 releaseSwallowedMouseUp(until: deadline)
                 return
             }

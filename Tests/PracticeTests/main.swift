@@ -3,6 +3,7 @@
 import AppKit
 import SwiftUI
 
+Conversations.host = ConversationDouble.shared
 private var checks = 0
 private var failures = 0
 private let base = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "build/native14/practice")
@@ -141,8 +142,8 @@ private func tests() {
         check(speech.starts == 0 && progress.completed.isEmpty,"短按不会录音或完成")
         down(.window,0.05); session.cancel(); spin(0.07)
         check(speech.starts == 0,"取消延迟录音")
-        Coordinator.shared.isIdle = false
-        down(); spin(0.02); check(!speech.isRunning && session.phase == .failed("请等当前语音操作结束后再试"),"全局会话正忙"); Coordinator.shared.isIdle = true
+        ConversationDouble.shared.isIdle = false
+        down(); spin(0.02); check(!speech.isRunning && session.phase == .failed("请等当前语音操作结束后再试"),"全局会话正忙"); ConversationDouble.shared.isIdle = true
         Settings.shared.enabled = false
         down(); spin(0.02); check(!speech.isRunning && session.phase == .failed("全局手势已暂停，请恢复后再试"),"已暂停"); Settings.shared.enabled = true
         speech.isAuthorized = false

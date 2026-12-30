@@ -12,7 +12,9 @@
         "AgentRouter.swift",
         "AgentShelf.swift",
         "AnswerPanel.swift",
+        "CarryModel.swift",
         "CarryPreview.swift",
+        "ConversationAPI.swift",
         "History.swift",
         "RecordConversations.swift",
         "RecordDriveRules.swift",
@@ -29,7 +31,8 @@
         "PiBridge",
         "DreamProtocol",
         "MCPDiscovery",
-        "DemosCompile"
+        "DemosCompile",
+        "WiringTests"
       ]
     },
     "Cards": {
@@ -171,7 +174,8 @@
         "DailyPageTests",
         "MemoryPageTests",
         "TasksPageTests",
-        "DemosCompile"
+        "DemosCompile",
+        "WiringTests"
       ]
     },
     "Onboarding": {
@@ -197,10 +201,12 @@
     },
     "App": {
       "files": [
+        "AppWiring.swift",
         "Coordinator.swift",
         "main.swift"
       ],
       "tests": [
+        "WiringTests",
         "OfflineCoordinator",
         "OfflineACP"
       ]
@@ -211,6 +217,7 @@
         "Core.swift",
         "DesignSystem.swift",
         "EventSynth.swift",
+        "FloatingTouch.swift",
         "Glow.swift",
         "HUD.swift",
         "MainThreadWatch.swift",
@@ -228,6 +235,7 @@
     "AIViewSpec.swift",
     "AgentFolderModel.swift",
     "AgentRouter.swift",
+    "CarryModel.swift",
     "CommandParser.swift",
     "ComposerModel.swift",
     "PermissionGuideModel.swift",
@@ -248,7 +256,7 @@
     "AgentShelf.swift": 3021,
     "AnswerPanel.swift": 2677,
     "Composer.swift": 3211,
-    "Coordinator.swift": 3088,
+    "Coordinator.swift": 3076,
     "DailyPage.swift": 1848,
     "DreamReport.swift": 1963,
     "HUD.swift": 1631,
@@ -256,21 +264,21 @@
     "MemoryPage.swift": 2325,
     "TaskTools.swift": 1513,
     "TasksPage.swift": 1778,
-    "TouchLayer.swift": 2885,
+    "TouchLayer.swift": 2835,
     "VoiceTyping.swift": 2717
   },
   "legacyCross": {
     "Composer -> Conversation": [
       "AgentRouter",
       "CarryPreviewView",
+      "ComposerChips",
+      "ComposerPreview",
+      "ComposerSceneFacts",
       "RouteCandidate",
       "RouteDecision"
     ],
     "Composer -> Voice": [
       "ExternalVoice"
-    ],
-    "Conversation -> App": [
-      "Coordinator"
     ],
     "Conversation -> Cards": [
       "AIBlockFade",
@@ -305,17 +313,6 @@
       "AIUsedItem",
       "AIUsedSectionView",
       "AIViewSpec"
-    ],
-    "Conversation -> Composer": [
-      "ComposerChips",
-      "ComposerPreview"
-    ],
-    "Conversation -> Gestures": [
-      "CursorHider",
-      "FloatingTouchReporter"
-    ],
-    "Conversation -> Memory": [
-      "AgentMemory"
     ],
     "Gestures -> Commands": [
       "SystemActions"
@@ -359,9 +356,6 @@
       "RecordDraft",
       "RecordSendOrigin",
       "RewriteAgent"
-    ],
-    "Onboarding -> App": [
-      "Coordinator"
     ],
     "Onboarding -> Composer": [
       "ComposerHotkey",
@@ -407,13 +401,6 @@
     ],
     "Voice -> Conversation": [
       "ACPRewriter"
-    ],
-    "Voice -> Gestures": [
-      "FloatingTouchReporter"
-    ],
-    "Workspace -> App": [
-      "AppController",
-      "Coordinator"
     ],
     "Workspace -> Composer": [
       "ComposerHotkey",
@@ -509,17 +496,7 @@
     ]
   },
   "legacyCycles": [
-    "Composer -> Conversation",
-    "Composer -> Voice",
-    "Conversation -> Composer",
-    "Conversation -> Gestures",
-    "Conversation -> Memory",
-    "Gestures -> Conversation",
-    "Gestures -> Voice",
-    "Memory -> Conversation",
     "Onboarding -> Workspace",
-    "Voice -> Conversation",
-    "Voice -> Gestures",
     "Workspace -> Onboarding"
   ],
   "singletons": {
@@ -527,12 +504,12 @@
     "AICardLinks": 4,
     "AnswerPanel": 32,
     "AppCatalog": 3,
-    "AppController": 6,
+    "AppController": 4,
     "AppUpdater": 7,
     "CommandExecutor": 1,
     "Composer": 3,
     "ComposerHotkeyMonitor": 8,
-    "Coordinator": 41,
+    "Coordinator": 31,
     "DailyPageNavigator": 11,
     "FocusTracker": 14,
     "GlowRenderer": 4,
@@ -560,7 +537,7 @@
     "TaskStore": 3,
     "TaskTools": 2,
     "TasksPageNavigator": 2,
-    "TouchHub": 7,
+    "TouchHub": 4,
     "TouchLayer": 51,
     "TrackpadContacts": 5,
     "UnattendedRun": 6,

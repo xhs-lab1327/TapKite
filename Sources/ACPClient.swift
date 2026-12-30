@@ -1008,13 +1008,13 @@ final class ACPRewriter {
     截图、下载等临时文件放 /tmp/tapkite/（系统会自动清理）；用户要你生成、需要留下来的文件放 ~/tapkite/work/。
     """
 
+    static var agentMemory: (located: (String) -> String, guide: () -> String)?   // 把 ~/tapkite 换成实际目录（测试里不是真的那个）、记忆的规则和索引；AppWiring 接上
     /// 实际交给 Agent 的系统提示：内置规则 + 卡片说明（```tapkite 块怎么写）+ 视图卡（积木 / 画布）的写法
     /// （+ 接上了 TapKite 的工具时它的用法）+ 用户在设置里写的补充说明
     static func agentInstructions(tools: String? = nil) -> String {
         var base = agentRule + "\n\n" + AICardProtocol.agentGuide + "\n\n" + AIViewSpec.agentGuide
         if let tools, !tools.isEmpty { base += "\n" + tools }
-        base = AgentMemory.located(base)   // 说明里的 ~/tapkite 换成实际用的目录（测试里不是用户真的那个）
-        base += "\n\n" + AgentMemory.guide()
+        if let m = agentMemory { base = m.located(base) + "\n\n" + m.guide() } else { Log.info("记忆还没接上，这次的说明里没有记忆") }
         let notes = Settings.shared.agentNotes.trimmingCharacters(in: .whitespacesAndNewlines)
         return notes.isEmpty ? base : base + "\n用户的补充说明：\n" + notes
     }

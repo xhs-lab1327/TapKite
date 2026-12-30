@@ -639,4 +639,5 @@ enum WorkspaceChecks {
     }
 }
 
+AppWiring.connect(applyEnabled: { AppController.shared.applyEnabled() })
 try WorkspaceChecks.run()

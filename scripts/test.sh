@@ -21,7 +21,7 @@ case "$root/" in /private/tmp/*|/private/var/*)
 esac
 
 # 链接上面那个库的测试：Tests/<名字>/main.swift
-LINKED="RouterTests ParserTests ExecutorTests VoiceTypingTests PointerHitTests PointerPressTests ComposerTests PermissionGuideTests
+LINKED="WiringTests RouterTests ParserTests ExecutorTests VoiceTypingTests PointerHitTests PointerPressTests ComposerTests PermissionGuideTests
   RecordDriverTests CardProtocolTests RouteTests DreamTests MemoryPageTests TaskTests TaskToolTests TaskWatchTests
   AgentSessionsTests DailyPageTests TasksPageTests MenuChoiceTests UpdaterTests ACPTests DemosCompile"
 # 自己带脚本的测试：要取源码片段和替身一起编，或者用 node 跑
@@ -35,13 +35,11 @@ swift=(xcrun swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -suppr
 
 build_library() {
   mkdir -p "$out/lib"
-  # SettingsWindow.swift 用到 main.swift 里的 AppController，给个空的
-  echo 'final class AppController { static let shared = AppController(); func applyEnabled() {} }' > "$out/lib/AppController.swift"
   local sources=() f
   for f in Sources/*.swift; do [ "$f" = Sources/main.swift ] || sources+=("$f"); done
   "${swift[@]}" -wmo -num-threads "$cores" -parse-as-library -enable-testing -emit-module -emit-library -static \
     -module-name TapKiteSources -emit-module-path "$out/lib/TapKiteSources.swiftmodule" \
-    "${sources[@]}" "$out/lib/AppController.swift" -o "$out/lib/libTapKiteSources.a"
+    "${sources[@]}" -o "$out/lib/libTapKiteSources.a"
 }
 
 # 日志里写的检查条数：各项的结尾写法不一样，都没写的数 ✓ 的行数

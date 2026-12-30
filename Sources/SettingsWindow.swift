@@ -19,6 +19,8 @@ struct WorkspaceLoginItem {
 }
 
 final class SettingsModel: ObservableObject {
+    /// 开关改了，让手势和菜单栏跟着变；启动时由 AppWiring 接上
+    static var applyEnabled: () -> Void = {}
     /// 离屏渲染不查询外部 AI 服务，不观察用户目录。
     let preview: Bool
     private let serviceProbe: WorkspaceServiceProbe
@@ -38,13 +40,13 @@ final class SettingsModel: ObservableObject {
     @Published var speechStatus = SFSpeechRecognizer.authorizationStatus()
     @Published var touchStatus = TouchLayer.shared.statusSummary
 
-    @Published var enabled = Settings.shared.enabled { didSet { guard !preview else { return }; Settings.shared.enabled = enabled; AppController.shared.applyEnabled() } }
+    @Published var enabled = Settings.shared.enabled { didSet { guard !preview else { return }; Settings.shared.enabled = enabled; SettingsModel.applyEnabled() } }
     @Published var desktopEnabled = Settings.shared.desktopEnabled { didSet { guard !preview else { return }; Settings.shared.desktopEnabled = desktopEnabled; TouchLayer.shared.applySettings() } }
     @Published var headerEnabled = Settings.shared.headerEnabled { didSet { guard !preview else { return }; Settings.shared.headerEnabled = headerEnabled; TouchLayer.shared.applySettings() } }
     @Published var gesturesEnabled = Settings.shared.gesturesEnabled { didSet { Settings.shared.gesturesEnabled = gesturesEnabled } }
     @Published var swipeInverted = Settings.shared.swipeInverted { didSet { Settings.shared.swipeInverted = swipeInverted } }
-    @Published var voiceTyping = Settings.shared.voiceTypingEnabled { didSet { guard !preview else { return }; Settings.shared.voiceTypingEnabled = voiceTyping; AppController.shared.applyEnabled() } }
-    @Published var voiceTypingBubble = Settings.shared.voiceTypingBubble { didSet { guard !preview else { return }; Settings.shared.voiceTypingBubble = voiceTypingBubble; AppController.shared.applyEnabled() } }
+    @Published var voiceTyping = Settings.shared.voiceTypingEnabled { didSet { guard !preview else { return }; Settings.shared.voiceTypingEnabled = voiceTyping; SettingsModel.applyEnabled() } }
+    @Published var voiceTypingBubble = Settings.shared.voiceTypingBubble { didSet { guard !preview else { return }; Settings.shared.voiceTypingBubble = voiceTypingBubble; SettingsModel.applyEnabled() } }
     @Published var provider = Settings.shared.voiceTypingProvider {
         didSet {
             if !preview { Settings.shared.voiceTypingProvider = provider }
@@ -495,7 +497,7 @@ final class SettingsModel: ObservableObject {
         willSet { if newValue { interruptWorkspaceInput() } }
     }
     @Published var matterDraft: MatterDraft?
-    var sendMatterPrompt: (String) -> Void = { Coordinator.shared.askAgent($0) }
+    var sendMatterPrompt: (String) -> Void = { Conversations.ask($0) }
 
     func previewDiscussion(_ matter: Matter) {
         guard matterDraft == nil else { return }
@@ -780,11 +782,11 @@ struct MemoryPageHost: View {
                                           lastRun: dream.lastRun, keepHistory: m.keepHistory),
                    actions: MemoryPageActions(
                     runDream: { MemoryDream.shared.run(manual: true) },
-                    openConversation: { Coordinator.shared.openConversation($0) },
+                    openConversation: { Conversations.open($0) },
                     showConversation: { m.showConversation($0, in: history) },
                     openDaily: { DailyPageNavigator.shared.openLatestDaily(); m.navigate(.daily) },
                     conversationExists: { history.conversation($0) != nil },
-                    askAgent: { Coordinator.shared.askAgent($0) },
+                    askAgent: { Conversations.ask($0) },
                     recordPath: { history.recordURL($0)?.path },
                     verifyHistoryDir: { history.conversationsDir?.path },
                     returnToReport: m.memoryFromReport ? { m.navigate(.daily) } : nil,
@@ -816,8 +818,8 @@ struct DailyPageHost: View {
                   actions: DailyPageActions(
                     runDream: { MemoryDream.shared.run(manual: true) },
                     source: DailyRecordSource(record: { history.conversation($0) }, setCardStates: { history.setCardStates($0, $1) }),
-                    openConversation: { Coordinator.shared.openConversation($0) },
-                    continueConversation: { Coordinator.shared.continueConversation($0) },
+                    openConversation: { Conversations.open($0) },
+                    continueConversation: { Conversations.resume($0) },
                     openLocal: { c, a in
                         // 卡片上的打开：和右上角的卡片一样分类（网址、文件、应用；能运行的只在访达里显示）；复制照页面的办法
                         if a.kind == .copy { DailyPageActions.defaultOpenLocal(c, a); return }
@@ -848,7 +850,7 @@ struct TasksPageHost: View {
                                             running: dream.running, lastRun: dream.lastRun),
                   actions: TasksPageActions(
                     openMemory: { m.navigate(.memory) },
-                    openConversation: { Coordinator.shared.openConversation($0) },
+                    openConversation: { Conversations.open($0) },
                     showConversation: { m.showConversation($0, in: history) },
                     conversationExists: { history.conversation($0) != nil },
                     conversation: { history.conversation($0) },

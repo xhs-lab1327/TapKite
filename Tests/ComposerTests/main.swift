@@ -1,6 +1,6 @@
 // ComposerTests — 字条（AI 手势之后打字的那张小条）的纯逻辑：去向列表和左边那一小块、带上的东西的标签、
 // 交给 Agent 的话里「另外指的几处」和附件、没发的草稿留多久、连按两下修饰键、快捷键设置怎么解读
-//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AgentRouter.swift Sources/ComposerModel.swift \
+//   mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/AgentRouter.swift Sources/ComposerModel.swift Sources/CarryModel.swift \
 //     Tests/ComposerTests/main.swift -o build/composer-tests && ./build/composer-tests
 import Foundation
 

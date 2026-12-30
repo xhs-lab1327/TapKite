@@ -840,8 +840,8 @@ final class AgentCardShell: NSObject, AnswerPanelCard, AnswerWindowOwner {
     /// 阅读区里那张是在等你拍板时读着的：拍完、办好了就让给下一张等你的，没有就收起（和以前「用完飞进用过的」一样不留在眼前）；
     /// 从「已完成」里点开看的不算
     private var folderWasWaiting = false
-    /// 指针被触摸藏起来了（随航点完，指针停在卡上不该算在操作）；测试里换掉
-    static var pointerHiddenByTouch: () -> Bool = { CursorHider.isHidden }
+    /// 指针被触摸藏起来了（随航点完，指针停在卡上不该算在操作）；启动时由 AppWiring 接上
+    static var pointerHiddenByTouch: () -> Bool = { false }
     /// 交回 Agent、还没有结果的（按回报 id）：等回报 / 等着自动重试 / 重试用完了（晚到的回报照样认）
     private(set) var handoffs: [String: AgentHandoff] = [:]
     /// 一摞里待发的一批：5 秒撤销期，再拍一件计时重来（从第一件算最多 15 秒）

@@ -502,6 +502,7 @@ private func protocolChecks() throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
     AgentMemory.root = root
+    ACPRewriter.agentMemory = (AgentMemory.located, AgentMemory.guide)   // 应用里由 AppWiring 接上
     guard let directory = ACPPrivateDirectory(work) else { exit(2) }
     let scope = DreamScope(allowed: [allowed.path], root: root.path, home: home.path, offLimits: [excluded.path], privateDirectory: directory)
     var normal = scope

@@ -629,10 +629,3 @@ settleSection()
 if skipped > 0 { print("⏭ 机器太卡，跳过 \(skipped) 项计时检查，通过 \(passed) 项") }
 print(failed == 0 ? (skipped == 0 ? "✅ 全部通过（\(passed) 项）" : "✅ 没有失败") : "共 \(failed) 项失败，\(passed) 项通过")
 exit(failed == 0 ? 0 : 1)
-
-// 设置窗口引用的应用控制器在 Sources/main.swift 里（这里不编进来）：放个空的
-final class AppController {
-    static let shared = AppController()
-    func applyEnabled() {}
-    func requestSpeechPermissions() {}
-}

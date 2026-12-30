@@ -92,8 +92,6 @@ enum CursorHider {
     }
 }
 
-// MARK: - 合成事件
-
 // MARK: - 窗口信息（标题栏触控条的目标）
 
 struct HeaderWindowInfo {
@@ -219,7 +217,7 @@ final class SurfaceView: NSView {
 /// 浮窗根视图上的 FloatingTouchReporter 把手指报到这里（实测：随航的触摸交给手指下视图的整条父视图链上的识别器，
 /// 根视图收得到；本进程的事件监听、窗口的 sendEvent 都看不到），并入触控层正在进行的那组触摸一起识别；
 /// 三根以上全在浮窗上时由这里自己识别滑动
-final class TouchHub {
+final class TouchHub: FloatingTouchSink {
     static let shared = TouchHub()
     /// 触控层这组触摸开始后多久以内落到浮窗上的手指算同一组
     static let lateJoin: TimeInterval = 0.5
@@ -326,55 +324,6 @@ final class TouchHub {
             stack.append(contentsOf: v.subviews)
         }
     }
-}
-
-/// 装在浮窗的根视图上：把手指报给 TouchHub，自己不识别任何手势，也不妨碍浮窗原有的识别器
-final class FloatingTouchReporter: NSGestureRecognizer, NSGestureRecognizerDelegate {
-    override init(target: Any?, action: Selector?) {
-        super.init(target: target, action: action)
-        allowedTouchTypes = [.direct]
-        delegate = self
-        delaysPrimaryMouseButtonEvents = false
-        delaysSecondaryMouseButtonEvents = false
-        delaysOtherMouseButtonEvents = false
-        delaysKeyEvents = false
-        delaysMagnificationEvents = false
-        delaysRotationEvents = false
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func gestureRecognizer(_ g: NSGestureRecognizer, shouldRecognizeSimultaneouslyWith other: NSGestureRecognizer) -> Bool { true }
-
-    private func screenPoint(_ t: NSTouch) -> CGPoint {
-        guard let w = view?.window else { return .zero }
-        return ScreenGeometry.toCG(w.convertPoint(toScreen: t.location(in: nil)))
-    }
-
-    override func touchesBegan(with event: NSEvent) {
-        guard let v = view else { return }
-        for t in event.touches(matching: .began, in: v) { TouchHub.shared.began(t.identity as! NSObject, at: screenPoint(t), in: v.window) }
-    }
-
-    override func touchesMoved(with event: NSEvent) {
-        guard let v = view else { return }
-        for t in event.touches(matching: .moved, in: v) { TouchHub.shared.moved(t.identity as! NSObject, to: screenPoint(t)) }
-    }
-
-    override func touchesEnded(with event: NSEvent) {
-        guard let v = view else { return }
-        for t in event.touches(matching: .ended, in: v) { TouchHub.shared.ended(t.identity as! NSObject) }
-        if event.touches(matching: .touching, in: v).isEmpty { state = .failed }
-    }
-
-    override func touchesCancelled(with event: NSEvent) {
-        guard let v = view else { return }
-        for t in event.touches(matching: .cancelled, in: v) { TouchHub.shared.ended(t.identity as! NSObject) }
-        state = .failed
-    }
-
-    // 鼠标事件一概不管（不能让这个识别器挡住浮窗的鼠标点击）
-    override func mouseDown(with event: NSEvent) { state = .failed }
-    override func rightMouseDown(with event: NSEvent) { state = .failed }
 }
 
 // MARK: - 手势识别器
@@ -906,6 +855,7 @@ final class TouchLayer {
         lastPointerActivity = ProcessInfo.processInfo.systemUptime
         generation &+= 1
         running = true
+        FloatingTouchReporter.sink = TouchHub.shared
         MainThreadWatch.shared.start()
         rebuildDesktopSurfaces()
         installPointerMonitor()

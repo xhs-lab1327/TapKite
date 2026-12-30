@@ -452,7 +452,7 @@ struct WorkspaceOverview: View {
             }
             ForEach(shown) { c in
                 let title = WorkspaceRecord.conversation(c).title
-                Button { if !m.preview { Coordinator.shared.openConversation(c.id) } } label: {
+                Button { if !m.preview { Conversations.open(c.id) } } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "star.fill").font(.system(size: 14)).frame(width: 18).foregroundStyle(W.accent)
                         Text(title).lineLimit(1).font(.system(size: 15, weight: .medium))

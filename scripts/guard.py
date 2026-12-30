@@ -3,7 +3,7 @@
 
   scripts/guard.py                     查结构：功能归属、跨功能依赖、全局单例、文件大小
   scripts/guard.py --against <提交>    再查行为：和那个提交比，删改了已有测试、放宽了限制，做这件事的那个提交要在说明里单独写一行：
-                                       「行为变更：原来怎样，现在怎样」，或者行为没变、只动测试写法时「测试调整：为什么」
+                                       「行为变更：原来怎样，现在怎样」，或者行为没变、只动测试写法时「测试调整：为什么」；只动 modules.json 的登记时「护栏调整：为什么」
   scripts/guard.py --tighten           依赖和大小变好以后，把 modules.json 里的旧例外收紧（只会收紧）
   scripts/guard.py --tests <提交>      打印改动涉及的功能对应哪几项测试（scripts/test.sh --changed 用）
 
@@ -14,7 +14,7 @@ import collections, json, pathlib, re, subprocess, sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "scripts/modules.json"
 DECL = re.compile(r"^(?:@\w+(?:\([^)]*\))?\s+)*((?:\w+ )*)(?:class|struct|enum|protocol|actor|typealias|func|let|var)\s+(\w+)", re.M)
-DECLARED = re.compile(r"^(行为变更|测试调整)[：:]\s*\S", re.M)
+DECLARED = re.compile(r"^(行为变更|测试调整|护栏调整)[：:]\s*\S", re.M)
 SYSTEM_SHARED = {"NSWorkspace", "NSApplication", "URLSession", "NSDocumentController", "NSFontManager", "NSColorPanel"}
 # 功能里面的分层：每层能用哪几层
 INNER = {"Domain": (), "Application": ("Domain",), "Infrastructure": ("Application", "Domain"), "Presentation": ("Application", "Domain")}
@@ -322,7 +322,7 @@ def main():
         if declared:
             print("▸ 声明过的改动，评审时重点看：", *show(declared), sep="\n    ")
         if missing:
-            bad += show(missing) + ["以上删改了已有测试或放宽了限制，做这件事的提交没有声明。有意的：在那个提交的说明里单独写一行「行为变更：原来怎样，现在怎样」（行为没变就写「测试调整：为什么」）。不是有意的：改回去"]
+            bad += show(missing) + ["以上删改了已有测试或放宽了限制，做这件事的提交没有声明。有意的：在那个提交的说明里单独写一行「行为变更：原来怎样，现在怎样」（行为没变就写「测试调整：为什么」或「护栏调整：为什么」）。不是有意的：改回去"]
     if bad:
         print(f"✗ 护栏没过（{len(bad)} 处）", *bad, sep="\n    ", file=sys.stderr)
         return 1

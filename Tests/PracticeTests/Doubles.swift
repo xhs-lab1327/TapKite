@@ -80,10 +80,14 @@ final class Settings {
     var localeID = "zh-CN"
     var enabled = true
 }
-final class Coordinator {
-    static let shared = Coordinator()
+final class ConversationDouble: ConversationHost {
+    static let shared = ConversationDouble()
     var isIdle = true
+    func askAgent(_ q: String) {}
+    func openConversation(_ id: UUID) {}
+    func resumeConversation(_ id: UUID) {}
 }
+enum Log { static func info(_ s: String) {} }
 enum AX {
     static var isTrusted = false
     static var onRequest: (() -> Void)?

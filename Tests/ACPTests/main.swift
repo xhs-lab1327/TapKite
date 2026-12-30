@@ -684,6 +684,7 @@ func testAgentSessions(_ agent: RewriteAgent, required: Bool) {
 
 // MARK: - 主流程
 
+ACPRewriter.agentMemory = (AgentMemory.located, AgentMemory.guide)   // 应用里由 AppWiring 接上
 modelDefaultTests()
 if args.contains("--model-defaults") { exit(failures.isEmpty ? 0 : 1) }
 

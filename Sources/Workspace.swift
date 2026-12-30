@@ -285,7 +285,7 @@ final class WorkspaceVoiceDraft: ObservableObject {
             deliver(.failure(SpeechEngineError(message: "请到「设置 → 权限」开启\(missing)")))
             return nil
         }
-        guard Coordinator.shared.isIdle, !SpeechEngine.shared.isRunning else {
+        guard Conversations.isIdle, !SpeechEngine.shared.isRunning else {
             deliver(.failure(SpeechEngineError(message: "另一处正在听写，请先结束录音")))
             return nil
         }

@@ -860,18 +860,6 @@ final class Coordinator: TouchLayerDelegate {
         return out
     }
 
-    /// 其他进程里启用着、能拦截鼠标点击的主动事件 tap 所属的应用（例如输入法语音条开着时）
-    static func foreignMouseTapOwners() -> [String] {
-        var n: UInt32 = 0
-        CGGetEventTapList(0, nil, &n)
-        var taps = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(n))
-        CGGetEventTapList(n, &taps, &n)
-        let me = getpid()
-        let names = taps.prefix(Int(n)).filter { $0.enabled && $0.options == .defaultTap && $0.eventsOfInterest & 0x1E != 0 && $0.tappingProcess != me }
-            .map { NSRunningApplication(processIdentifier: $0.tappingProcess)?.localizedName ?? "进程 \($0.tappingProcess)" }
-        return Set(names).sorted()
-    }
-
     /// 诊断：语音条所属进程装了哪些事件 tap（主动 tap 会吞掉点击 / 抬起）
     private static func eventTapSummary(_ pids: Set<pid_t>) -> String {
         guard !pids.isEmpty else { return "" }

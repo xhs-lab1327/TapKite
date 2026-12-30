@@ -78,7 +78,7 @@
 // 5b_ 的是草稿卡的「插入到 Mail」、插进去以后、插到现在聚焦的输入框、复制兜底、不在输入框上问的「复制」、结论行的插入、折成 2 行的「接着问」）。
 //
 // mkdir -p build && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -framework WebKit -framework MapKit Sources/Core.swift Sources/AnswerPanel.swift \
-//   Sources/AgentRouter.swift Sources/ComposerModel.swift Sources/CarryPreview.swift \
+//   Sources/AgentRouter.swift Sources/ComposerModel.swift Sources/CarryModel.swift Sources/CarryPreview.swift \
 //   Sources/AICardModel.swift Sources/AIViewSpec.swift Sources/AICardProtocol.swift Sources/AIViewCard.swift Sources/AIViewFlow.swift Sources/AIViewFlowView.swift Sources/AICanvasSandbox.swift \
 //   Sources/AICardViews.swift Sources/AgentCardBlocks.swift Sources/AgentRail.swift Sources/AgentFolderModel.swift Sources/AgentFolder.swift Sources/AgentCardShell.swift Sources/AgentShelf.swift Sources/DesignSystem.swift \
 //   Sources/RecordConversations.swift Sources/RecordDriveRules.swift Sources/RecordDriver.swift \
@@ -93,8 +93,8 @@ enum AgentToolImage {
     var key: String { switch self { case .file(let p): return p; case .data(let d, let m): return "\(m):\(d.count)" } }
 }
 final class FloatingTouchReporter: NSGestureRecognizer {}
-enum EventSynth { static func post(_ type: CGEventType, at p: CGPoint, button: CGMouseButton = .left, clickState: Int64 = 1) {} }
-enum Coordinator { static func foreignMouseTapOwners() -> [String] { [] } }
+enum EventSynth { static func foreignMouseTapOwners() -> [String] { [] }
+    static func post(_ type: CGEventType, at p: CGPoint, button: CGMouseButton = .left, clickState: Int64 = 1) {} }
 /// 指针被触摸藏起来了没有（真的在 TouchLayer.swift；这里测试自己设）
 enum CursorHider { static var isHidden = false }
 
@@ -108,6 +108,7 @@ UserDefaults.standard.setVolatileDomain(["aiCardPileThreshold": 3, "aiCardRailSi
 // 自动测试（static）照应用现在的样子跑，不关
 let usesFolderByDefault = ProcessInfo.processInfo.environment["ANSWER_DEMO_ONLY"] == "static"
 AgentCardShell.usesFolder = usesFolderByDefault
+AgentCardShell.pointerHiddenByTouch = { CursorHider.isHidden }   // 应用里由 AppWiring 接上
 var opened: [AgentCardShell.OpenTarget] = []
 // tapkite:// 照样交给 AICardLinks（下面登记了演示用的「接着办」「不用了」「撤销」，不碰后台整理和对话记录），别的只记一笔
 AgentCardShell.performOpen = { t, done in

@@ -42,6 +42,7 @@ if only.contains("resume") {
         _ = wait(180) { end != nil }
         return (message, end)
     }
+    ACPRewriter.agentMemory = (AgentMemory.located, AgentMemory.guide)   // 应用里由 AppWiring 接上
     let cwd = AgentMemory.workDir   // 探针默认用临时的 ~/tapkite 替身，不碰用户真的那个
     try? FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true)
     print("=== \(agent.displayName)：留着会话、重启后接回来 ===")

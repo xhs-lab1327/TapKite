@@ -18,6 +18,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installMainMenu()
         Log.info("==== TapKite 启动 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "") · \(ProcessInfo.processInfo.operatingSystemVersionString) · AX=\(AX.isTrusted)")
         AppCatalog.shared.reload { Log.info("应用目录：\(AppCatalog.shared.entries.count) 个") }
+        AppWiring.connect(applyEnabled: { AppController.shared.applyEnabled() })
         Coordinator.shared.setup()
         ComposerHotkeyMonitor.shared.onFire = { Coordinator.shared.summonComposer() }
         ComposerHotkeyMonitor.shared.onTap = { Coordinator.shared.composerHotkeyTapped() }
