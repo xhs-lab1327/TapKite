@@ -78,7 +78,12 @@ TAPKITE_UPDATES=1 ./build.sh fast     # 开发构建里也带上，用来试
 
 | 文件 | 职责 |
 |---|---|
-| `Sources/TouchLayer.swift` | 触控层：桌面层、标题栏触控条、全屏层，手势识别，鼠标穿透，触摸转发、滚动模拟，自愈，隐藏指针 |
+| `Sources/TouchLayer.swift` | 触控层：启停、被动的指针监听、认出来的手势怎么办（轻点、拖动、长按、转发），自愈 |
+| `Sources/TouchSurfaces.swift`、`TouchSurface.swift`、`HeaderWindows.swift` | 触控层铺在屏幕上的窗口：桌面层、标题栏触控条、全屏层，什么时候接触摸、什么时候穿透；扫描普通窗口、量标题栏、挪窗口 |
+| `Sources/TouchRecognizer.swift`、`TouchHub.swift`、`TouchGestureRules.swift` | 手势识别：数手指、等长按、分滚动 / 捏合 / 滑动；落在本工具浮窗上的手指并进来一起认。多久、多远、几根手指算什么都在 `TouchGestureRules`（纯计算） |
+| `Sources/TouchScroll.swift`、`ContentDrag.swift` | 全屏层上的滚动（带惯性）和捏合；窗口内容区长按之后的拖拽 / 右键 |
+| `Sources/PointerPressMonitor.swift` | 指针长按（Apple Pencil / 触控板 / 鼠标）：扣住或旁听按下，按住不动就接管，不是长按的交还应用，丢了的抬起补上 |
+| `Sources/CursorHider.swift` | 用手指时隐藏鼠标指针；设置窗口接收事件的区域 |
 | `Sources/PointerGate.swift` | 主动事件 tap 的独立线程：扣不扣一次按下最多等主线程 80ms（已在处理的 250ms），等不到就放行，已扣下的由它补发给应用；主线程卡住不拖住别的应用的点按 |
 | `Sources/PointerHit.swift` | 指针长按时判断按下点下面是什么（桌面 / 普通窗口 / 菜单、程序坞等），跳过点击会穿过的透明覆盖层 |
 | `Sources/Coordinator.swift` | 会话调度：长按 → 聆听 → 识别 → 解析 → 执行 → 反馈；语音输入会话 |
@@ -203,7 +208,7 @@ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/Core.swift Sour
 - `ExecutorTests`：窗口几何、快捷键解析、按键序列
 - `RouterTests`：语音意图判断
 - `VoiceTypingTests`：按钮定位、文本分段、剪贴板快照
-- `PointerHitTests`：指针长按的命中判断（菜单、程序坞、透明覆盖层、本工具的卡片）
+- `PointerHitTests`：指针长按的命中判断（菜单、程序坞、透明覆盖层、本工具的卡片），手势的判断（`TouchGestureRules`：滑动、滚动 / 捏合、点一下再按住、滑开取消、事件晚到多久、滚动和惯性）
 - `MenuChoiceTests`：菜单里点了不收起的选项行。默认不开窗口：行的尺寸和系统的行对不对得上（拿系统菜单自己报的大小比）、勾那一栏留没留出来、菜单开着时就地更新（种类没变的不换行、变了的整层换）、点一下的回调；`live [目录]` 真开三个菜单各不到一秒（主屏幕右下角，不碰鼠标键盘）：合成出来的窗口里，同样内容的系统行和自绘行裁出来逐像素比（平时、选中、带小字），往自绘行上点一下菜单还开着、勾挪过去，全都没勾时系统的行也留着勾那一栏。换了系统大版本后先跑一遍 `live`。主程序 `--menu-dump` 打印整棵菜单（⟲ 标出点了不收的行），并核对照现在的设置再建一份去更新时各行都是就地改
 - `UpdaterTests`：自动更新里什么时候可以重启、重启后弹不弹窗口、设置和菜单里怎么说（不带 Sparkle，不联网）
 - `HUDDemo`：浮层演示

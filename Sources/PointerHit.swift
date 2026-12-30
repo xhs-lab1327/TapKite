@@ -1,5 +1,5 @@
 // PointerHit.swift — 指针长按时「按下点下面是什么」的判断（纯计算，不读窗口、不发事件）
-// TouchLayer 取窗口列表后交给这里；测试见 Tests/PointerHitTests
+// PointerPressMonitor 取窗口列表后交给这里；测试见 Tests/PointerHitTests
 import CoreGraphics
 
 /// 包含按下点的一个窗口。mySurface：本工具的窗口在这一点上点不中（触控层、点不中的提示窗、透明窗口里没画东西的地方）

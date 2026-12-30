@@ -85,7 +85,7 @@
 //   Tests/AnswerDemo/main.swift -o build/answer-demo && ./build/answer-demo
 import Cocoa
 
-// 下面几个定义在 ACPClient.swift / TouchLayer.swift / Coordinator.swift（会牵出整个应用）；演示单独编译时放同名桩（再引入新依赖时在此补桩）
+// 下面几个定义在 ACPClient.swift / CursorHider.swift / Coordinator.swift（会牵出整个应用）；演示单独编译时放同名桩（再引入新依赖时在此补桩）
 enum AgentToolKind: String { case search, fetch, read, edit, execute, think, other }
 enum AgentToolImage {
     case file(String)
@@ -95,7 +95,7 @@ enum AgentToolImage {
 final class FloatingTouchReporter: NSGestureRecognizer {}
 enum EventSynth { static func foreignMouseTapOwners() -> [String] { [] }
     static func post(_ type: CGEventType, at p: CGPoint, button: CGMouseButton = .left, clickState: Int64 = 1) {} }
-/// 指针被触摸藏起来了没有（真的在 TouchLayer.swift；这里测试自己设）
+/// 指针被触摸藏起来了没有（真的在 CursorHider.swift；这里测试自己设）
 enum CursorHider { static var isHidden = false }
 
 setvbuf(stdout, nil, _IONBF, 0)

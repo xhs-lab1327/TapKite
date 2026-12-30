@@ -149,10 +149,20 @@
     },
     "Gestures": {
       "files": [
+        "ContentDrag.swift",
+        "CursorHider.swift",
         "HIDTouchMonitor.swift",
+        "HeaderWindows.swift",
         "PointerGate.swift",
         "PointerHit.swift",
+        "PointerPressMonitor.swift",
+        "TouchGestureRules.swift",
+        "TouchHub.swift",
         "TouchLayer.swift",
+        "TouchRecognizer.swift",
+        "TouchScroll.swift",
+        "TouchSurface.swift",
+        "TouchSurfaces.swift",
         "TrackpadContacts.swift"
       ],
       "tests": [
@@ -264,6 +274,7 @@
     "PointerHit.swift",
     "RecordConversations.swift",
     "RecordDriveRules.swift",
+    "TouchGestureRules.swift",
     "VoiceTypingRules.swift"
   ],
   "maxLines": 1500,
@@ -285,8 +296,7 @@
     "MemoryDream.swift": 3282,
     "MemoryPage.swift": 2325,
     "TaskTools.swift": 1513,
-    "TasksPage.swift": 1778,
-    "TouchLayer.swift": 2835
+    "TasksPage.swift": 1778
   },
   "legacyCross": {
     "Composer -> Conversation": [
